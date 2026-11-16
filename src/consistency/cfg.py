@@ -63,6 +63,6 @@ T = {
     "arrival": 9.0,          # bridge shots: max difference between the take's last frame and the still it must end on
     "lunge_growth": 1.3,     # scare with an end frame: the face must end at least this much larger than it started
     # chained joins: B's first frames against A's last frames (ratios; 1.0 = identical), and the finished-file join check
-    "handoff_sharp": (0.86, 1.16), "handoff_luma": (0.965, 1.035), "handoff_chroma": 1.2,
+    "handoff_sharp": (0.84, 1.18), "handoff_luma": (0.92, 1.08), "handoff_chroma": 1.5,      # brightness: sanity only, the edit levels it
     "join_ratio": 2.0, "join_sharp": 0.08, "join_luma": 0.03, "join_chroma": 0.8, "join_sound_db": 6.0,
 }

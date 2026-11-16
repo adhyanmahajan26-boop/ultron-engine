@@ -14,7 +14,7 @@ import numpy as np, soundfile as sf
 from . import cfg
 from .scene import Scene
 from .review import gate
-from . import cuts
+from . import cuts, joinfix
 
 W, H, SR = 1920, 1080, 48000
 POST = "unsharp=5:5:0.5:5:5:0,noise=alls=6:allf=t,vignette=PI/4.8,format=yuv420p"
@@ -80,27 +80,42 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
         k = ed.get("morph", {}).get(f"{o}>{order[n_ + 1]}") if isinstance(o, str) and n_ + 1 < len(order) and isinstance(order[n_ + 1], str) else None
         if k:           # match cut: flow-morphed in-between frames
             m = {"k": "morph", "a": o, "b": order[n_ + 1], "n": int(k), "d": int(k) / cfg.FPS, "t": t}; t += m["d"]; EDL.append(m)
-    total = t; segs = []
+    segs = []; t = 0.0; carry = None
     for n, e in enumerate(EDL):
         out = work / f"seg{n:02d}.mp4"; segs.append(out)
         enc = ["-r", str(cfg.FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", "-an", str(out)]
-        nout = ["-frames:v", str(int(round(e["d"] * cfg.FPS)))]
         if e["k"] == "black":
-            subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={cfg.FPS}:d={e['d'] + 0.5}", *nout, *enc], check=True)
+            carry = None
+            subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={cfg.FPS}:d={e['d'] + 0.5}", "-frames:v", str(int(round(e["d"] * cfg.FPS))), *enc], check=True)
         elif e["k"] == "morph":
             import cv2
+            carry = None
             md = work / f"morph{n:02d}"; md.mkdir(exist_ok=True)
             for q, fr in enumerate(cuts.morph_frames(frames[e["a"]][win[e["a"]][1]], frames[e["b"]][win[e["b"]][0]], e["n"])):
                 cv2.imwrite(str(md / f"{q:03d}.png"), fr)
             vf = [f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
             subprocess.run([cfg.FF, "-v", "error", "-y", "-framerate", str(cfg.FPS), "-i", str(md / "%03d.png"), "-vf", ",".join(v for v in vf if v), *enc], check=True)
         else:
-            vf = [f"trim=start_frame={e['f0']}:end_frame={e['f0'] + e['nf']}", "setpts=PTS-STARTPTS", f"setpts=PTS/{e['speed']}" if e["speed"] != 1.0 else None,
-                  f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
-            subprocess.run([cfg.FF, "-v", "error", "-y", "-i", e["src"], "-vf", ",".join(v for v in vf if v), *nout, *enc], check=True)
+            # the take's frames are read exactly as stored (YUV, by frame number); a chained take is then carried across
+            # the join: brightness levelled, the tone difference faded out, and a jerky start eased in (see joinfix)
+            fr = joinfix.decode(e["src"], e["f0"], e["nf"])
+            if len(fr) != e["nf"]:
+                raise SystemExit(f"EDIT STOPPED: {e['c']}: read {len(fr)} frames, the edit list says {e['nf']}")
+            if e["join_in"] == "continuous" and carry is not None and not ed.get("raw_joins"):
+                sh = scene.shot(e["c"])
+                fr, e["carried"] = joinfix.carry_across(fr, carry, fast=sh.get("kind") in ("scare", "action"), ease=not e["line"])
+                log(f"[edit] {e['c']}: carried across the join {e['carried']}")
+            if e["speed"] != 1.0:
+                fr = fr[np.clip((np.arange(int(round(len(fr) / e["speed"]))) * e["speed"]).astype(int), 0, len(fr) - 1)]
+            carry = joinfix.tail_state(fr) if e["join_out"] == "continuous" else None
+            e["d"] = len(fr) / cfg.FPS
+            vf = [f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
+            joinfix.encode(fr, out, ",".join(v for v in vf if v), enc)
+        e["t"] = t; t += e["d"]
         got = int(subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip() or 0)
         if got != int(round(e["d"] * cfg.FPS)):
             raise SystemExit(f"EDIT STOPPED: segment {n} ({e.get('c', e['k'])}) has {got} frames, the edit list says {int(round(e['d'] * cfg.FPS))}")
+    total = t
     (work / "concat.txt").write_text("".join(f"file '{s}'\n" for s in segs))
     subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "concat.txt"), "-c", "copy", str(work / "video.mp4")], check=True)
     # ---- audio: production sound of each take + optional music bed and effects
@@ -131,6 +146,8 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
             if fa is not None and fb is not None:
                 g = float(np.clip(fa - fb, -6, 6)); k = min(len(y), int(1.5 * SR)); y = y.copy(); y[:k] *= db(np.linspace(g, 0, k))[:, None]
         prev_tail = floor_db(y[-int(0.8 * SR):]) if len(y) > SR else None
+        ext = int(round((e.get("carried", {}).get("ease_in", {}).get("added_frames", 0)) / cfg.FPS * SR))      # picture eased in = that much longer
+        if ext and len(y) > 3 * (XF + ext): y = np.concatenate([y[1:ext + 1][::-1], y])
         if cin and len(y) > 3 * XF: y = np.concatenate([y[1:XF + 1][::-1], y]); at -= XF / SR      # mirrored lead-in / tail: the two takes
         if cout and len(y) > 3 * XF: y = np.concatenate([y, y[-XF - 1:-1][::-1]])                    # overlap in sound only
         put(mix, y, at, 0 if e["line"] else -4, 2 * XF / SR if cin else 0.02, 2 * XF / SR if cout else 0.06, power=cin or cout)

@@ -10,6 +10,9 @@ usage: python -m consistency.watch bible  <film>
        python -m consistency.watch joins  <film> <SCENE>
        python -m consistency.watch frame  <film> <image-or-clip> [CHAR ...]     who is in this picture, by the bible
        python -m consistency.watch films  <videos-folder>
+       python -m consistency.watch sets   <film>                                the house: rooms, IDs, map, items per room
+       python -m consistency.watch room   <film> <image-or-clip> <SET/ROOM> [view] [variant]   is this that room, is everything in place
+       python -m consistency.watch final  <film> <SCENE> <tag>                  every join of a finished edit, measured on the file
 """
 import json, pathlib, sys
 import numpy as np
@@ -139,13 +142,67 @@ def films(root):
     return {"what": "films", "ok": True, "films": out, "summary": f"{len(out)} film folders", "problems": [], "next_actions": []}
 
 
+def sets(film):
+    """The house as the bible has it: rooms with IDs, the map (exits), locked views and what stands where."""
+    from .sets import Sets
+    S = Sets(film); st = S.status(); probs = []; nxt = []
+    if not st["sets"]:
+        return {"what": "sets", "ok": False, "summary": "this film has no sets yet", "problems": ["no bible/sets.json: places are single pictures, nothing says which room is which or what is in it"],
+                "next_actions": ["write bible/sets.json (see docs/SETS.md): one set per building, rooms with exits, views, items with boxes"], "sets": {}}
+    for sid, sv in st["sets"].items():
+        for r, rv in sv["rooms"].items():
+            if rv["planned"]: nxt.append(f"{rv['id']} is planned only: give it a location master before a scene is shot there")
+            elif not (rv["fixtures"] or rv["props"]): probs.append(f"{rv['id']} has no items listed: nothing can be checked there")
+    if st.get("lock") is None or (st.get("lock") or {}).get("problem"): probs.append(f"sets are not locked: {(st.get('lock') or {}).get('problem', 'run sets lock')}")
+    elif not st["lock"].get("approved_by"): nxt.append("sets are locked provisionally; a person has not approved the set sheet yet")
+    return {"what": "sets", "ok": not probs, "summary": "; ".join(f"{sid}: {sum(1 for r in sv['rooms'].values() if not r['planned'])} room(s) locked, {sum(1 for r in sv['rooms'].values() if r['planned'])} planned" for sid, sv in st["sets"].items()),
+            "problems": probs, "next_actions": nxt, "look_at": [str(p) for p in (Bible(film).D / "sheets").glob("SET_*.jpg")], **st}
+
+
+def room(film, path, rid, view="front", variant=None):
+    """Is this picture (or clip) the room it should be, and is everything where the room master has it?"""
+    import cv2
+    from . import faces
+    from .sets import Sets, people_boxes
+    from .shotqc import read_frames
+    S = Sets(film); p = pathlib.Path(path); variant = variant or (S.variants(rid, view) or ["master"])[-1]
+    frs = read_frames(p) if p.suffix.lower() in (".mp4", ".mov") else [cv2.imread(str(p))]
+    pick = sorted({int(x) for x in np.linspace(1, len(frs) - 2, 6)}) if len(frs) > 8 else [0]
+    rows = []; worst = {}; probs = []; flags = []
+    for i in pick:
+        f = frs[i]; c = S.check_frame(f, rid, view, variant, people_boxes([x["box"] for x in faces.detect(f) if x["det"] >= 0.5], f.shape))
+        rows.append({"frame": i, "room_ok": c["room_ok"], "matching_points": c["inventory"]["inliers"], "items": {k: v["status"] for k, v in c["inventory"]["items"].items()}})
+        probs += [f"frame {i}: {x}" for x in c["problems"]]; flags += [f"frame {i}: {x}" for x in c["flags"]]
+        for k, v in c["inventory"]["items"].items():
+            order = ["present", "out_of_frame", "hidden", "unknown", "unclear", "changed"]; worst[k] = max(worst.get(k, "present"), v["status"], key=order.index)
+    seen = sum(1 for r in rows if r["room_ok"])
+    return {"what": "room", "ok": not probs and seen > 0, "file": str(p), "room": rid, "view": view, "variant": variant, "summary": f"{rid}: recognised in {seen}/{len(rows)} checked frame(s); " + (", ".join(f"{k} {v}" for k, v in worst.items() if v in ("changed", "unclear")) or "nothing out of place"),
+            "items": worst, "frames": rows, "problems": probs, "notes": flags[:12],
+            "next_actions": (["rebuild the still on the room's locked plate (recipe edit with the plate first, or compose)"] if seen == 0 else []) + (["re-shoot with the missing item named in the prompt as staying where it is"] if probs else []),
+            "look_at": [str(p)] + [str(x) for x in (Bible(film).D / "sheets").glob("SET_*.jpg")]}
+
+
+def final(film, scene_id, tag):
+    """Every join of a finished edit, measured on the file itself (repeated frames, jumps, detail, brightness, sound)."""
+    from .scene import Scene
+    from . import cuts
+    sc = Scene(film, scene_id); w = sc.D / "final" / f"work_{tag}"; v = sc.D / "final" / f"{sc.id}_{tag}_1080p.mp4"
+    if not v.exists() or not (w / "edl.json").exists():
+        return {"what": "final", "ok": False, "summary": f"no finished edit with tag '{tag}'", "problems": [f"{v.name} not found"], "next_actions": ["assemble(film, scene, tag=...)"]}
+    r = cuts.audit_final(v, json.loads((w / "edl.json").read_text()), log=lambda *_: None); (w / "joins.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
+    return {"what": "final", "ok": r["ok"], "file": str(v), "summary": f"{len(r['joins'])} joins, {len(r['problems'])} problem(s), {len(r['repeats'])} repeated frame(s)", "problems": r["problems"],
+            "joins": [{k: j.get(k) for k in ("a", "b", "kind", "time", "ratio", "sharp", "luma", "sound_db", "problems", "notes")} for j in r["joins"]],
+            "next_actions": ["a jump or a detail step on a continuous join: re-run takes for the second shot (its start frame is re-tuned automatically), then assemble again"] if r["problems"] else [], "look_at": [str(v)]}
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) < 2:
         print(__doc__); sys.exit(2)
     try:
         r = {"bible": lambda: bible(a[1]), "scene": lambda: scene(a[1], a[2]), "shot": lambda: shot(a[1], a[2], a[3]), "joins": lambda: joins(a[1], a[2]),
-             "frame": lambda: frame(a[1], a[2], a[3:]), "films": lambda: films(a[1])}[a[0]]()
+             "frame": lambda: frame(a[1], a[2], a[3:]), "films": lambda: films(a[1]), "sets": lambda: sets(a[1]), "room": lambda: room(a[1], a[2], *a[3:6]),
+             "final": lambda: final(a[1], a[2], a[3])}[a[0]]()
     except Exception as e:
         r = {"what": a[0], "ok": False, "summary": f"{type(e).__name__}: {e}", "problems": [str(e)], "next_actions": []}
     _j(r)

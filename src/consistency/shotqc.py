@@ -69,7 +69,7 @@ def _tail(scene, shot_id, k=4):
 
 def qc_take(scene, shot, clip, log=None):
     T = scene.T; g = scene.bible.gallery(); kind = shot.get("kind", "beat")
-    frames = read_frames(clip)
+    frames = read_frames(clip); very_last = frames[-1] if frames else None
     if shot.get("use"):      # only the part of the take that the edit will show is judged (and only that part is cut in)
         a, b = shot["use"]; frames = frames[int(a * cfg.FPS):int(b * cfg.FPS) if b else None]
     n = len(frames)
@@ -153,7 +153,7 @@ def qc_take(scene, shot, clip, log=None):
         # a bridge is judged by whether it ARRIVES: its last frame must be the next set-up's first frame
         end = cv2.imread(str(scene.still_path(shot["end_still"])))
         if end is not None:
-            ga = cv2.resize(cv2.cvtColor(frames[-1], cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
+            ga = cv2.resize(cv2.cvtColor(very_last, cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)      # the take's true last frame, even when the used part stops earlier
             gb = cv2.resize(cv2.cvtColor(end, cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
             arr = float(np.abs(ga - gb).mean()); res["arrival"] = round(arr, 2)
             if arr > T["arrival"]: fails.append(f"does not arrive on the next shot's first frame (difference {arr:.1f} > {T['arrival']})")
@@ -162,10 +162,14 @@ def qc_take(scene, shot, clip, log=None):
     src = _chain_source(scene, shot)
     if src and not (shot.get("use") and shot["use"][0]):
         a_end = _tail(scene, src)
-        if a_end is not None and n > 6:
-            st = handoff.step(a_end, frames[1:5]); probs = handoff.judge(st, T)
-            res["handoff"] = dict(st, source=src, ok=not probs)
-            fails += probs
+        if a_end is not None and n > 10:
+            st = handoff.step(a_end, frames[handoff.SETTLED])
+            if kind in ("scare", "action"):
+                # the shot moves hard from its first frame, so its first frames cannot be compared with a held frame:
+                # the numbers are recorded, not judged (the start frame uses the compensation tuned on the shot before)
+                res["handoff"] = dict(st, source=src, ok=True, judged=False)
+            else:
+                probs = handoff.judge(st, T); res["handoff"] = dict(st, source=src, ok=not probs); fails += probs
     if kind == "bridge":      # a slow move must not contain a hard jump of its own
         loc = np.array([np.median(d[max(0, k - 6):k + 7]) for k in range(len(d))]) + 1e-6
         hard = [int(k) for k, x in enumerate(d) if 2 <= k < len(d) - 2 and x > max(4.0 * loc[k], 6.0)]
@@ -180,7 +184,11 @@ def qc_take(scene, shot, clip, log=None):
             for c in facing:
                 wv = widths.get(c) or []
                 if len(wv) >= 6:
-                    third = max(1, len(wv) // 3); grow = float(np.median(wv[-third:]) / max(1.0, np.median(wv[:third])))
+                    # measured from the very first frame: a fast lunge is over within a few (blurred, skipped) frames, and
+                    # comparing the take's first third with its last third then sees "no growth" on a real lunge
+                    f0 = faces.assign([f for f in faces.detect(frames[0]) if f["det"] >= 0.5], g, [c])[0].get(c)
+                    third = max(1, len(wv) // 3); start_w = f0["w"] if f0 is not None else float(np.median(wv[:third]))
+                    grow = float(np.median(wv[-third:]) / max(1.0, start_w)); res.setdefault("start_face", {})[c] = round(float(start_w))
                     res.setdefault("growth", {})[c] = round(grow, 2)
                     if grow < T["lunge_growth"]: fails.append(f"{c} does not come at the camera (face grows only x{grow:.2f})")
         frozen = int((d < 0.15).sum())

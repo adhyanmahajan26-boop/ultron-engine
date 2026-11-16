@@ -14,4 +14,13 @@ server and the Studio page's Creator tools.
 | Enhance | `python -m creator.enhance in.mp4 out.mp4 [--scale 2] [--fps 48]` | plain ffmpeg unless Real-ESRGAN / RIFE are installed; it sharpens and smooths, it invents no detail |
 | Restyle | `python -m creator.restyle in.mp4 out.mp4 --style "..." --action "..."` | first and last frames restyled, LTX re-performs between them; not frame-accurate |
 
-Not built: pose-by-pose motion transfer (needs a control model that is not installed).
+## Motion transfer (Genjutsu style)
+`python -m creator.motion DRIVER.mp4 OUT.mp4 --action "what the performer does" (--film FILM --char MEERA/night | --face PORTRAIT.png) [--gap 24] [--seconds 5] [--background keep|"a new place"] [--audio driver|ltx]`
+(MCP: `motion_transfer`.) The driving clip is sampled every `--gap` frames; in each sampled frame the performer is
+replaced by the character (image edit, pose kept); LTX plays one shot through those keyframes. The report gives identity
+against the character and how well the face path and overall movement follow the driver. Precision is about one second,
+not frame by frame.
+Frame-accurate control needs an LTX-2.5 control LoRA. On 16 Nov 2026 Lightricks publishes no pose or union control for
+2.5 (only for 2.3, which does not match the installed 2.5 pack); the closest is
+`Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render` (1.31 GB, gated: a Hugging Face account must accept the licence).
+With that file on disk: `--control-lora PATH`.

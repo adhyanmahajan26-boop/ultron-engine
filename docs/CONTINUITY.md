@@ -61,3 +61,29 @@ Redesigned on 16 Nov 2026: sidebar (Image, Edit, Video, Cinema, Song, Director, 
 shows the watcher reports (bible sheets, shots with identity bars, joins coloured by verdict, takes tried, cuts) and
 starts the same background jobs, and a Creator tools page. The previous page is at `/classic`. Files replaced are
 backed up as `*.bak-2026-11-16-before-cinema` and `*.bak-2026-11-16-before-redesign` in `~/ai/content-studio/web`.
+
+
+## Invisible joins: what a chained join still gets wrong, and what fixes each part
+
+Chaining (shot B starts on a frame of shot A) puts the same picture on both sides of a join. On 16 Nov 2026 a person
+still saw the join in the kitchen scene. Measured causes, and the fix for each:
+
+| What gave the join away | Measured | Fixed where |
+|---|---|---|
+| The edit dropped a frame and repeated the next one | `-ss 0.042` skipped frame 1; the encoder filled the hole | `assemble.py` counts whole frames (no seconds), and checks every segment's frame count |
+| B is softer than A | B's frames held 70% of A's fine detail | `handoff.py`: the start frame is sharpened before the model sees it (start x1.35); take QC measures frames 4-7 of B against A's last frames and `takes.py` re-tunes and re-renders the same seed until it is within 0.84-1.18 |
+| B's first frames are darker, then B settles at its own level | frames 1-3 dip 3-10% | `joinfix.py` in the edit: a gain per frame for the first 7 frames easing into one gain for the take |
+| Region by region B sits lighter or darker than A | a one-frame pulse of about 1.5 grey levels | `joinfix.py`: the blurred difference at the join is added back and faded out over 12 frames |
+| B moves at full speed from frame 1 while A ended still | 0.3 against 4.5 per frame | `joinfix.py`: B's first frames are played slowed (flow-interpolated) and brought up to speed over 14 frames; the shot gets about 6 frames longer. Not applied to talk shots (lip-sync) or fast beats |
+| A take pinned to an end frame snaps to it over its last frames | brightness 17.5 to 12 in 3 frames | `scene.py`: such a shot's usable part stops 9 frames early when the next shot is chained to it (`"snap": false` on the shot opts out after checking) |
+| The sound switched | separate room tone per take, 4 ms fades | `assemble.py`: 0.24 s equal-power crossfade on mirrored tails, room-tone level carried across |
+
+Do NOT lift the start frame's brightness to cure the dip. It was tried (x1.04 to x1.17): the first frames then match on
+average, and the rest of the take is that much too bright.
+
+The check that would have caught it: `python -m consistency.cuts <film> <SCENE> final <tag>` (also `watch final`, MCP
+`watch_final`, and it runs at the end of every `assemble`). It reads the finished file and reports, per join: repeated
+frames, the change at the join against the changes around it, detail, brightness, colour and sound level before and
+after, each compared with what the shots do on their own. `assemble --final` refuses to deliver a file that fails it.
+
+The gate now covers one edit at a time: `review gate --edit one_take`, `assemble --edit one_take --tag one_take`.

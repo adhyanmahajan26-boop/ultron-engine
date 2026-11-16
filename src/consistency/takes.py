@@ -102,10 +102,11 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
             # the start frame came back out of the model softer / darker than the previous shot ends: correct the start
             # frame by the measured error. If that was the take's only problem the same seed is rendered again and the
             # attempt is not counted; otherwise the next seed gets the corrected frame.
-            stills_mod.retune_handoff(scene, shot["still"], ho, log); retunes += 1
             only = all("chained start" in f for f in r["fails"])
-            if only:
-                done -= 1; continue
+            if any("detail step" in f for f in r["fails"]):      # only detail is tuned on the start frame; brightness is levelled in the edit
+                stills_mod.retune_handoff(scene, shot["still"], ho, log); retunes += 1
+                if only:
+                    done -= 1; continue
         k += 1
     passed = [r for r in results if r.get("ok")]
     link = scene.D / "clips" / f"{sid}.mp4"; link.unlink(missing_ok=True)

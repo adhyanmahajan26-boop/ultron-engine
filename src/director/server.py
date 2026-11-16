@@ -108,7 +108,8 @@ def guide() -> dict:
             "Identity is measured against the master gallery. Stills need 0.58, takes 0.55 (close-up) / 0.50 (medium, action) on the 20th percentile. Lowering a bar needs id_min plus a written why.",
             "A take that fails is never used. After 6 failed takes the shot is blocked: rewrite the prompt (calmer expression, fewer moves), do not lower the bar.",
             "Joins: continuous (chained) and character cuts are fine; same person + same framing = jump cut; a change of state with nothing in between = skipped action; never cut during physical contact.",
-            "For a long unbroken shot chain takes: each shot's still is frame:<previous shot>:last. Each take is at most 10 s (241 frames).",
+            "For a long unbroken shot chain takes: each shot's still is frame:<previous shot>:last. Each take is at most 10 s (241 frames). The runner tunes each start frame so detail carries across, the edit levels brightness and eases a jerky start in; after assemble run watch_final.",
+            "Places: a house is a set with rooms (SET/ROOM), exits and items (bible/sets.json). Shoot a room only from its locked views; watch_room tells you whether a frame is that room and what is out of place.",
             "One heavy job at a time is enforced for you. Launch long runs through these tools (they run in the background).",
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
         ],
@@ -122,12 +123,13 @@ def guide() -> dict:
             "edit": {"order": ["T01", "T02", {"black": 1.0}], "match_cuts": ["A>B"], "morph": {"A>B": 4}, "grade": "ffmpeg filter", "music": {"file": "...", "gain": -19}, "sfx": [], "subs": True},
         },
         "tools_by_purpose": {
-            "look": ["films", "watch_bible", "watch_scene", "watch_shot", "watch_joins", "watch_frame", "job_status", "jobs"],
+            "look": ["films", "watch_bible", "watch_set", "watch_scene", "watch_shot", "watch_joins", "watch_room", "watch_final", "watch_frame", "job_status", "jobs"],
             "author": ["read_bible", "read_scene", "write_scene", "scene_template"],
             "make": ["build_bible", "lock_bible", "build_stills", "render_takes", "review_sheet", "record_review", "gate", "assemble"],
             "continuity": ["judge_cuts", "add_bridge", "chain_shot"],
             "film language": ["cinema_options", "cinema_brief", "angle_reshoot"],
-            "creator": ["beat_reel", "add_captions", "thumbnail", "carousel", "ad_variations", "dub_transcribe", "dub_render", "enhance", "restyle"],
+            "creator": ["beat_reel", "add_captions", "thumbnail", "carousel", "ad_variations", "dub_transcribe", "dub_render", "enhance", "restyle", "motion_transfer"],
+            "sets": ["watch_set", "watch_room", "add_room_view"],
         },
         "also_available": "The content-studio MCP has the raw generators (generate_image, edit_image, generate_video, generate_music, generate_speech, lipsync, transcribe) and the Studio web UI runs on port 8790.",
     }
@@ -429,6 +431,50 @@ def restyle(video: str, out: str, style: str, action: str) -> dict:
     """Re-perform a clip in a new visual style: first and last frames are restyled by image edits and LTX plays the
     described action between them. Not frame-accurate. Background job."""
     return _job("restyle", ["-m", "creator.restyle", str(Path(video).expanduser()), str(Path(out).expanduser()), "--style", style, "--action", action], out)
+
+
+@mcp.tool()
+def motion_transfer(driver: str, out: str, action: str, film: str = "", char: str = "", face: str = "", gap: int = 24, seconds: float = 5.0, background: str = "keep", audio: str = "ltx") -> dict:
+    """Motion transfer (Genjutsu style): the performance in the `driver` clip, played by another character. Say who
+    plays it with film + char ("MEERA/night", a bible character) or with face (a portrait file). `action` describes
+    what the performer does, present tense. The driver is sampled every `gap` frames (24 = once a second), the character
+    is put into each sampled pose, and LTX plays one shot through them. The job's last line is a JSON report: identity
+    against the character and how well the face path and movement follow the driver. Background job."""
+    args = ["-m", "creator.motion", str(Path(driver).expanduser()), str(Path(out).expanduser()), "--action", action, "--gap", str(gap), "--seconds", str(seconds), "--background", background, "--audio", audio]
+    args += (["--film", _film(film), "--char", char] if film and char else ["--face", str(Path(face).expanduser())])
+    return _job("motion", args, out)
+
+
+# ── sets: the house ──────────────────────────────────────────────────────────
+@mcp.tool()
+def watch_set(film: str) -> dict:
+    """The house as the bible has it: every room with its ID (SET/ROOM), the exits that join the rooms, the locked views
+    of each room, and the fixtures and props that belong in each room. Open the sheet under look_at to see the boxes."""
+    return _run(["-m", "consistency.watch", "sets", _film(film)])
+
+
+@mcp.tool()
+def watch_room(film: str, image_or_clip: str, room: str, view: str = "front", variant: str = "") -> dict:
+    """Is this still or take the room it should be (room = "HAVELI/KITCHEN"), and is every fixture and prop where the
+    room master has it? Per item: present, hidden (someone stands in front), out_of_frame, unclear, or changed. A fire or
+    lamp marked lit must still be burning. Advisory for small items in dark or blurred frames: check those by eye."""
+    return _run(["-m", "consistency.watch", "room", _film(film), str(Path(image_or_clip).expanduser()), room, view] + ([variant] if variant else []), timeout=300)
+
+
+@mcp.tool()
+def add_room_view(film: str, room: str, name: str, yaw: float, pitch: float = 0.0, source_view: str = "front", variant: str = "master") -> dict:
+    """Make a new locked view of a room (the reverse angle, the left wall) as an angle reshoot of an existing locked
+    view. A view is made ONCE: what it shows becomes the truth for that side of the room. Afterwards list its items in
+    bible/sets.json and re-lock the sets. Background job."""
+    return _job("room_view", ["-m", "consistency.sets", _film(film), "view", room, name, "--yaw", str(yaw), "--pitch", str(pitch), "--from", source_view, "--variant", variant], f"{room}/{name}")
+
+
+@mcp.tool()
+def watch_final(film: str, scene: str, tag: str = "cut") -> dict:
+    """Check a FINISHED edit join by join, on the file itself: repeated frames, a jump at the join, a change of detail,
+    brightness or colour across it, and the sound level. Run it after every assemble; a continuous take is only done
+    when this is clean."""
+    return _run(["-m", "consistency.watch", "final", _film(film), scene, tag], timeout=300)
 
 
 # ── jobs ─────────────────────────────────────────────────────────────────────

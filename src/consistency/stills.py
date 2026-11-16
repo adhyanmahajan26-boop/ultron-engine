@@ -140,7 +140,15 @@ def build_still(scene, name, force=False, log=print):
         if recipe == "as-is" and spec["refs"][0].startswith("frame:") and spec.get("handoff", True) is not False:
             # a chained start frame comes back out of the model softer and darker than it went in: pre-compensate it
             old_meta = scene.still_meta(name) or {}
-            comp = dict(handoff.DEFAULT, **(spec["handoff"] if isinstance(spec.get("handoff"), dict) else old_meta.get("handoff") or {}))
+            # starting point: this still's own tuned values, else the values tuned for the hand-off just before it in
+            # the chain (same framing and light, so they are close), else the defaults
+            src_shot = spec["refs"][0].split(":")[1]; prior = {}
+            try:
+                prior = (scene.still_meta(scene.shot(src_shot).get("still", "")) or {}).get("handoff") or {}
+            except StopIteration:
+                pass
+            tuned = spec["handoff"] if isinstance(spec.get("handoff"), dict) else {"sharp": (old_meta.get("handoff") or prior or handoff.DEFAULT).get("sharp", handoff.DEFAULT["sharp"])}
+            comp = dict(handoff.DEFAULT, **tuned)      # only the detail value is carried over; brightness is never pre-lifted
             cv2.imwrite(str(tmp), handoff.compensate(cv2.imread(str(tmp)), comp)); extra_meta["handoff"] = comp
         if recipe == "dim":      # the same picture darker or brighter: nothing is generated, so nothing can drift
             im = cv2.imread(str(tmp)).astype(np.float32) * float(spec.get("gain", 0.15)) + float(spec.get("lift", 0.0))

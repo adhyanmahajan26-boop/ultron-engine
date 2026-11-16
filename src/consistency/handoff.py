@@ -1,5 +1,7 @@
 """Hand-off between chained takes: keep detail and brightness the same on both sides of a join.
 
+(Detail only. Brightness, tone and a jerky start are carried across in the edit: see joinfix.py.)
+
 What goes wrong. Shot B starts on a frame of shot A. That frame goes through the video file and the model's image
 encoder, and what the model plays back from it is softer and a little darker than what went in. Measured on the kitchen
 scene: the first frames of B held about 70% of the fine detail of A's last frames and about 96% of the brightness.
@@ -14,7 +16,11 @@ Frame 0 of B, the compensated picture itself, is never shown: the edit goes from
 """
 import numpy as np, cv2
 
-DEFAULT = {"sharp": 1.40, "luma": 1.04}      # starting point; every chained still carries its own tuned values
+DEFAULT = {"sharp": 1.35, "luma": 1.0}      # starting point; every chained still carries its own tuned detail value
+# Brightness is NOT pre-compensated. A take settles at the brightness of the start frame it was given; only its first
+# 3-6 frames dip. Lifting the start frame (tried first: x1.04 to x1.17) cured the dip on average and left the rest of
+# the take that much too bright. The dip is levelled in the edit instead (joinfix), frame by frame.
+SETTLED = slice(4, 8)      # the frames of B that are compared with A's last frames: after the dip, before the action
 
 
 def _y(f):
@@ -78,5 +84,4 @@ def compensate(img, comp):
 
 def retune(comp, st):
     """Correct the compensation by the measured error (multiplicative, clamped so it cannot run away)."""
-    return {"sharp": round(float(np.clip(comp.get("sharp", 1.0) / max(st["sharp"], 0.2), 0.7, 3.2)), 3),
-            "luma": round(float(np.clip(comp.get("luma", 1.0) / max(st["luma"], 0.5), 0.9, 1.2)), 4)}
+    return {"sharp": round(float(np.clip(comp.get("sharp", 1.0) / max(st["sharp"], 0.2), 0.7, 3.2)), 3), "luma": float(comp.get("luma", 1.0))}

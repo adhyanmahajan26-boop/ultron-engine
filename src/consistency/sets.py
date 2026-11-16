@@ -111,8 +111,11 @@ class Sets:
     def register(self, frame, plate_img, key=None):
         """Where is the locked view inside this frame? -> {"M": 2x3 plate->frame (scale, turn, shift), inliers, scale}
         or inliers 0 when the frame does not show that view. A crop, a push-in or a pan of the same view all register."""
-        fh, fw = frame.shape[:2]; pi = cv2.resize(plate_img, (fw, fh)) if plate_img.shape[:2] != (fh, fw) else plate_img
-        pa, da = self._features(pi, key); pb, db_ = self._features(frame)
+        # everything is measured at the PLATE's own size (stills can be 1280x720, takes 1024x576): the frame is brought
+        # to that size first, so cached plate features and item boxes always mean the same pixels
+        ph, pw = plate_img.shape[:2]
+        if frame.shape[:2] != (ph, pw): frame = cv2.resize(frame, (pw, ph), interpolation=cv2.INTER_AREA)
+        pa, da = self._features(plate_img, key); pb, db_ = self._features(frame)
         if da is None or db_ is None or len(pa) < 8 or len(pb) < 8:
             return {"M": None, "inliers": 0, "scale": None}
         m = cv2.BFMatcher(cv2.NORM_L2).knnMatch(da, db_, k=2)
@@ -153,8 +156,11 @@ class Sets:
         """Every item of the room against this frame. -> {"registered", "inliers", "items": {id: {status, score, box}}}
         status: present | hidden (a person or other large foreground is in front of it) | out_of_frame | changed | unknown.
         `people`: boxes (x0, y0, x1, y1 in frame pixels) of known people, e.g. face boxes grown to bodies."""
-        plate = cv2.imread(str(self.plate(rid, view, variant))); fh, fw = frame.shape[:2]
-        plate = cv2.resize(plate, (fw, fh)); reg = self.register(frame, plate, key=str(self.plate(rid, view, variant)))
+        plate = cv2.imread(str(self.plate(rid, view, variant))); fh, fw = plate.shape[:2]
+        if frame.shape[:2] != (fh, fw):
+            sx, sy = fw / frame.shape[1], fh / frame.shape[0]; people = [(x0 * sx, y0 * sy, x1 * sx, y1 * sy) for x0, y0, x1, y1 in people]
+            frame = cv2.resize(frame, (fw, fh), interpolation=cv2.INTER_AREA)
+        reg = self.register(frame, plate, key=str(self.plate(rid, view, variant)))
         out = {"room": rid, "view": view, "variant": variant, "registered": reg["M"] is not None and reg["inliers"] >= MIN_INLIERS, "inliers": reg["inliers"], "scale": reg["scale"], "items": {}}
         if not out["registered"]:
             for it in self.items(rid, view, variant):
@@ -168,7 +174,10 @@ class Sets:
             return (g - mu) / sd
         a, b = norm(warped), norm(frame)
         # large foreground = where the frame's structure disagrees with the room over a big connected area (a person)
-        dis = (cv2.GaussianBlur(np.abs(a - b), (0, 0), 6) > 0.9).astype(np.uint8) & valid.astype(np.uint8)
+        la, lb = cv2.cvtColor(warped, cv2.COLOR_BGR2LAB).astype(np.float32), cv2.cvtColor(frame, cv2.COLOR_BGR2LAB).astype(np.float32)
+        col = cv2.GaussianBlur(np.abs(la[..., 1:] - lb[..., 1:]).sum(axis=2), (0, 0), 6)      # chroma difference ignores relighting
+        dis = ((cv2.GaussianBlur(np.abs(a - b), (0, 0), 6) > 0.8) | (col > 14)).astype(np.uint8) & valid.astype(np.uint8)
+        dis = cv2.morphologyEx(dis, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
         nlab, lab, stats, _ = cv2.connectedComponentsWithStats(dis, 8)
         fg = np.zeros((fh, fw), bool)
         for k in range(1, nlab):
@@ -191,9 +200,16 @@ class Sets:
                 else:
                     ncc = None
                 rec["score"] = None if ncc is None else round(ncc, 3); rec["hidden_share"] = round(hid, 2)
-                if hid > 0.6 or ncc is None: rec["status"] = "hidden"
+                tex = float(np.abs(pa[ok]).mean()) if ok.sum() > 60 else 0.0; rec["texture"] = round(tex, 2)      # how much there is to recognise
+                sharp_view = reg["inliers"] >= 40 and 0.85 <= (reg["scale"] or 1) <= 1.2      # a wide, sharp view of the room; in a close-up the room is soft
+                if it.get("lit"):      # a fire or lamp: it must still be burning (bright pixels where the room master has them)
+                    gp, gf = cv2.cvtColor(warped[cy0:cy1, cx0:cx1], cv2.COLOR_BGR2GRAY), cv2.cvtColor(frame[cy0:cy1, cx0:cx1], cv2.COLOR_BGR2GRAY)
+                    want, got = float(np.percentile(gp, 99.5)), float(np.percentile(gf, 99.5)); rec["light"] = [round(got), round(want)]
+                    rec["status"] = "hidden" if hid > 0.45 else "present" if got >= 0.45 * want else "changed"
+                    out["items"][it["id"]] = rec; continue
+                if hid > 0.45 or ncc is None: rec["status"] = "hidden"
                 elif ncc >= 0.30: rec["status"] = "present"
-                elif ncc < 0.12 and hid < 0.25: rec["status"] = "changed"
+                elif ncc < 0.10 and hid < 0.15 and tex > 0.45 and sharp_view: rec["status"] = "changed"      # clear view, clear object, no match
                 else: rec["status"] = "unclear"
             out["items"][it["id"]] = rec
         return out
@@ -213,7 +229,7 @@ class Sets:
             else:
                 flags.append(f"could not line this frame up with {rid}/{view} ({inv['inliers']} matching points): the room must be checked by eye")
         for iid, r in inv["items"].items():
-            if r["status"] == "changed": probs.append(f"{iid} ({r.get('desc', '')}) is not where the room master has it, or has changed")
+            if r["status"] == "changed": probs.append(f"{iid} ({r.get('desc', '')}) " + ("has gone out" if "light" in r else "is not where the room master has it, or has changed"))
             elif r["status"] == "unclear": flags.append(f"{iid}: could not be confirmed (match {r.get('score')}), check by eye")
         return {"room": rid, "view": view, "variant": variant, "room_ok": inv["registered"], "found": found, "inventory": inv, "problems": probs, "flags": flags}
 

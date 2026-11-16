@@ -36,6 +36,16 @@ class Scene:
             (self.D / d).mkdir(parents=True, exist_ok=True)
         self.shots = self.spec["shots"]
         self.cast = self.spec.get("cast", {})
+        # A take that is pinned to an end frame snaps to it over its last few frames (brightness and tone jump when the
+        # take had drifted from that picture). When the NEXT shot is chained to this one, those frames must never be
+        # shown or handed on: the shot's usable part stops before the last latent frame (8 frames + 1).
+        chained_on = set()
+        for st in self.spec.get("stills", {}).values():
+            r = (st.get("refs") or [""])[0]
+            if st.get("use_ref_as_is") and r.startswith("frame:"): chained_on.add(r.split(":")[1])
+        for sh in self.shots:
+            if sh.get("end_still") and sh["id"] in chained_on and not sh.get("use") and sh.get("snap", True):      # "snap": false = checked, this take ends cleanly
+                sh["use"] = [0, round((sh["frames"] - 9) / 24.0 + 1e-4, 4)]; sh["use_auto"] = True
 
     def shot(self, shot_id):
         return next(s for s in self.shots if s["id"] == shot_id)
