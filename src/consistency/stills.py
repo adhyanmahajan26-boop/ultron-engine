@@ -72,7 +72,7 @@ def check_still(scene, img_path, spec, log=None):
     hs = spec.get("hands", {})
     hmax = hs.get("max", 2 * max(1, len(chars)))
     hres = hands.detect([img_path]).get(str(img_path)) or []
-    hf, hfl, hstat = hands.judge([hres], hmax, hs.get("expected", False))
+    hf, hfl, hstat = hands.judge([hres], hmax, hs.get("expected", False), hs.get("count"))
     fails += hf; flags += hfl
     loc = None
     if spec.get("wide") and spec.get("location"):

@@ -127,8 +127,13 @@ def qc_take(scene, shot, clip, log=None):
         for k, i in enumerate(pick):
             p = os.path.join(td, f"{k:02d}.jpg"); cv2.imwrite(p, frames[i]); paths.append(p)
         hd = hands.detect(paths); fh = [hd.get(p) or [] for p in paths]
-    hf, hfl, hstat = hands.judge(fh, hmax, hs.get("expected", False))
+    hf, hfl, hstat = hands.judge(fh, hmax, hs.get("expected", False), hs.get("count"))
     fails += hf; flags += hfl; res["hands"] = hstat
+    if hs.get("expected") and not facing:      # a hand close-up with no face: look for skin the detector cannot explain
+        un = [hands.unexplained_skin(frames[i], h)[0] for i, h in zip(pick, fh)]
+        res["hands"]["unexplained_skin"] = un
+        if sum(1 for u in un if u >= 1) >= 0.5 * len(un):
+            flags.append(f"skin-coloured regions the hand detector cannot explain in {sum(1 for u in un if u >= 1)}/{len(un)} frames (possible extra or malformed hand)")
     res["hand_boxes"] = [[h["box"] for h in x] for x in fh]; res["hand_frames"] = pick
     # ---- costume (within the take)
     for c in facing:

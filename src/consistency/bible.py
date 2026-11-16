@@ -362,10 +362,12 @@ class Bible:
                 continue
             faces_row = [("seed (locked face)", self.seed(cid), "1.00")] + [(n, self.view(cid, n), f"{v['score']:.2f}") for n, v in st.get("views", {}).items() if not v.get("failed")]
             cos_row = [(f"costume: {n}", self.M / cid / f"costume_{n}.png", f"{v['score']:.2f}") for n, v in st.get("costumes", {}).items() if not v.get("failed")]
+            key_row = [(f"cut-out source: {n}", self.M / cid / f"key_{n}.png", f"{v['key']['score']:.2f}") for n, v in st.get("costumes", {}).items()
+                       if not v.get("failed") and v.get("key") and not v["key"].get("failed") and (self.M / cid / f"key_{n}.png").exists()]
             prop_ids = sorted({p for cs in c.get("costumes", {}).values() for p in cs.get("props", [])} | set(c.get("props", [])))
             prop_row = [(f"prop: {p}", self.M / "_prop" / f"{p}.png", "") for p in prop_ids if (self.M / "_prop" / f"{p}.png").exists()]
             TW, TH = 384, 216; cols = 5; pad = 8
-            items = [faces_row, cos_row + prop_row]
+            items = [faces_row, cos_row + prop_row, key_row]
             n_rows = sum((len(r) + cols - 1) // cols for r in items if r)
             W = cols * TW + (cols + 1) * pad; H = 96 + n_rows * (TH + pad) + pad + 70
             sheet = Image.new("RGB", (W, H), (18, 18, 20)); d = ImageDraw.Draw(sheet)

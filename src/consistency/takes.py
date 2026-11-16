@@ -64,12 +64,16 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
                 log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
     N = max_takes or shot.get("takes", scene.T["takes"]); results = []
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
+    # a take belongs to one exact prompt + start/end frame: change either and old takes are not reused
+    import hashlib
+    sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps(scene.still_meta(shot[k]).get("sha")) for k in ("still", "end_still") if shot.get(k)])
+    tag = hashlib.sha1(sig.encode()).hexdigest()[:6]
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()
     done = 0
     for k in range(N + len(rejected)):
         if done >= N:
             break
-        seed = base + 1000 * k; out = scene.take_path(sid, seed)
+        seed = base + 1000 * k; out = scene.D / "clips" / f"{sid}_s{seed}_{tag}.mp4"
         if out.name in rejected:
             continue
         done += 1
