@@ -1,0 +1,99 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Ultron Engine - setup brief for an RTX 3050 PC</title>
+<style>
+@page{size:A4;margin:16mm 15mm}
+body{font:10.5pt/1.45 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#111;margin:0}
+h1{font-size:21pt;margin:0 0 2pt}h2{font-size:13.5pt;margin:16pt 0 4pt;border-bottom:1.5px solid #222;padding-bottom:2pt}h3{font-size:11pt;margin:10pt 0 2pt}
+.sub{color:#555;margin-bottom:8pt}
+code,pre{font-family:Menlo,Consolas,monospace;font-size:9pt}pre{background:#f3f3f3;border-radius:4px;padding:6pt 8pt;white-space:pre-wrap;margin:4pt 0}
+code{background:#f3f3f3;padding:0 2pt;border-radius:2px}
+.box{border:1.5px solid #b00020;background:#fff4f4;border-radius:4px;padding:6pt 9pt;margin:8pt 0}
+.ok{border:1.5px solid #1b6e2d;background:#f2fbf4;border-radius:4px;padding:6pt 9pt;margin:8pt 0}
+table{border-collapse:collapse;width:100%;margin:5pt 0}td,th{border:1px solid #bbb;padding:3pt 5pt;vertical-align:top;font-size:9.5pt}th{background:#eee;text-align:left}
+ul,ol{margin:3pt 0 3pt 16pt;padding:0}li{margin:1.5pt 0}
+.small{font-size:9pt;color:#555}
+</style></head><body>
+
+<h1>Ultron Engine: setup brief for a PC with an RTX 3050</h1>
+<div class="sub">Written for <b>Claude</b> (Claude Code or Claude desktop). The person who gave you this PDF wants you to set up the Ultron Engine on their computer. Read all of it first, then follow it in order.</div>
+
+<div class="box"><b>Read this before anything else (honest hardware reality).</b> Ultron Engine was built and tested on an <b>Apple M3 Ultra Mac with 96 GB memory</b>. Its local models are <b>MLX builds that only run on Apple Silicon</b>. An RTX 3050 (4, 6 or 8 GB of VRAM, depending on the card) <b>cannot run those models</b>, and it is too small to run the heavy video models comfortably. So the plan here is <b>mixed</b>: heavy generation (video, image editing) in the <b>cloud on a rented GPU</b>, light jobs (speech recognition, editing, quality checks, optionally still images) on this PC. Do not promise the user that video will generate locally; nobody has tested that on a 3050.</div>
+
+<h2>1. Rules you must follow</h2>
+<ul>
+<li><b>Ask before you decide.</b> Use the question list in section 3. Do not pick local / cloud / mixed for the user.</li>
+<li><b>Never download anything without a clear yes.</b> For every download tell the user the <b>file or repo name, the source URL and the size</b>, then wait. This includes models, installers, Python packages and Docker images.</li>
+<li><b>Never type, paste, store or echo passwords, API keys or payment details.</b> The user creates any cloud account, adds billing and creates the API key <i>themselves</i>. They put the key in an environment variable; you only ever refer to the variable's <i>name</i>.</li>
+<li><b>One heavy job at a time</b> (any video, image-edit or large-model job). Running several at once crashed our Mac.</li>
+<li><b>Be honest in your reports</b>: say what you ran and measured, and what you did not test. Do not claim speeds or quality you have not seen.</li>
+<li><b>Content rules:</b> never pull copyrighted audio or video from the internet; keep fan content of copyrighted characters (anime, films) private; do not clone anyone's voice or face without their consent.</li>
+<li>Do not change system or security settings, and do not run commands as administrator unless the user approves that specific command.</li>
+</ul>
+
+<h2>2. What the engine is (so you can explain it)</h2>
+<p>A pipeline for short AI videos: <b>keyframe images</b> (one clear picture per shot) &rarr; <b>image-to-video</b> (LTX-2.5 is the fast default: about 2 minutes per 4 s clip on the Mac; MiniMax-H3 was clearer for fight choreography but about 6x slower) &rarr; <b>music</b> (ACE-Step) &rarr; optional <b>voice</b> (Fish / Chatterbox) &rarr; <b>review of every take</b> &rarr; <b>edit with ffmpeg</b>, cutting on the music's strongest hits &rarr; loudness-normalise. The repo also holds QA tools, a memory guard, example edit scripts and 10 Claude skills with the lessons learned. Public repo: <b>https://github.com/adhyanmahajan26-boop/ultron-engine</b> (start with <code>README.md</code>, <code>CLAUDE.md</code>, <code>docs/</code>).</p>
+
+<h2>3. Questions to ask the user (one short round, then act)</h2>
+<ol>
+<li>Which exact graphics card is it: RTX 3050 with 4, 6 or 8 GB? Laptop or desktop? (You can check yourself with <code>nvidia-smi</code>; confirm with them.)</li>
+<li>Windows, Linux or WSL? How much system RAM and free disk space? (Models are large: plan 50+ GB free.)</li>
+<li>Are they willing to <b>rent a cloud GPU</b> for video? Explain that it costs money per hour (you do not know current prices; they must look at the provider's page), that <i>they</i> create the account and billing, and that without it, video on this PC will be very limited or not possible.</li>
+<li>What do they want to make (short anime/live-action fights, talking videos in their own voice, music videos, reels)? This decides what to install.</li>
+<li>Do they want <b>local</b> stills (images) on this PC, or also cloud for images?</li>
+</ol>
+
+<h2>4. Step-by-step</h2>
+<h3>Step 1: look at the machine (read-only, no consent needed)</h3>
+<pre>nvidia-smi
+python --version ; git --version ; ffmpeg -version ; node --version ; uv --version
+</pre>
+<h3>Step 2: prerequisites (ask first, tell them what each is)</h3>
+<p>On Windows, the repo's shell scripts were only tested on macOS. <b>Recommend WSL2 (Ubuntu)</b> for the engine's scripts; this is untested by the authors. Installing WSL needs administrator rights and a reboot, so ask. Windows installs with winget, if the user approves:</p>
+<pre>winget install --id Git.Git
+winget install --id Python.Python.3.12
+winget install --id Gyan.FFmpeg
+winget install --id OpenJS.NodeJS
+winget install --id astral-sh.uv
+</pre>
+<h3>Step 3: get the repo (small, a few MB)</h3>
+<pre>git clone https://github.com/adhyanmahajan26-boop/ultron-engine.git
+cd ultron-engine
+python ultron.py models     # shows the catalog, sizes and licences
+</pre>
+<p>Read <code>CLAUDE.md</code> and <code>docs/PROMPTING.md</code>. <b>Important:</b> <code>python ultron.py setup</code> will warn that this is not Apple Silicon. Run it in <b>cloud</b> or <b>mixed</b> mode and mark the Apple-only components as <code>cloud</code> or <code>skip</code>. Do not download the MLX models: they will not run on this PC.</p>
+<h3>Step 4: choose what runs where</h3>
+<table>
+<tr><th>Job</th><th>Suggested place for a 3050</th><th>Status</th></tr>
+<tr><td>Video (image-to-video)</td><td><b>Cloud GPU</b> (the user rents one). A 24 GB-class card is a sensible target; check each model's page for its VRAM need.</td><td>Authors tested LTX-2.5 only on the Mac. Cloud runs are <b>untested</b> by the authors.</td></tr>
+<tr><td>Video, local attempt</td><td>Only if the user insists: a quantised LTX GGUF (Q2/Q3) in ComfyUI with the <code>ComfyUI-GGUF</code> nodes, tiled VAE, very low resolution (about 640x360), short clips.</td><td>Public guides describe 10-12 GB cards for this; <b>8 GB is tight, 4-6 GB probably fails</b>. Nobody has verified a 3050. Try one tiny clip and report honestly. Wan 2.2 (5B) is reported to fit 8 GB with offloading (a Hugging Face forum thread); also unverified here.</td></tr>
+<tr><td>Still images / keyframes</td><td>Local is possible: FLUX.1-schnell as a GGUF (Q4/Q5) in ComfyUI + ComfyUI-GGUF, text encoder and VAE offloaded to system RAM, VAE tiling on. A GPU vendor lists about 22 s per 1024-px image on a 6 GB 3050 (vendor figure, unverified).</td><td>Ask the user before each download. Image edits that keep a person's face (Qwen-Image-Edit) are too big: use cloud.</td></tr>
+<tr><td>Speech check / word timestamps</td><td>Local: Whisper through <code>faster-whisper</code> (a small or medium model).</td><td>Light job; confirm VRAM use on the machine before claiming it fits.</td></tr>
+<tr><td>Voice clone / voice conversion</td><td>Local if the model's card says it fits the VRAM (Chatterbox is MIT-licensed); otherwise cloud.</td><td>Needs the speaker's consent. Check the model card; do not assume.</td></tr>
+<tr><td>Music</td><td>Cloud (ACE-Step build used by the authors is Apple-only), or the user supplies their own music.</td><td>Never download copyrighted tracks.</td></tr>
+<tr><td>Editing, QA, loudness</td><td><b>Local</b>: ffmpeg + the scripts in <code>src/tools</code> and <code>src/pipelines</code> (these need Python packages: numpy, soundfile, librosa; the face-match tool needs insightface/onnxruntime).</td><td>Authors tested on macOS only.</td></tr>
+</table>
+<h3>Step 5: cloud GPU (experimental design in the repo)</h3>
+<p>The repo has <code>docs/CLOUD.md</code>, <code>cloud/backends.py</code> and <code>cloud/worker_template.py</code>. The protocol: <code>POST {url}/run</code> then poll <code>GET {url}/jobs/{id}</code>, authenticated with a key read from an environment variable <i>name</i> the user chooses. <b>The template contains no model code</b>: on the rented GPU you must install a CUDA build of the video model (for LTX, the upstream Lightricks release; ComfyUI is another common route) and plug it in. Walk the user through it step by step and ask before each download or install on the rented machine. Tell the user that this part has not been proven by the authors.</p>
+<p>The user, not you, must: create the cloud account, add payment, create the API key, and put it in their shell, for example <code>setx MY_GPU_KEY "..."</code> typed by them. You then run:</p>
+<pre>python ultron.py setup --mode mixed --local asr_whisper --cloud "video_ltx=https://THEIR-URL|MY_GPU_KEY" --download &lt;only what the user approved&gt;
+python ultron.py doctor</pre>
+
+<h2>5. How to make good videos (the lessons, short)</h2>
+<ul>
+<li><b>Storyboard first.</b> One clear action per shot, one hero and one opponent. Avoid crowds and mobs (they morph).</li>
+<li><b>One still per shot</b>, 1024x576. The first frame of a clip is copied, so make it photoreal or cleanly drawn.</li>
+<li><b>Prompt for action like this</b> (tested): describe what <i>changes</i>, not the picture; present tense, one paragraph, 60-110 words; <b>one event and at most two chained beats per 4 s</b> ("as / then / while"); say who is on the <b>left/right</b>; describe the <b>physical result</b> of each hit (ash, sparks, stagger, collapse) and secondary motion (coat, rain); camera <b>locked or a slow push-in, never "orbits" or "drifts around"</b> (that changed the room and the actor); avoid negations.</li>
+<li>Frame counts for LTX are 8k+1 (73 = 3 s, 97 = 4 s). Make 2 takes per shot, review every take as a contact sheet, pick the best.</li>
+<li><b>Edit</b>: cut on the music's strongest percussive hits (see <code>src/pipelines/build_priest.py</code>), white flashes on impacts, simple sound effects, loudness -14 to -15 LUFS, make a phone copy.</li>
+<li>Check results honestly: duration, loudness, a frame sheet of the final cut; list the flaws when you hand it over.</li>
+</ul>
+
+<h2>6. Definition of done (report this to the user)</h2>
+<ol>
+<li><code>python ultron.py doctor</code> output pasted, with what is OK and what is missing.</li>
+<li>One test: a 3-4 s clip (cloud or local) or, if video is not possible yet, one still plus one ffmpeg edit. Say exactly what ran, how long it took and what failed.</li>
+<li>A plain list of what is <b>not verified</b> on this PC.</li>
+</ol>
+
+<div class="ok"><b>Summary for the user.</b> Your RTX 3050 is good for editing, checks and (maybe) stills, but video needs a rented GPU. Setup is safe: Claude will ask before every download and never touches your passwords or keys.</div>
+<p class="small">Sources for hardware notes: public LTX GGUF guides (e.g. the aistudynow and lilys.ai low-VRAM walkthroughs, model cards on Hugging Face), a Hugging Face forum thread on 8 GB image-to-video, and an Evetech / vendor FLUX-on-8 GB guide. They are third-party, mostly for newer LTX versions, and none confirm a 3050 for video. Repo: github.com/adhyanmahajan26-boop/ultron-engine (MIT code; each model has its own licence, see docs/LICENSES.md).</p>
+</body></html>

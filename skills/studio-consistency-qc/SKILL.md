@@ -5,7 +5,17 @@ description: Keep characters, costumes, props and locations identical across eve
 
 # Consistency and QC layer (`src/consistency`, built 2026-11-16 after the Munh Dikhai review)
 
-Read `docs/CONSISTENCY.md` for the full picture. This is the working order and the lessons.
+Read `docs/CONSISTENCY.md` and `docs/CONTINUITY.md`. This is the working order and the lessons.
+**Use the `ultron-director` MCP server when it is connected: call `guide`, then `watch_scene` before and after every
+change. It reports problems and next actions in JSON, so you do not have to be told what is inconsistent.**
+
+## Joins come first (the user's rule)
+A big cut (new angle, new size, another character) is fine. A small scenario cut is not: the same person in about the
+same framing (a head-spin), an action that is skipped (crouching with her back to us -> standing facing us), or any
+cut while two characters are in contact. Run `judge_cuts` BEFORE rendering. Fix a jump cut or a contact cut with
+`chain_shot` (B starts on `frame:A:last`), a skipped action with `add_bridge` (a `bridge` shot from A's last frame to
+B's first frame that plays the action). Declare `state_in`, `state_out`, `shot_size`, `angle`, `contact` on shots.
+For one long unbroken take, chain everything: a 30 s single take is six chained 5 s takes.
 
 ## Order of work
 1. **Bible** (`<film>/bible/bible.json`): every character gets a seed portrait, a `look` line, a `keep` sentence and
