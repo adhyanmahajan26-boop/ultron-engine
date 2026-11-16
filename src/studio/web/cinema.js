@@ -34,7 +34,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .pad .h{text-align:center}.warn{margin:8px 0 0;padding:0;list-style:none}.warn li{font-size:12px;color:#fde68a;padding:6px 10px;border-radius:10px;background:rgba(253,230,138,.08);border:1px solid rgba(253,230,138,.2);margin-top:6px}
 .go2{width:100%;margin-top:10px;padding:13px;border-radius:16px;border:1px solid rgba(34,211,238,.45);background:rgba(34,211,238,.1);color:#a5f3fc;font:700 14px "Space Grotesk";cursor:pointer}
 .go2:disabled{opacity:.5}
-@media(min-width:980px){.left{max-height:calc(100vh - 32px);overflow-y:auto;scrollbar-width:thin;padding-right:4px}}
+@media(min-width:1100px){.left{max-height:calc(100dvh - 120px);overflow-y:auto;scrollbar-width:thin;padding-right:4px}}
 </style>`);
 
 /* ── markup ── */
@@ -129,10 +129,11 @@ window.cineEnter = () => { angShow(); recompose(); };
 
 /* ── lightbox extras: send to Cinema, grade ── */
 const _open = openLb; openLb = function (i) { _open(i); const a = $('#lbActs');
-  if (i.kind === 'image') a.insertAdjacentHTML('beforeend', `<button class="act" data-cine="use">🎬 Cinema</button>`);
-  if (i.kind !== 'audio') a.insertAdjacentHTML('beforeend', `<button class="act" data-cine="grade">🎨 Grade</button>`); a._item = i; };
+  if (i.local) { a._item = null; return; }      // a film file shown from the Director page, not a library item
+  if (i.kind === 'image') a.insertAdjacentHTML('beforeend', `<button class="act" data-cine="use">Use in Cinema</button>`);
+  if (i.kind !== 'audio') a.insertAdjacentHTML('beforeend', `<button class="act" data-cine="grade">Colour grade</button>`); a._item = i; };
 $('#lbActs').addEventListener('click', async e => { const x = e.target.dataset.cine, g = e.target.dataset.grade, i = $('#lbActs')._item; if (!i) return;
-  if (x === 'use') { closeLb(); setMode('cinema'); setSrc(i.url); toast('Pick the move and say what happens'); }
+  if (x === 'use') { closeLb(); window.go ? go('cinema') : setMode('cinema'); setSrc(i.url); toast('Pick the move and say what happens'); }
   if (x === 'grade') $('#lbActs').insertAdjacentHTML('beforeend', `<div class="chips" style="flex-basis:100%">${keys('grade').filter(k => k !== 'auto').map(k => `<button class="chip" data-grade="${k}">${esc(CAT.grade[k].label)}</button>`).join('')}</div>`);
   if (g) { toast('Grading…'); try { const r = await api('/api/cinema/grade', { method: 'POST', body: JSON.stringify({ url: i.url, grade: g }) }); toast('Saved as a new copy: ' + r.grade); closeLb(); loadGallery(true); } catch (err) { toast(err.message); } } });
 

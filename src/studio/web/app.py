@@ -39,6 +39,11 @@ try:                                   # Cinema Studio tab (needs the ultron-eng
 except Exception as _e:                # pragma: no cover
     cinema_routes = None
     print("cinema studio not loaded:", _e, file=sys.stderr)
+try:                                   # Director + Creator pages (films, watchers, creator tools)
+    import studio_routes  # noqa: E402
+except Exception as _e:                # pragma: no cover
+    studio_routes = None
+    print("director pages not loaded:", _e, file=sys.stderr)
 
 OUT = studio.OUT
 UPLOADS = OUT / "uploads"
@@ -334,7 +339,8 @@ app = Starlette(routes=[
     Route("/api/video", make_video, methods=["POST"]), Route("/api/music", make_music, methods=["POST"]),
     Route("/api/upload", upload, methods=["POST"]), Route("/api/enhance", enhance, methods=["POST"]),
     Route("/media/{path:path}", media),
-] + (cinema_routes.mount(studio, _body, _err, _local, _url, _job_view) if cinema_routes else []))
+] + (cinema_routes.mount(studio, _body, _err, _local, _url, _job_view) if cinema_routes else [])
+  + (studio_routes.mount(studio, _body, _err, _local, _url, _job_view) if studio_routes else []))
 
 
 class Auth:

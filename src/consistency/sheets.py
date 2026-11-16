@@ -162,13 +162,16 @@ def join_row(scene, r, W):
 def scene_sheet(scene, log=print):
     W = 330 + 6 * 326 + 8
     from . import cuts
-    order = cuts.order(scene); by = {s["id"]: s for s in scene.shots}
-    cp = scene.D / "qc" / "cuts.json"; joins = {r["a"]: r for r in (json.loads(cp.read_text()) if cp.exists() else [])}
+    order = [s["id"] for s in scene.shots]; by = {s["id"]: s for s in scene.shots}      # shots in file order; joins of every edit are listed under their first shot
+    cp = scene.D / "qc" / "cuts.json"; joins = {}
+    for r in (json.loads(cp.read_text()) if cp.exists() else []):
+        joins.setdefault(r["a"], []).append(r)
     rows = []
     for sid in order:
         rows.append(shot_row(scene, by[sid], W))
-        if sid in joins and joins[sid].get("class") != "missing":
-            rows.append(join_row(scene, joins[sid], W))
+        for r in joins.get(sid, []):
+            if r.get("class") != "missing":
+                rows.append(join_row(scene, r, W))
     # reference strip
     TW, TH = 300, 169; refs = []
     for c, cos in scene.cast.items():

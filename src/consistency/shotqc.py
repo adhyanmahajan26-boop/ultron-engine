@@ -132,9 +132,17 @@ def qc_take(scene, shot, clip, log=None):
     # ---- motion / glitch / jump
     d = continuity.frame_diffs(frames); med = float(np.median(d)) + 1e-6
     res["motion"] = {"mean": round(float(d.mean()), 2), "peak": round(float(d.max()), 2), "median": round(med, 2)}
-    if kind in ("scare", "action", "bridge"):
-        mmin = shot.get("motion_min", T["motion_min"] if kind == "scare" else T["motion_min"] * (0.5 if kind == "action" else 0.3))
-        mpeak = shot.get("motion_peak", T["motion_peak"] if kind == "scare" else T["motion_peak"] * (0.5 if kind == "action" else 0.0))
+    if kind == "bridge" and shot.get("end_still"):
+        # a bridge is judged by whether it ARRIVES: its last frame must be the next set-up's first frame
+        end = cv2.imread(str(scene.still_path(shot["end_still"])))
+        if end is not None:
+            ga = cv2.resize(cv2.cvtColor(frames[-1], cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
+            gb = cv2.resize(cv2.cvtColor(end, cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
+            arr = float(np.abs(ga - gb).mean()); res["arrival"] = round(arr, 2)
+            if arr > T["arrival"]: fails.append(f"does not arrive on the next shot's first frame (difference {arr:.1f} > {T['arrival']})")
+    if kind in ("scare", "action"):
+        mmin = shot.get("motion_min", T["motion_min"] if kind == "scare" else T["motion_min"] * 0.5)
+        mpeak = shot.get("motion_peak", T["motion_peak"] if kind == "scare" else T["motion_peak"] * 0.5)
         if d.mean() < mmin: fails.append(f"not enough motion for a {kind} beat (mean {d.mean():.1f} < {mmin})")
         if d.max() < mpeak: fails.append(f"no fast move in the {kind} beat (peak {d.max():.1f} < {mpeak})")
         if kind == "scare" and shot.get("end_still"):

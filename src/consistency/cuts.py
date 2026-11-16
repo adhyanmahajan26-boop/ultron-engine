@@ -24,9 +24,14 @@ from .scene import Scene
 from .shotqc import read_frames
 
 
-def order(scene):
-    ed = scene.spec.get("edit", {})
+def order(scene, edit=None):
+    ed = dict(scene.spec.get("edit", {}), **scene.spec.get("edits", {}).get(edit, {})) if edit else scene.spec.get("edit", {})
     return [o for o in (ed.get("order") or [s["id"] for s in scene.shots]) if isinstance(o, str)]
+
+
+def all_orders(scene):
+    """Every edit of the scene: the main one plus the named alternates. -> {name: [shot ids]}"""
+    return {"main": order(scene), **{k: order(scene, k) for k in scene.spec.get("edits", {})}}
 
 
 def chained_from(scene, shot):
@@ -113,8 +118,11 @@ def measure(scene, a_id, b_id, A=None, B=None):
 
 
 def report(scene, log=print):
-    ids = order(scene); cache = {i: used(scene, i) for i in ids}; rows = []
-    for a, b in zip(ids, ids[1:]):
+    pairs = []
+    for ids in all_orders(scene).values():      # every join of every edit, measured once
+        pairs += [p for p in zip(ids, ids[1:]) if p not in pairs]
+    cache = {i: used(scene, i) for i in {x for p in pairs for x in p}}; rows = []
+    for a, b in pairs:
         r = measure(scene, a, b, cache[a], cache[b]); rows.append(r)
         log(f"[cut] {a} > {b}: {r['class']}" + (f" (difference {r['difference']}, frames {r['a_frame']}>{r['b_frame']})" if "difference" in r else "") + "".join(f"\n      ! {w}" for w in r.get("warn", [])))
     (scene.D / "qc" / "cuts.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -150,13 +158,18 @@ def judge(scene, measured=None):
       state_in / state_out   a few words on pose, facing and props at the first / last frame
       contact    true or a list of character pairs who touch during the shot;  separated_at_end  true when they part
     """
-    ids = order(scene); out = []; meas = {(r["a"], r["b"]): r for r in (measured or [])}
-    blacks = set(); ed = scene.spec.get("edit", {}); seq = ed.get("order") or [s["id"] for s in scene.shots]
-    for x, y in zip(seq, seq[1:]):
-        if isinstance(x, str) and isinstance(y, dict): blacks.add(x)      # a black / title after x: a hard scene break
-    for a, b in zip(ids, ids[1:]):
+    out = []; meas = {(r["a"], r["b"]): r for r in (measured or [])}
+    blacks = set(); pairs = []
+    for name in ["main"] + list(scene.spec.get("edits", {})):
+        ed = dict(scene.spec.get("edit", {}), **scene.spec.get("edits", {}).get(name, {})) if name != "main" else scene.spec.get("edit", {})
+        seq = ed.get("order") or [s["id"] for s in scene.shots]
+        for x, y in zip(seq, seq[1:]):
+            if isinstance(x, str) and isinstance(y, dict): blacks.add(x)      # a black / title after x: a hard scene break
+        ids = [o for o in seq if isinstance(o, str)]
+        pairs += [(a, b, name) for a, b in zip(ids, ids[1:])]      # every join of every edit, under that edit's name
+    for a, b, edit_name in pairs:
         A, B = scene.shot(a), scene.shot(b); va, vb = _visible(scene, A), _visible(scene, B); common = va & vb
-        m = meas.get((a, b), {}); j = {"a": a, "b": b, "common_characters": sorted(common), "measured": m.get("class")}
+        m = meas.get((a, b), {}); j = {"a": a, "b": b, "edit": edit_name, "common_characters": sorted(common), "measured": m.get("class")}
         chained = chained_from(scene, B) == a
         contact = bool(A.get("contact") or B.get("contact")) and not A.get("separated_at_end")
         if chained:

@@ -87,7 +87,8 @@ def joins(film, scene_id, scene=None):
             else: acts.append(f"{j['a']}>{j['b']}: {f if isinstance(f, str) else f.get('note')}")
     for j in chk:
         acts.append(f"{j['a']}>{j['b']}: declare state_out/state_in, shot_size and angle on both shots, or open the scene sheet and look at the join strip")
-    return {"what": "joins", "ok": not bad and not chk, "summary": f"{len(js)} joins: {sum(1 for j in js if j['verdict'] == 'ok')} ok, {len(bad)} bad, {len(chk)} to check",
+    return {"what": "joins", "ok": not bad and not chk, "edits": cuts.all_orders(sc),
+            "summary": f"{len(js)} joins: {sum(1 for j in js if j['verdict'] == 'ok')} ok, {len(bad)} bad, {len(chk)} to check",
             "policy": cuts.POLICY, "joins": js, "measured": meas, "problems": [f"{j['a']}>{j['b']}: {j['type']}: {j['why']}" for j in bad], "next_actions": acts,
             "look_at": [str(sc.D / "sheets" / f"{sc.id}_scene.jpg")]}
 
@@ -104,7 +105,7 @@ def scene(film, scene_id):
     if ok: acts.append(f"python -m consistency.assemble <film> {sc.id}")
     return {"what": "scene", "ok": ok, "scene": sc.id, "title": sc.spec.get("title"), "cast": sc.cast, "location": sc.spec.get("location"),
             "summary": f"{sum(1 for s in shots if s['status'] == 'accepted')}/{len(shots)} shots accepted; {jn['summary']}; gate {'OPEN' if ok else 'closed'}",
-            "gate": {"open": ok, "problems": gp}, "shots": [{k: s[k] for k in ("shot", "kind", "status", "summary", "identity", "problems")} for s in shots], "joins": jn["joins"],
+            "gate": {"open": ok, "problems": gp}, "shots": [{k: s[k] for k in ("shot", "kind", "status", "summary", "identity", "problems")} for s in shots], "joins": jn["joins"], "edits": jn["edits"],
             "problems": probs, "next_actions": list(dict.fromkeys(acts)), "look_at": [str(sc.D / "sheets" / f"{sc.id}_scene.jpg")],
             "final": sorted(str(p) for p in (sc.D / "final").glob("*.mp4"))}
 

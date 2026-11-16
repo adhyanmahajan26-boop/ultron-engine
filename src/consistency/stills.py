@@ -125,6 +125,7 @@ def build_still(scene, name, force=False, log=print):
       compose  the character's locked cut-out is placed on the locked location plate, then a small relight edit and
                optional "then" steps (one small change each). Use this whenever a face must be recognisable.
       as-is    use_ref_as_is: a frame of an accepted take becomes the next start frame.
+      dim      the first ref made darker or brighter by plain image maths ("gain": 0.12): the start of a light reveal.
     Every step is checked against the master gallery; a failing step ends the chain and the still is not written."""
     spec = scene.spec["stills"][name]; out = scene.still_path(name); meta_p = out.with_suffix(".json")
     if not force and scene.still_ok(name)[0]:
@@ -133,9 +134,12 @@ def build_still(scene, name, force=False, log=print):
     style = scene.bible.spec.get("style", ""); keep = " ".join(scene.bible.chars[c]["keep"] for c in spec.get("chars", {}))
     tries = spec.get("candidates", scene.T["still_candidates"]); prov, rows, best = [], [], None
     mid = dict(spec, hands=dict(spec.get("hands", {}), expected=False)) if spec.get("then") else spec
-    if recipe == "as-is":
+    if recipe in ("as-is", "dim"):
         p, pv = resolve(scene, spec["refs"][0]); prov.append(pv)
         tmp = out.with_name(f"{name}.asis.cand0.png"); imagegen.fit(p, tmp)
+        if recipe == "dim":      # the same picture darker or brighter: nothing is generated, so nothing can drift
+            im = cv2.imread(str(tmp)).astype(np.float32) * float(spec.get("gain", 0.15)) + float(spec.get("lift", 0.0))
+            cv2.imwrite(str(tmp), np.clip(im, 0, 255).astype(np.uint8))
         res = check_still(scene, tmp, spec); best = (res, tmp, None, "as-is")
         rows.append({"step": "as-is", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
         log(f"[still] {name} as-is: {'PASS' if res['ok'] else 'FAIL'} score {res['score']:.2f} ids {res['ids']} {res['fails'] or ''}")

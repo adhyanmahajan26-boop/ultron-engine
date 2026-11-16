@@ -60,5 +60,6 @@ T = {
     "scene_jump": 0.55,      # max background-signature distance between the first and last frame of a take
     "motion_min": 3.0,       # scare / action beats: mean frame difference must exceed this (no still flashes)
     "motion_peak": 6.0,      # ...and the peak must reach this. Measured: calm shots mean ~1.0 / peak 1.5-3, a clean lunge mean 4.1 / peak 7.5
+    "arrival": 9.0,          # bridge shots: max difference between the take's last frame and the still it must end on
     "lunge_growth": 1.3,     # scare with an end frame: the face must end at least this much larger than it started
 }

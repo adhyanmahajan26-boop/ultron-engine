@@ -1,6 +1,6 @@
 """Edit a scene from its ACCEPTED takes. Refuses to run unless the review gate is open.
 
-usage: python -m consistency.assemble <project> <SCENE> [--final] [--tag NAME]
+usage: python -m consistency.assemble <project> <SCENE> [--final] [--tag NAME] [--edit NAME]   (--edit picks spec["edits"][NAME] over "edit")
 The scene json may carry an "edit" block:
   "edit": {"order": ["T01", {"black": 0.4}, "T02", ...],          default = shots in order
            "trim": {"T01": [0.12, null]}, "speed": {"T05": 1.5},   in/out seconds, playback speed
@@ -40,11 +40,12 @@ def lufs(p):
     return float(json.loads(m[m.rfind("{"): m.rfind("}") + 1])["input_i"])
 
 
-def build(scene, final=False, tag="cut", log=print):
+def build(scene, final=False, tag="cut", log=print, edit=None):
     ok, problems = gate(scene, final)
     if not ok:
         raise SystemExit("EDIT REFUSED, gate closed:\n  " + "\n  ".join(problems))
-    ed = scene.spec.get("edit", {}); work = scene.D / "final" / f"work_{tag}"; work.mkdir(parents=True, exist_ok=True)
+    ed = dict(scene.spec.get("edit", {}), **scene.spec.get("edits", {}).get(edit, {})) if edit else scene.spec.get("edit", {})
+    work = scene.D / "final" / f"work_{tag}"; work.mkdir(parents=True, exist_ok=True)
     order = ed.get("order") or [s["id"] for s in scene.shots]
     # ---- joins: chained shots are trimmed to the exact shared frame; listed match cuts get the least-visible frame pair
     ids = [o for o in order if isinstance(o, str)]; frames = {i: cuts.used(scene, i) for i in ids}
@@ -148,4 +149,4 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) < 2:
         print(__doc__); sys.exit(2)
-    build(Scene(a[0], a[1]), "--final" in a, a[a.index("--tag") + 1] if "--tag" in a else "cut")
+    build(Scene(a[0], a[1]), "--final" in a, a[a.index("--tag") + 1] if "--tag" in a else "cut", edit=a[a.index("--edit") + 1] if "--edit" in a else None)
