@@ -6,7 +6,7 @@ blocked and flagged for a person. Nothing downstream may use a failed still.
 """
 import json, pathlib, sys, time
 import numpy as np, cv2
-from . import cfg, faces, hands, imagegen, continuity, compose
+from . import cfg, faces, hands, imagegen, continuity, compose, handoff
 from .bible import BibleError, sha
 from .scene import Scene
 
@@ -132,11 +132,16 @@ def build_still(scene, name, force=False, log=print):
         log(f"[still] {name}: already checked, skipping"); return scene.still_meta(name)
     recipe = spec.get("recipe", "as-is" if spec.get("use_ref_as_is") else "edit")
     style = scene.bible.spec.get("style", ""); keep = " ".join(scene.bible.chars[c]["keep"] for c in spec.get("chars", {}))
-    tries = spec.get("candidates", scene.T["still_candidates"]); prov, rows, best = [], [], None
+    tries = spec.get("candidates", scene.T["still_candidates"]); prov, rows, best = [], [], None; extra_meta = {}
     mid = dict(spec, hands=dict(spec.get("hands", {}), expected=False)) if spec.get("then") else spec
     if recipe in ("as-is", "dim"):
         p, pv = resolve(scene, spec["refs"][0]); prov.append(pv)
         tmp = out.with_name(f"{name}.asis.cand0.png"); imagegen.fit(p, tmp)
+        if recipe == "as-is" and spec["refs"][0].startswith("frame:") and spec.get("handoff", True) is not False:
+            # a chained start frame comes back out of the model softer and darker than it went in: pre-compensate it
+            old_meta = scene.still_meta(name) or {}
+            comp = dict(handoff.DEFAULT, **(spec["handoff"] if isinstance(spec.get("handoff"), dict) else old_meta.get("handoff") or {}))
+            cv2.imwrite(str(tmp), handoff.compensate(cv2.imread(str(tmp)), comp)); extra_meta["handoff"] = comp
         if recipe == "dim":      # the same picture darker or brighter: nothing is generated, so nothing can drift
             im = cv2.imread(str(tmp)).astype(np.float32) * float(spec.get("gain", 0.15)) + float(spec.get("lift", 0.0))
             cv2.imwrite(str(tmp), np.clip(im, 0, 255).astype(np.uint8))
@@ -171,7 +176,7 @@ def build_still(scene, name, force=False, log=print):
             import shutil; shutil.copy(best[1], wd / f"{name}.s{k}.png")
             refs = [best[1]]
     meta = {"name": name, "recipe": recipe, "refs": prov, "prompt": best[2] if best else None, "size": best[3] if best else None,
-            "candidates": rows, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            "candidates": rows, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **extra_meta}
     rej = out.with_name(f"{name}.rejected.png")
     if best and best[0]["ok"]:
         best[1].replace(out); rej.unlink(missing_ok=True)
@@ -187,6 +192,16 @@ def build_still(scene, name, force=False, log=print):
         c.unlink()
     meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1))
     return meta
+
+
+def retune_handoff(scene, name, measured, log=print):
+    """A take that started on this chained frame came out with a detail / brightness step: correct the frame's
+    compensation by the measured error and rebuild it. -> the new compensation."""
+    m = scene.still_meta(name) or {}; comp = handoff.retune(m.get("handoff") or handoff.DEFAULT, measured)
+    m["handoff"] = comp; scene.still_path(name).with_suffix(".json").write_text(json.dumps(m, ensure_ascii=False, indent=1))
+    log(f"[still] {name}: hand-off retuned to detail x{comp['sharp']} brightness x{comp['luma']} (take measured {measured})")
+    build_still(scene, name, force=True, log=log)
+    return comp
 
 
 def order(scene, names):

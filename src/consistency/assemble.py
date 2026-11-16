@@ -41,7 +41,7 @@ def lufs(p):
 
 
 def build(scene, final=False, tag="cut", log=print, edit=None):
-    ok, problems = gate(scene, final)
+    ok, problems = gate(scene, final, edit)
     if not ok:
         raise SystemExit("EDIT REFUSED, gate closed:\n  " + "\n  ".join(problems))
     ed = dict(scene.spec.get("edit", {}), **scene.spec.get("edits", {}).get(edit, {})) if edit else scene.spec.get("edit", {})
@@ -65,13 +65,16 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
         else:
             take, rec = scene.accepted(o); shot = scene.shot(o); use0 = (shot.get("use") or [0, None])[0]
             tr = ed.get("trim", {}).get(o)
+            # everything is counted in whole source frames: seconds rounded to 3 places once dropped a frame at every
+            # chained join and the encoder filled the hole by repeating the next one (a skip and a 1-frame freeze)
             if tr:      # an explicit trim in seconds wins over everything
-                i0 = tr[0]; ln = (tr[1] or dur(take) - 0.04) - tr[0]
+                f0 = int(round(tr[0] * cfg.FPS)); nf = int(round(((tr[1] or dur(take) - 0.04) - tr[0]) * cfg.FPS))
             else:
-                i0 = use0 + win[o][0] / cfg.FPS; ln = (win[o][1] - win[o][0] + 1) / cfg.FPS
+                f0 = int(use0 * cfg.FPS) + win[o][0]; nf = win[o][1] - win[o][0] + 1
+            i0 = f0 / cfg.FPS; ln = nf / cfg.FPS
             sp = float(ed.get("speed", {}).get(o, 1.0))
             prev = order[n_ - 1] if n_ else None; nxt = order[n_ + 1] if n_ + 1 < len(order) else None
-            e = {"k": "clip", "c": o, "src": str(take), "i": i0, "len": ln, "speed": sp, "d": round(ln / sp * cfg.FPS) / cfg.FPS, "line": shot.get("line"),
+            e = {"k": "clip", "c": o, "src": str(take), "f0": f0, "nf": nf, "i": i0, "len": ln, "speed": sp, "d": round(ln / sp * cfg.FPS) / cfg.FPS, "line": shot.get("line"),
                  "join_in": joins.get(f"{prev}>{o}") if isinstance(prev, str) else None, "join_out": joins.get(f"{o}>{nxt}") if isinstance(nxt, str) else None}
         e["t"] = t; t += e["d"]; EDL.append(e)
         k = ed.get("morph", {}).get(f"{o}>{order[n_ + 1]}") if isinstance(o, str) and n_ + 1 < len(order) and isinstance(order[n_ + 1], str) else None
@@ -81,8 +84,9 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
     for n, e in enumerate(EDL):
         out = work / f"seg{n:02d}.mp4"; segs.append(out)
         enc = ["-r", str(cfg.FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", "-an", str(out)]
+        nout = ["-frames:v", str(int(round(e["d"] * cfg.FPS)))]
         if e["k"] == "black":
-            subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={cfg.FPS}:d={e['d']}", *enc], check=True)
+            subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={cfg.FPS}:d={e['d'] + 0.5}", *nout, *enc], check=True)
         elif e["k"] == "morph":
             import cv2
             md = work / f"morph{n:02d}"; md.mkdir(exist_ok=True)
@@ -91,26 +95,45 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
             vf = [f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
             subprocess.run([cfg.FF, "-v", "error", "-y", "-framerate", str(cfg.FPS), "-i", str(md / "%03d.png"), "-vf", ",".join(v for v in vf if v), *enc], check=True)
         else:
-            vf = [f"setpts=PTS/{e['speed']}" if e["speed"] != 1.0 else None, f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
-            subprocess.run([cfg.FF, "-v", "error", "-y", "-ss", f"{e['i']:.3f}", "-t", f"{e['len']:.4f}", "-i", e["src"], "-vf", ",".join(v for v in vf if v), "-t", f"{e['d']:.4f}", *enc], check=True)
+            vf = [f"trim=start_frame={e['f0']}:end_frame={e['f0'] + e['nf']}", "setpts=PTS-STARTPTS", f"setpts=PTS/{e['speed']}" if e["speed"] != 1.0 else None,
+                  f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
+            subprocess.run([cfg.FF, "-v", "error", "-y", "-i", e["src"], "-vf", ",".join(v for v in vf if v), *nout, *enc], check=True)
+        got = int(subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip() or 0)
+        if got != int(round(e["d"] * cfg.FPS)):
+            raise SystemExit(f"EDIT STOPPED: segment {n} ({e.get('c', e['k'])}) has {got} frames, the edit list says {int(round(e['d'] * cfg.FPS))}")
     (work / "concat.txt").write_text("".join(f"file '{s}'\n" for s in segs))
     subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "concat.txt"), "-c", "copy", str(work / "video.mp4")], check=True)
     # ---- audio: production sound of each take + optional music bed and effects
     N = int(math.ceil(total * SR)) + SR; mix = np.zeros((N, 2)); bed = np.zeros((N, 2))
-    def put(buf, y, at, gain=0.0, fi=0.02, fo=0.06):
-        s = int(at * SR); y = y[: max(0, N - s)]
+    def put(buf, y, at, gain=0.0, fi=0.02, fo=0.06, power=False):
+        s = int(round(at * SR))
+        if s < 0: y = y[-s:]; s = 0
+        y = y[: max(0, N - s)]
         if not len(y): return
         env = np.ones(len(y)); a, b = min(len(y), int(fi * SR)), min(len(y), int(fo * SR))
-        if a: env[:a] = np.linspace(0, 1, a)
-        if b: env[-b:] = np.minimum(env[-b:], np.linspace(1, 0, b))
+        if a: env[:a] = np.sin(np.linspace(0, np.pi / 2, a)) if power else np.linspace(0, 1, a)
+        if b: env[-b:] = np.minimum(env[-b:], np.cos(np.linspace(0, np.pi / 2, b)) if power else np.linspace(1, 0, b))
         buf[s:s + len(y)] += y * env[:, None] * db(gain)
+    def floor_db(y):      # the room tone under whatever else is going on: the quiet end of 20 ms levels
+        if len(y) < SR // 10: return None
+        w = SR // 50; m = y[: len(y) // w * w].mean(axis=1).reshape(-1, w)
+        return float(np.percentile(20 * np.log10(np.sqrt((m ** 2).mean(axis=1)) + 1e-7), 20))
+    XF = int(0.12 * SR); prev_tail = None
     T0 = {}
     for e in EDL:
         if e["k"] != "clip": continue
         T0[e["c"]] = e["t"]; y = load(e["src"], e["i"], e["len"])
         if e["speed"] != 1.0 and len(y):
             idx = np.clip((np.arange(int(len(y) / e["speed"])) * e["speed"]).astype(int), 0, len(y) - 1); y = y[idx]
-        put(mix, y, e["t"], 0 if e["line"] else -4, 0.004 if e.get("join_in") == "continuous" else 0.02, 0.004 if e.get("join_out") == "continuous" else 0.06)
+        cin, cout = e.get("join_in") == "continuous", e.get("join_out") == "continuous"; at = e["t"]
+        if cin and prev_tail is not None and len(y) > SR:      # carry the room tone level across, easing back over 1.5 s
+            fa, fb = prev_tail, floor_db(y[: int(0.8 * SR)])
+            if fa is not None and fb is not None:
+                g = float(np.clip(fa - fb, -6, 6)); k = min(len(y), int(1.5 * SR)); y = y.copy(); y[:k] *= db(np.linspace(g, 0, k))[:, None]
+        prev_tail = floor_db(y[-int(0.8 * SR):]) if len(y) > SR else None
+        if cin and len(y) > 3 * XF: y = np.concatenate([y[1:XF + 1][::-1], y]); at -= XF / SR      # mirrored lead-in / tail: the two takes
+        if cout and len(y) > 3 * XF: y = np.concatenate([y, y[-XF - 1:-1][::-1]])                    # overlap in sound only
+        put(mix, y, at, 0 if e["line"] else -4, 2 * XF / SR if cin else 0.02, 2 * XF / SR if cout else 0.06, power=cin or cout)
     m = ed.get("music")
     if m:
         y = load(scene.P / m["file"], m.get("offset", 0.0), total + 0.5); put(bed, y[: int(total * SR)], 0.0, m.get("gain", -18), 1.5, 0.4)
@@ -142,6 +165,13 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", str(out)], check=True)
     json.dump(EDL, open(work / "edl.json", "w"), ensure_ascii=False, indent=1)
     log(f"[edit] wrote {out} ({dur(out):.1f}s, {sum(1 for e in EDL if e['k'] == 'clip')} shots)")
+    # the finished file is checked join by join; a final cut with a visible join is not delivered
+    aud = cuts.audit_final(out, EDL, log); (work / "joins.json").write_text(json.dumps(aud, ensure_ascii=False, indent=1))
+    if not aud["ok"]:
+        log("[edit] JOIN CHECK FAILED on the finished file:\n  " + "\n  ".join(aud["problems"]))
+        if final:
+            bad = out.with_name(out.stem + "_REJECTED.mp4"); out.replace(bad)
+            raise SystemExit(f"FINAL REFUSED: visible joins. The file was kept as {bad.name} for inspection only.")
     return out
 
 

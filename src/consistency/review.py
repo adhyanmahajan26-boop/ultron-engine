@@ -40,9 +40,11 @@ def record(scene, by, verdicts):
     rp.write_text(json.dumps(rev, ensure_ascii=False, indent=1))
 
 
-def gate(scene, final=False):
-    """-> (ok, problems)"""
+def gate(scene, final=False, edit=None, all_shots=False):
+    """-> (ok, problems). Covers the shots and joins of one edit (the main one, or spec["edits"][edit]); all_shots=True
+    checks every shot in the scene file."""
     problems = []
+    in_edit = set(cuts.order(scene, edit)); pairs = set(zip(cuts.order(scene, edit), cuts.order(scene, edit)[1:]))
     try:
         scene.bible.verify(need_approval=final)
     except BibleError as e:
@@ -51,6 +53,8 @@ def gate(scene, final=False):
     fp = scene.D / "qc" / "flags.json"; flags = json.loads(fp.read_text()) if fp.exists() else {}
     for shot in scene.shots:
         sid = shot["id"]; take, rec = scene.accepted(sid)
+        if not all_shots and sid not in in_edit:
+            continue
         if take is None:
             problems.append(f"{sid}: no accepted take ({(rec or {}).get('status', 'not rendered')}: {(rec or {}).get('why', '')})"); continue
         if not rec["qc"].get("ok"):
@@ -78,7 +82,7 @@ def gate(scene, final=False):
         problems.append("joins not measured yet: run `review sheet` (it writes qc/cuts.json)")
     else:
         for r in json.loads(cp.read_text()):
-            if r.get("class") == "missing":
+            if r.get("class") == "missing" or (not all_shots and (r["a"], r["b"]) not in pairs):
                 continue
             v = rev["shots"].get(r["b"], {})
             if r.get("warn") and not str(v.get("cut_ok", "")).strip():
@@ -99,7 +103,7 @@ def main(argv):
         by = argv[argv.index("--by") + 1]; v = json.loads(open(argv[argv.index("--verdicts") + 1]).read())
         record(scene, by, v)
     elif cmd == "gate":
-        ok, problems = gate(scene, "--final" in argv)
+        ok, problems = gate(scene, "--final" in argv, argv[argv.index("--edit") + 1] if "--edit" in argv else None, "--all" in argv)
         print("GATE OPEN: every shot passed automatic QC and the scene review" if ok else "GATE CLOSED:\n  " + "\n  ".join(problems))
         return 0 if ok else 1
     return 0

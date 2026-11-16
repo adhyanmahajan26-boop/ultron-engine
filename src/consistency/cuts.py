@@ -15,7 +15,9 @@ How shots are joined without a visible cut
               shots the reviewer must confirm the action carries across.
 The scene sheet shows a strip for every join and the review needs "continuity" confirmed for every shot.
 
-usage: python -m consistency.cuts <film> <SCENE>      -> prints the join report and writes qc/cuts.json
+usage: python -m consistency.cuts <film> <SCENE>              -> prints the join report and writes qc/cuts.json
+       python -m consistency.cuts <film> <SCENE> judge        -> policy verdict for every join
+       python -m consistency.cuts <film> <SCENE> final <tag>  -> audit the finished edit final/<SCENE>_<tag>_1080p.mp4
 """
 import json, pathlib, sys
 import numpy as np, cv2
@@ -257,12 +259,113 @@ def morph_frames(fa, fb, k):
     return out
 
 
+# ---------------------------------------------------------------- the finished file: is each join really invisible?
+def _pipe(video, vf, w, h, pix):
+    import subprocess
+    raw = subprocess.run([cfg.FF, "-v", "error", "-i", str(video), "-vf", vf, "-vsync", "0", "-f", "rawvideo", "-pix_fmt", pix, "-"], capture_output=True).stdout
+    per = w * h * (3 if pix == "yuv444p" else 1)
+    return np.frombuffer(raw[:len(raw) // per * per], np.uint8).reshape(-1, (3 if pix == "yuv444p" else 1), h, w)
+
+
+def audit_final(video, edl, log=print, T=None):
+    """Measure every join in a FINISHED edit, on the pixels and sound that will actually be watched.
+
+    The first join check compared two shrunken frames of the raw takes and passed a join that a person saw at once:
+    the edit step had repeated a frame, the new take was softer, and the sound switched. So this looks at the file:
+      repeat    a frame identical to the one before it (a 1-frame freeze) anywhere outside black
+      jump      the frame-to-frame change AT the join against the changes around it
+      detail    fine detail just before against just after (a softer or sharper take reads as a pop)
+      tone      brightness and colour just before against just after
+      sound     level just before against just after
+    Detail and tone are also measured at two places inside the neighbouring takes; a join is only blamed for a step
+    that is clearly bigger than what the shots do on their own.
+    -> {"ok", "repeats": [...], "joins": [{a, b, kind, frame, ..., "problems": [...], "notes": [...]}]}"""
+    import io, subprocess, soundfile as sf
+    T = T or cfg.T; fps = cfg.FPS
+    lo = _pipe(video, "scale=240:135:flags=area", 240, 135, "gray")[:, 0].astype(np.float32)
+    d = np.abs(lo[1:] - lo[:-1]).mean(axis=(1, 2)); d = np.concatenate([[0.0], d])      # d[i] = change from frame i-1 to i
+    n = len(lo); black = np.zeros(n, bool); marks = []
+    for k, e in enumerate(edl):
+        f = int(round(e["t"] * fps))
+        if e["k"] == "black":
+            black[max(0, f - 1):min(n, f + int(round(e["d"] * fps)) + 1)] = True
+        elif k and edl[k - 1]["k"] != "black":
+            prev = edl[k - 1]; kind = e.get("join_in") or ("match" if "morph" in (e["k"], prev["k"]) else "cut")
+            marks.append({"a": prev.get("c", prev["k"]), "b": e.get("c", e["k"]), "kind": kind, "frame": f, "time": round(e["t"], 3)})
+    bright = lo.mean(axis=(1, 2))
+    repeats = [int(i) for i in range(2, n) if d[i] < 0.05 and not black[i] and bright[i] > 1.5 and np.median(d[max(1, i - 8):i + 9]) > 0.2]
+    res = {"file": str(video), "frames": int(n), "repeats": repeats, "joins": []}
+    probs_all = [f"frame {i} repeats the frame before it (a 1-frame freeze at {i / fps:.2f}s)" for i in repeats[:12]]
+    wins = [(max(0, m["frame"] - 13), min(n - 1, m["frame"] + 12)) for m in marks]
+    hi = {}
+    if wins:
+        sel = "+".join(f"between(n\\,{a}\\,{b})" for a, b in wins)
+        fr = _pipe(video, f"select='{sel}',scale=960:540:flags=area", 960, 540, "yuv444p")
+        hi = dict(zip(sorted({i for a, b in wins for i in range(a, b + 1)}), fr))      # overlapping windows come out once, in order
+    raw = subprocess.run([cfg.FF, "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "-"], capture_output=True).stdout
+    au = sf.read(io.BytesIO(raw))[0] if raw else np.zeros(1)
+
+    def lapv(i): return float(cv2.Laplacian(hi[i][0], cv2.CV_64F).var())
+    def halves(c, what):      # ratio (or difference) of the 4 frames from c on against the 4 frames before c
+        A = [i for i in range(c - 4, c) if i in hi]; B = [i for i in range(c, c + 4) if i in hi]
+        if len(A) < 3 or len(B) < 3: return None
+        if what == "sharp": return float(np.median([lapv(i) for i in B]) / max(1e-6, np.median([lapv(i) for i in A])))
+        ch = {"luma": 0, "cb": 1, "cr": 2}[what]
+        a_, b_ = float(np.mean([hi[i][ch].mean() for i in A])), float(np.mean([hi[i][ch].mean() for i in B]))
+        return (b_ / max(a_, 1e-6)) if what == "luma" else (b_ - a_)
+    def rms(t0, t1):
+        seg = au[max(0, int(t0 * 16000)):max(0, int(t1 * 16000))]
+        return float(20 * np.log10(np.sqrt((seg ** 2).mean()) + 1e-7)) if len(seg) else -140.0
+
+    for m in marks:
+        f = m["frame"]; probs, notes = [], []
+        if f < 14 or f > n - 14:
+            res["joins"].append(dict(m, problems=[], notes=["too close to the start or end to measure"])); continue
+        around = np.concatenate([d[f - 8:f], d[f + 1:f + 9]]); base = float(np.median(around)); stepv = float(d[f])
+        m.update(step=round(stepv, 2), around=round(base, 2), ratio=round(stepv / max(base, 0.15), 2))
+        for what in ("sharp", "luma", "cb", "cr"):
+            v = halves(f, what); c = [halves(f - 8, what), halves(f + 5, what)]
+            m[what] = None if v is None else round(v, 3); m[what + "_inside"] = [None if x is None else round(x, 3) for x in c]
+        m["sound_db"] = round(rms(m["time"], m["time"] + 0.25) - rms(m["time"] - 0.25, m["time"]), 1)
+        if m["kind"] in ("continuous", "match"):      # these are meant to be invisible
+            if m["ratio"] > T["join_ratio"]:
+                probs.append(f"the picture jumps at the join: change {stepv:.2f} against {base:.2f} around it (x{m['ratio']:.1f})")
+            elif m["ratio"] > 0.75 * T["join_ratio"]:
+                notes.append(f"a small bump at the join (x{m['ratio']:.1f} of the motion around it)")
+            if m["sharp"] is not None:
+                own = max([abs(np.log(x)) for x in m["sharp_inside"] if x] or [0.0]); st = abs(np.log(m["sharp"]))
+                if st > np.log(1 + T["join_sharp"]) and st > 2 * own:
+                    probs.append(f"detail changes across the join: x{m['sharp']:.2f} (the shots themselves vary by x{np.exp(own):.2f})")
+            if m["luma"] is not None:
+                own = max([abs(x - 1) for x in m["luma_inside"] if x] or [0.0])
+                if abs(m["luma"] - 1) > T["join_luma"] and abs(m["luma"] - 1) > 2 * own:
+                    probs.append(f"brightness changes across the join: x{m['luma']:.3f}")
+            for ch in ("cb", "cr"):
+                if m[ch] is not None:
+                    own = max([abs(x) for x in m[ch + "_inside"] if x is not None] or [0.0])
+                    if abs(m[ch]) > T["join_chroma"] and abs(m[ch]) > 2 * own:
+                        probs.append(f"colour changes across the join ({ch} {m[ch]:+.1f} levels)")
+            if abs(m["sound_db"]) > T["join_sound_db"]:
+                notes.append(f"the sound level changes by {m['sound_db']:+.1f} dB across the join: listen to it")
+        m["problems"] = probs; m["notes"] = notes; res["joins"].append(m); probs_all += [f"{m['a']} > {m['b']}: {p}" for p in probs]
+        log(f"[join] {m['a']} > {m['b']} ({m['kind']}) frame {f}: jump x{m['ratio']} detail x{m.get('sharp')} brightness x{m.get('luma')} sound {m['sound_db']:+.1f} dB" + "".join(f"\n      ! {p}" for p in probs) + "".join(f"\n      . {x}" for x in notes))
+    res["problems"] = probs_all; res["ok"] = not probs_all
+    for r in repeats[:12]:
+        log(f"[join] ! frame {r} repeats the frame before it ({r / fps:.2f}s)")
+    log(f"[join] finished file: {'every join is clean' if res['ok'] else str(len(probs_all)) + ' problem(s)'}")
+    return res
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) < 2:
         print(__doc__); sys.exit(2)
     sc = Scene(a[0], a[1])
-    if len(a) > 2 and a[2] == "judge":      # policy verdicts from the scene file (+ measurements when takes exist)
+    if len(a) > 3 and a[2] == "final":      # audit a finished edit: cuts <film> <SCENE> final <tag>
+        w = sc.D / "final" / f"work_{a[3]}"; v = sc.D / "final" / f"{sc.id}_{a[3]}_1080p.mp4"
+        r = audit_final(v, json.loads((w / "edl.json").read_text())); (w / "joins.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
+        print("JSON:" + json.dumps({"ok": r["ok"], "problems": r["problems"]}, ensure_ascii=False)); sys.exit(0 if r["ok"] else 3)
+    elif len(a) > 2 and a[2] == "judge":      # policy verdicts from the scene file (+ measurements when takes exist)
         cp = sc.D / "qc" / "cuts.json"
         print(json.dumps(judge(sc, json.loads(cp.read_text()) if cp.exists() else None), ensure_ascii=False, indent=1))
     else:

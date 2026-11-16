@@ -15,7 +15,7 @@ FLAGS do not reject a take but must be cleared by the reviewer on the scene shee
 """
 import difflib, io, json, os, re, subprocess, tempfile, unicodedata, pathlib
 import numpy as np, cv2, soundfile as sf
-from . import cfg, faces, hands, continuity
+from . import cfg, faces, hands, continuity, handoff
 
 
 def read_frames(clip):
@@ -48,6 +48,23 @@ def tail_db(clip):
         return -99.0
     y, sr = sf.read(io.BytesIO(raw)); seg = y[-int(0.12 * sr):]
     return float(20 * np.log10(np.sqrt((seg ** 2).mean()) + 1e-9))
+
+
+def _chain_source(scene, shot):
+    """-> id of the shot whose frame this shot starts on (a use-as-is frame ref), else None."""
+    st = scene.spec.get("stills", {}).get(shot.get("still", ""), {})
+    r = (st.get("refs") or [""])[0]
+    return r.split(":")[1] if st.get("use_ref_as_is") and r.startswith("frame:") else None
+
+
+def _tail(scene, shot_id, k=4):
+    """The last k frames of a shot's accepted take up to and including the frame that the next shot starts on."""
+    take, rec = scene.accepted(shot_id)
+    if take is None:
+        return None
+    fr = read_frames(take); use = scene.shot(shot_id).get("use")
+    last = min(len(fr) - 2, int(use[1] * cfg.FPS) - 1) if use and use[1] else len(fr) - 2
+    return fr[max(0, last - k + 1):last + 1] or None
 
 
 def qc_take(scene, shot, clip, log=None):
@@ -140,6 +157,20 @@ def qc_take(scene, shot, clip, log=None):
             gb = cv2.resize(cv2.cvtColor(end, cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
             arr = float(np.abs(ga - gb).mean()); res["arrival"] = round(arr, 2)
             if arr > T["arrival"]: fails.append(f"does not arrive on the next shot's first frame (difference {arr:.1f} > {T['arrival']})")
+    # ---- chained start: this take begins on a frame of the previous take, so its first frames must carry on from that
+    # take's last frames in detail, brightness and colour (a step here is the "visible cut" inside a continuous shot)
+    src = _chain_source(scene, shot)
+    if src and not (shot.get("use") and shot["use"][0]):
+        a_end = _tail(scene, src)
+        if a_end is not None and n > 6:
+            st = handoff.step(a_end, frames[1:5]); probs = handoff.judge(st, T)
+            res["handoff"] = dict(st, source=src, ok=not probs)
+            fails += probs
+    if kind == "bridge":      # a slow move must not contain a hard jump of its own
+        loc = np.array([np.median(d[max(0, k - 6):k + 7]) for k in range(len(d))]) + 1e-6
+        hard = [int(k) for k, x in enumerate(d) if 2 <= k < len(d) - 2 and x > max(4.0 * loc[k], 6.0)]
+        res["spikes"] = hard[:8]
+        if hard: fails.append(f"a jump inside the move at frames {hard[:6]} (frame difference {max(d[k] for k in hard):.1f})")
     if kind in ("scare", "action"):
         mmin = shot.get("motion_min", T["motion_min"] if kind == "scare" else T["motion_min"] * 0.5)
         mpeak = shot.get("motion_peak", T["motion_peak"] if kind == "scare" else T["motion_peak"] * 0.5)

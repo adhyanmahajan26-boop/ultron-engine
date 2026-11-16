@@ -47,10 +47,21 @@ def unflag(scene, shot_id):
             fp.write_text(json.dumps(fl, ensure_ascii=False, indent=1))
 
 
+def take_tag(scene, shot):
+    """Six characters that name one exact prompt + length + start/end frame. Change any of them and old takes are not reused."""
+    import hashlib
+    sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)])
+    return hashlib.sha1(sig.encode()).hexdigest()[:6]
+
+
 def run_shot(scene, shot, max_takes=None, redo=False, log=print):
     sid = shot["id"]; rec_p = scene.D / "qc" / f"{sid}.json"
     if not redo and scene.accepted(sid)[0] is not None:
-        log(f"[take] {sid}: already accepted"); return json.loads(rec_p.read_text())
+        rec = json.loads(rec_p.read_text()); parts = pathlib.Path(rec["take"]).stem.split("_")
+        stale = len(parts) >= 3 and all(scene.still_ok(shot[k])[0] for k in ("still", "end_still") if shot.get(k)) and parts[-1] != take_tag(scene, shot)
+        if not stale and all(scene.still_ok(shot[k])[0] for k in ("still", "end_still") if shot.get(k)):
+            log(f"[take] {sid}: already accepted"); return rec
+        log(f"[take] {sid}: its start or end frame changed since the accepted take was made (the shot before it was re-shot): rendering again")
     # stills that come from an earlier take's frame are made now (that take must be accepted)
     for key in ("still", "end_still"):
         n = shot.get(key)
@@ -67,30 +78,35 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
                 log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
     N = max_takes or shot.get("takes", scene.T["takes"]); results = []
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
-    # a take belongs to one exact prompt + start/end frame: change either and old takes are not reused
-    import hashlib
-    sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps(scene.still_meta(shot[k]).get("sha")) for k in ("still", "end_still") if shot.get(k)])
-    tag = hashlib.sha1(sig.encode()).hexdigest()[:6]
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()
-    done = 0
-    for k in range(N + len(rejected)):
-        if done >= N:
-            break
+    done = 0; k = 0; retunes = 0
+    while done < N and k < N + len(rejected) + 8:
+        tag = take_tag(scene, shot)      # a take belongs to one exact prompt + start/end frame
         seed = base + 1000 * k; out = scene.D / "clips" / f"{sid}_s{seed}_{tag}.mp4"
         if out.name in rejected:
-            continue
+            k += 1; continue
         done += 1
         if not out.exists():
             ok, dt = render(scene, shot, seed, out, log)
             if not ok:
-                log(f"[take] {sid} seed {seed}: render failed"); results.append({"clip": out.name, "ok": False, "fails": ["render failed"], "flags": []}); continue
+                log(f"[take] {sid} seed {seed}: render failed"); results.append({"clip": out.name, "ok": False, "fails": ["render failed"], "flags": []}); k += 1; continue
             log(f"[take] {sid} seed {seed}: rendered in {dt:.0f}s")
         r = qc_take(scene, shot, out); results.append(r)
         with open(scene.D / "qc" / "auto.jsonl", "a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-        log(f"[qc] {out.name}: {'PASS' if r['ok'] else 'FAIL'} score {r['score']:.2f} ids {r.get('ids')} motion {r.get('motion')} fails {r['fails']} flags {r['flags']}")
-        if r["ok"] and not [f for f in r["flags"] if not any(k in f for k in SOFT)]:
+        log(f"[qc] {out.name}: {'PASS' if r['ok'] else 'FAIL'} score {r['score']:.2f} ids {r.get('ids')} motion {r.get('motion')} handoff {r.get('handoff')} fails {r['fails']} flags {r['flags']}")
+        if r["ok"] and not [f for f in r["flags"] if not any(q in f for q in SOFT)]:
             break      # a clean pass, or only flags that another take cannot remove (a back view, a small face)
+        ho = r.get("handoff")
+        if ho and not ho["ok"] and retunes < 3:
+            # the start frame came back out of the model softer / darker than the previous shot ends: correct the start
+            # frame by the measured error. If that was the take's only problem the same seed is rendered again and the
+            # attempt is not counted; otherwise the next seed gets the corrected frame.
+            stills_mod.retune_handoff(scene, shot["still"], ho, log); retunes += 1
+            only = all("chained start" in f for f in r["fails"])
+            if only:
+                done -= 1; continue
+        k += 1
     passed = [r for r in results if r.get("ok")]
     link = scene.D / "clips" / f"{sid}.mp4"; link.unlink(missing_ok=True)
     slim = [{k: r.get(k) for k in ("clip", "ok", "score", "fails", "flags")} for r in results]
