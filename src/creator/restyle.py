@@ -17,7 +17,7 @@ from consistency.heavy import heavy  # noqa: E402
 
 
 def restyle(src, out, style, action, anchors=2, seed=7, log=print):
-    src, out = pathlib.Path(src), pathlib.Path(out); work = out.with_suffix(".work"); work.mkdir(parents=True, exist_ok=True)
+    src, out = pathlib.Path(src).expanduser().resolve(), pathlib.Path(out).expanduser().resolve(); work = out.with_suffix(".work"); work.mkdir(parents=True, exist_ok=True)
     cap = cv2.VideoCapture(str(src)); n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); fps = cap.get(cv2.CAP_PROP_FPS) or 24
     w, h = int(cap.get(3)), int(cap.get(4)); frames = 8 * max(1, round((n - 1) / 8)) + 1; frames = min(frames, 241)
     W, H = (1024, 576) if w >= h else (576, 1024)

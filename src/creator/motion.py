@@ -19,7 +19,7 @@ file is on disk pass --control-lora PATH and the driving clip is used as the con
 usage: python -m creator.motion DRIVER.mp4 OUT.mp4 --action "what the performer does, present tense"
          (--film FILM --char MEERA/night | --face PORTRAIT.png)      who plays it
          [--gap 24] [--seconds 5] [--start 0] [--background keep|"words for a new place"] [--audio driver|ltx]
-         [--strength 0.85] [--seed 7] [--control-lora PATH]
+         [--strength 0.85] [--seed 7] [--control-lora PATH] [--repose]
 """
 import json, pathlib, subprocess, sys, time
 
@@ -84,8 +84,9 @@ def follow(driver, result):
 
 
 def transfer(driver, out, action, film=None, char=None, face=None, gap=24, seconds=5.0, start=0.0, background="keep", audio="ltx",
-             strength=0.85, seed=7, control_lora=None, log=print):
-    driver, out = pathlib.Path(driver), pathlib.Path(out); work = out.with_suffix(".work"); work.mkdir(parents=True, exist_ok=True)
+             strength=0.85, seed=7, control_lora=None, repose_first=False, log=print):
+    driver, out = pathlib.Path(driver).expanduser().resolve(), pathlib.Path(out).expanduser().resolve()      # LTX runs from its own folder: absolute paths only
+    work = out.with_suffix(".work"); work.mkdir(parents=True, exist_ok=True)
     src, fps = _read(driver, start, seconds)
     if len(src) < 9:
         raise SystemExit("the driving clip is too short")
@@ -96,7 +97,10 @@ def transfer(driver, out, action, film=None, char=None, face=None, gap=24, secon
     target_emb = None; keep = ""; gal = None; cid = None
     if film and char:
         from consistency.bible import Bible
-        b = Bible(film); cid, _, cos = char.partition("/"); ref = b.costume(cid, cos) if cos else b.seed(cid); gal = b.gallery(); keep = b.chars[cid].get("keep", "")
+        b = Bible(film); cid, _, cos = char.partition("/"); gal = b.gallery(); keep = b.chars[cid].get("keep", "")
+        ref = b.seed(cid)
+        if cos:      # the cut-out master on a plain backdrop is the cleanest reference: no room, fire or props to leak into the keyframe
+            kp = b.M / cid / f"key_{cos}.png"; ref = kp if kp.exists() else b.costume(cid, cos)
     elif face:
         ref = pathlib.Path(face); f = _main_face(cv2.imread(str(ref)))
         if f is None: raise SystemExit("no face found in the --face picture")
@@ -114,17 +118,27 @@ def transfer(driver, out, action, film=None, char=None, face=None, gap=24, secon
     stills = []; rows = []; ref0 = None
     for n_, k in enumerate(ks):
         raw = work / f"drv_{k:03d}.png"; cv2.imwrite(str(raw), drv[k]); st = work / f"key_{k:03d}.png"; best = None
-        who = ref if ref0 is None else ref0
-        wording = [f"Replace the person in the first picture with the person from the second picture. {keep} They hold exactly the pose of the person in the first picture: the same body position, the same arms and hands, the same head direction and expression, at the same place and size in the frame. {bg} Photorealistic.",
-                   f"The person from the second picture now stands in for the person in the first picture, copying their pose, gesture, head turn, position and size in the frame exactly. {keep} {bg} Photorealistic."]
-        for t, wd in enumerate(wording if not st.exists() else []):
+        # every keyframe is made from the character MASTER. Making later keyframes from the first one was tried: the first
+        # keyframe's props leaked in (a second phone) and the look turned to an outlined drawing by the third generation.
+        who = ref
+        look = "Photorealistic cinematic film still, natural skin and cloth, the same light as the first picture."
+        wording = [f"Replace the person in the first picture with the person from the second picture: their face, hair, body and exactly the clothes they wear in the second picture. {keep} They hold exactly the pose of the person in the first picture: the same body position, the same arms and hands holding the same things, the same head direction and expression, at the same place and size in the frame. {bg} {look}",
+                   f"The person from the second picture, in the clothes they wear there, now stands in for the person in the first picture, copying their pose, gesture, head turn, expression, position and size in the frame exactly. {keep} {bg} {look}"]
+        # Later keyframes are edits OF the first keyframe (so face, clothes, room and light stay the same picture) with the
+        # driver's frame as the pose reference. If the pose is not taken up, the master-based wording is the fallback.
+        repose = (f"Keep this exact person: the same face, hair, clothes, the same room and the same light. Change only their pose and expression to match the person in the second picture: "
+                  f"the same body position, the same arms and hands, the same head direction and open or closed mouth, at the same place and size in the frame. {look}")
+        # (measured 16 Nov 2026: re-posing the first keyframe keeps clothes but the pose is not taken up, movement match 0.01
+        # against 0.44 for master-based keyframes; it stays available as --repose for slow, small moves)
+        plans = [([raw, who], w_) for w_ in wording] if (ref0 is None or not repose_first) else [([ref0, raw], repose)] + [([raw, who], wording[0])]
+        for t, (refs_, wd) in enumerate(plans if not st.exists() else []):
             cand = work / f"key_{k:03d}.c{t}.png"
-            imagegen.edit([raw, who], wd.replace("  ", " "), cand, size=f"{W}x{H}", log=lambda *_: None)
+            imagegen.edit(refs_, wd.replace("  ", " "), cand, size=f"{W}x{H}", log=lambda *_: None)
             im = cv2.imread(str(cand)); sc = ident(im); fa, fb = _main_face(drv[k]), _main_face(im)
             pose = None if fa is None or fb is None else float(np.hypot((fa["box"][0] + fa["box"][2] - fb["box"][0] - fb["box"][2]) / 2 / W, (fa["box"][1] + fa["box"][3] - fb["box"][1] - fb["box"][3]) / 2 / H))
             score = (sc if sc is not None else 0.3) - 1.5 * (pose if pose is not None else 0.1)
             if best is None or score > best[0]: best = (score, cand, sc, pose)
-            if sc is not None and sc >= 0.5 and (pose is None or pose < 0.05): break
+            if (pose is not None and pose < 0.04) and (ref0 is not None or (sc is not None and sc >= 0.5)): break
         if best: pathlib.Path(best[1]).replace(st)
         for c in work.glob(f"key_{k:03d}.c*.png"): c.unlink()
         im = cv2.imread(str(st)); sc = ident(im) if best is None else best[2]
@@ -168,5 +182,5 @@ if __name__ == "__main__":
         print(__doc__); sys.exit(2)
     o = lambda k, d=None: a[a.index(k) + 1] if k in a else d
     r = transfer(a[0], a[1], o("--action"), o("--film"), o("--char"), o("--face"), int(o("--gap", 24)), float(o("--seconds", 5)), float(o("--start", 0)), o("--background", "keep"),
-                 o("--audio", "ltx"), float(o("--strength", 0.85)), int(o("--seed", 7)), o("--control-lora"))
+                 o("--audio", "ltx"), float(o("--strength", 0.85)), int(o("--seed", 7)), o("--control-lora"), "--repose" in a)
     sys.exit(0 if r.get("ok") else 1)

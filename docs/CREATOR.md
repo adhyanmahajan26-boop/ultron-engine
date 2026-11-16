@@ -20,6 +20,11 @@ server and the Studio page's Creator tools.
 replaced by the character (image edit, pose kept); LTX plays one shot through those keyframes. The report gives identity
 against the character and how well the face path and overall movement follow the driver. Precision is about one second,
 not frame by frame.
+First test (16 Nov 2026, `videos/_creator_lab/motion/`): Arjun's 3-second flinch played by the priest. The head follows
+the performer within 1.9% of the frame width at 0.93x size, movement match 0.44. Identity against the priest's master is
+only 0.30 (0.40 is the bar for "the same person") and his clothes differ between keyframes (a saffron cloth appears
+mid-move). So today this copies a performance, it does not yet hold a locked character. Two-reference image edits are
+the weak link (they hold identity 0.3-0.5); `--repose` keeps clothes but loses the motion.
 Frame-accurate control needs an LTX-2.5 control LoRA. On 16 Nov 2026 Lightricks publishes no pose or union control for
 2.5 (only for 2.3, which does not match the installed 2.5 pack); the closest is
 `Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render` (1.31 GB, gated: a Hugging Face account must accept the licence).
