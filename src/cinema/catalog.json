@@ -1,0 +1,840 @@
+{
+ "_note": "Cinema Studio option catalog. Every option writes the LOOK or the MOVE in plain words, never the gear name: 'shot on a <camera>' makes image models draw a camera into the frame. Option vocabulary (which bodies, lenses and the 33 camera moves exist) follows Higgsfield's Cinema Studio lists as collected by the MIT-licensed projects open-higgsfield-ai and neuregex/freefield; the phrases and the LTX ratings are ours. 'ltx': ok = held the room and the person in our LTX-2.5 tests or lab notes, risky = tends to change the room or the person (anything that circles the subject), cut = asks for an edit inside one clip, which LTX does unreliably.",
+ "camera": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "digital_8k": {
+   "label": "Modular 8K Digital",
+   "phrase": "the crisp, clean detail of 8K digital cinema"
+  },
+  "full_frame": {
+   "label": "Full-Frame Cine Digital",
+   "phrase": "the full-frame digital cinema look, natural and smooth"
+  },
+  "film_70mm": {
+   "label": "Grand Format 70mm Film",
+   "phrase": "the rich detail and fine grain of large-format 70mm film"
+  },
+  "s35": {
+   "label": "Studio Digital S35",
+   "phrase": "the polished Super 35 digital studio look"
+  },
+  "film_35mm": {
+   "label": "35mm Film (500T)",
+   "phrase": "35mm motion-picture film, Kodak Vision3 500T, natural grain and soft highlight roll-off"
+  },
+  "film_16mm": {
+   "label": "Classic 16mm Film",
+   "phrase": "the soft, grainy texture of 16mm film"
+  },
+  "large_format": {
+   "label": "Premium Large Format Digital",
+   "phrase": "the smooth, wide-latitude large-format digital look"
+  },
+  "handycam": {
+   "label": "Home Video / Found Footage",
+   "phrase": "the look of a consumer camcorder, harsh on-camera light, slight interlace softness"
+  }
+ },
+ "lens": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "modern_prime": {
+   "label": "Premium Modern Prime",
+   "phrase": "clean, sharp modern rendering"
+  },
+  "clinical": {
+   "label": "Clinical Sharp Prime",
+   "phrase": "ultra-sharp clinical detail"
+  },
+  "warm_prime": {
+   "label": "Warm Cinema Prime",
+   "phrase": "warm-toned cinematic rendering"
+  },
+  "seventies": {
+   "label": "70s Cinema Prime",
+   "phrase": "the warm, slightly soft rendering of 1970s cinema glass"
+  },
+  "vintage": {
+   "label": "Vintage Prime",
+   "phrase": "soft vintage rendering with gentle flare"
+  },
+  "anamorphic": {
+   "label": "Classic Anamorphic",
+   "phrase": "a classic anamorphic widescreen look with oval bokeh and blue streak flares"
+  },
+  "compact_anamorphic": {
+   "label": "Compact Anamorphic",
+   "phrase": "subtle anamorphic oval bokeh and horizontal flares"
+  },
+  "swirl": {
+   "label": "Swirl Bokeh Portrait",
+   "phrase": "swirling vintage bokeh"
+  },
+  "halation": {
+   "label": "Halation Diffusion",
+   "phrase": "a halation glow around the highlights"
+  },
+  "tilt": {
+   "label": "Creative Tilt Lens",
+   "phrase": "tilt-shift selective focus"
+  },
+  "macro": {
+   "label": "Extreme Macro",
+   "phrase": "extreme macro detail"
+  },
+  "fisheye": {
+   "label": "Fisheye",
+   "phrase": "a fisheye view with strongly curved edges"
+  }
+ },
+ "focal": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "8": {
+   "label": "8 mm",
+   "phrase": "an ultra-wide 8mm perspective"
+  },
+  "14": {
+   "label": "14 mm",
+   "phrase": "a wide-angle 14mm perspective"
+  },
+  "24": {
+   "label": "24 mm",
+   "phrase": "a dynamic wide 24mm perspective"
+  },
+  "35": {
+   "label": "35 mm",
+   "phrase": "a natural 35mm perspective"
+  },
+  "50": {
+   "label": "50 mm",
+   "phrase": "a standard 50mm perspective"
+  },
+  "85": {
+   "label": "85 mm",
+   "phrase": "a classic 85mm portrait perspective"
+  },
+  "135": {
+   "label": "135 mm",
+   "phrase": "a compressed 135mm telephoto perspective, the background pulled close"
+  }
+ },
+ "aperture": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "f1.4": {
+   "label": "f/1.4",
+   "phrase": "shallow depth of field, creamy bokeh"
+  },
+  "f4": {
+   "label": "f/4",
+   "phrase": "balanced depth of field"
+  },
+  "f11": {
+   "label": "f/11",
+   "phrase": "deep focus, sharp from foreground to background"
+  }
+ },
+ "shot_size": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "extreme_wide": {
+   "label": "Extreme wide",
+   "phrase": "extreme wide shot, the figure small in a vast setting"
+  },
+  "wide": {
+   "label": "Wide",
+   "phrase": "wide shot showing the whole room and the full figure"
+  },
+  "full": {
+   "label": "Full",
+   "phrase": "full shot, head to toe"
+  },
+  "cowboy": {
+   "label": "Cowboy",
+   "phrase": "medium-wide shot from the knees up"
+  },
+  "medium": {
+   "label": "Medium",
+   "phrase": "medium shot from the waist up"
+  },
+  "medium_close": {
+   "label": "Medium close-up",
+   "phrase": "medium close-up from the chest up"
+  },
+  "close": {
+   "label": "Close-up",
+   "phrase": "close-up on the face"
+  },
+  "extreme_close": {
+   "label": "Extreme close-up",
+   "phrase": "extreme close-up, the eyes filling the frame"
+  },
+  "insert": {
+   "label": "Insert",
+   "phrase": "insert shot, a tight detail of the object"
+  },
+  "ots": {
+   "label": "Over the shoulder",
+   "phrase": "over-the-shoulder shot, a dark shoulder in the foreground"
+  },
+  "two_shot": {
+   "label": "Two-shot",
+   "phrase": "two-shot, both people in frame"
+  }
+ },
+ "angle": {
+  "auto": {
+   "label": "Auto",
+   "phrase": "",
+   "yaw": 0,
+   "pitch": 0
+  },
+  "eye": {
+   "label": "Eye level",
+   "phrase": "at eye level",
+   "yaw": 0,
+   "pitch": 0
+  },
+  "low": {
+   "label": "Low angle",
+   "phrase": "from a low angle looking up",
+   "yaw": 0,
+   "pitch": -30
+  },
+  "worm": {
+   "label": "Worm's eye",
+   "phrase": "from the floor looking steeply up",
+   "yaw": 0,
+   "pitch": -60
+  },
+  "high": {
+   "label": "High angle",
+   "phrase": "from a high angle looking down",
+   "yaw": 0,
+   "pitch": 30
+  },
+  "overhead": {
+   "label": "Top-down",
+   "phrase": "from directly overhead, looking straight down",
+   "yaw": 0,
+   "pitch": 90
+  },
+  "three_quarter_left": {
+   "label": "3/4 left",
+   "phrase": "from 45 degrees to the subject's left",
+   "yaw": -45,
+   "pitch": 0
+  },
+  "three_quarter_right": {
+   "label": "3/4 right",
+   "phrase": "from 45 degrees to the subject's right",
+   "yaw": 45,
+   "pitch": 0
+  },
+  "profile_left": {
+   "label": "Profile left",
+   "phrase": "in profile from the left side",
+   "yaw": -90,
+   "pitch": 0
+  },
+  "profile_right": {
+   "label": "Profile right",
+   "phrase": "in profile from the right side",
+   "yaw": 90,
+   "pitch": 0
+  },
+  "behind": {
+   "label": "From behind",
+   "phrase": "from behind, over the back of the head",
+   "yaw": 180,
+   "pitch": 0
+  },
+  "dutch": {
+   "label": "Dutch tilt",
+   "phrase": "with the horizon tilted about fifteen degrees",
+   "yaw": 0,
+   "pitch": 0
+  }
+ },
+ "moves": {
+  "static": {
+   "label": "Static shot",
+   "phrase": "stays locked off on a tripod, perfectly still",
+   "ltx": "ok"
+  },
+  "dolly_in": {
+   "label": "Dolly in",
+   "phrase": "slowly dollies in toward the subject",
+   "ltx": "ok"
+  },
+  "dolly_out": {
+   "label": "Dolly out",
+   "phrase": "slowly dollies back away from the subject",
+   "ltx": "ok"
+  },
+  "zoom_in": {
+   "label": "Slow zoom in",
+   "phrase": "zooms in slowly",
+   "ltx": "ok"
+  },
+  "zoom_out": {
+   "label": "Slow zoom out",
+   "phrase": "zooms out slowly",
+   "ltx": "ok"
+  },
+  "crash_zoom": {
+   "label": "Crash zoom",
+   "phrase": "crash-zooms in fast on the subject",
+   "ltx": "ok"
+  },
+  "dolly_zoom": {
+   "label": "Dolly zoom",
+   "phrase": "dolly-zooms, moving in while zooming out so the background stretches behind the subject",
+   "ltx": "risky"
+  },
+  "pan_left": {
+   "label": "Pan left",
+   "phrase": "pans slowly left",
+   "ltx": "ok"
+  },
+  "pan_right": {
+   "label": "Pan right",
+   "phrase": "pans slowly right",
+   "ltx": "ok"
+  },
+  "whip_pan": {
+   "label": "Whip pan",
+   "phrase": "whip-pans fast to the side with motion blur",
+   "ltx": "risky"
+  },
+  "tilt_up": {
+   "label": "Tilt up",
+   "phrase": "tilts slowly up",
+   "ltx": "ok"
+  },
+  "tilt_down": {
+   "label": "Tilt down",
+   "phrase": "tilts slowly down",
+   "ltx": "ok"
+  },
+  "truck_left": {
+   "label": "Truck left",
+   "phrase": "trucks left, sliding sideways",
+   "ltx": "ok"
+  },
+  "truck_right": {
+   "label": "Truck right",
+   "phrase": "trucks right, sliding sideways",
+   "ltx": "ok"
+  },
+  "slider_left": {
+   "label": "Slider left",
+   "phrase": "glides left on a slider, close to the subject",
+   "ltx": "ok"
+  },
+  "slider_right": {
+   "label": "Slider right",
+   "phrase": "glides right on a slider, close to the subject",
+   "ltx": "ok"
+  },
+  "arc_left": {
+   "label": "Arc left",
+   "phrase": "arcs a little to the left around the subject",
+   "ltx": "risky"
+  },
+  "arc_right": {
+   "label": "Arc right",
+   "phrase": "arcs a little to the right around the subject",
+   "ltx": "risky"
+  },
+  "pedestal_up": {
+   "label": "Pedestal up",
+   "phrase": "rises straight up, staying level",
+   "ltx": "ok"
+  },
+  "pedestal_down": {
+   "label": "Pedestal down",
+   "phrase": "lowers straight down, staying level",
+   "ltx": "ok"
+  },
+  "crane_up": {
+   "label": "Crane up",
+   "phrase": "cranes up and back, rising over the scene",
+   "ltx": "ok"
+  },
+  "crane_down": {
+   "label": "Crane down",
+   "phrase": "cranes down from above toward the subject",
+   "ltx": "ok"
+  },
+  "tracking": {
+   "label": "Tracking",
+   "phrase": "tracks behind the subject as they move",
+   "ltx": "ok"
+  },
+  "side_tracking": {
+   "label": "Side tracking",
+   "phrase": "tracks alongside the subject, moving sideways with them",
+   "ltx": "ok"
+  },
+  "handheld": {
+   "label": "Handheld",
+   "phrase": "is handheld, with a slight natural shake",
+   "ltx": "ok"
+  },
+  "pov": {
+   "label": "POV",
+   "phrase": "shows the character's point of view, moving as their eyes would",
+   "ltx": "ok"
+  },
+  "snorricam": {
+   "label": "Snorricam",
+   "phrase": "is rigged to the actor's body, so their face stays fixed in the frame while the world sways behind them",
+   "ltx": "risky"
+  },
+  "robot_arm": {
+   "label": "Robot arm",
+   "phrase": "sweeps past the subject in one fast, precise robotic-arm move",
+   "ltx": "risky"
+  },
+  "rack_focus": {
+   "label": "Rack focus",
+   "phrase": "racks focus from the foreground to the background",
+   "ltx": "ok"
+  },
+  "drone_orbit": {
+   "label": "Drone orbit",
+   "phrase": "orbits the scene from above like a drone",
+   "ltx": "risky"
+  },
+  "aerial_pullback": {
+   "label": "Aerial pullback",
+   "phrase": "pulls back and up into a high aerial view",
+   "ltx": "ok"
+  },
+  "helicopter": {
+   "label": "Helicopter shot",
+   "phrase": "flies over the scene from high above like a helicopter",
+   "ltx": "ok"
+  },
+  "bullet_time": {
+   "label": "Bullet time",
+   "phrase": "circles around a frozen moment in slow motion, bullet-time style",
+   "ltx": "risky"
+  },
+  "push_handheld": {
+   "label": "Handheld push-in",
+   "phrase": "pushes in slowly, handheld",
+   "ltx": "ok"
+  },
+  "jolt": {
+   "label": "Impact jolt",
+   "phrase": "jolts once as if struck, then settles",
+   "ltx": "ok"
+  }
+ },
+ "tempo": {
+  "auto": {
+   "label": "Auto",
+   "phrase": "",
+   "ltx": "ok"
+  },
+  "calm": {
+   "label": "Calm",
+   "phrase": "Calm pacing: slow, unhurried movement in one long take.",
+   "ltx": "ok"
+  },
+  "single": {
+   "label": "Single shot",
+   "phrase": "One continuous shot.",
+   "ltx": "ok"
+  },
+  "dynamic": {
+   "label": "Dynamic",
+   "phrase": "Dynamic pacing: brisk movement and a quick cut to a closer angle halfway through.",
+   "ltx": "cut"
+  },
+  "chaotic": {
+   "label": "Chaotic",
+   "phrase": "Chaotic pacing: frantic energy and fast action.",
+   "ltx": "risky"
+  }
+ },
+ "light_direction": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "front": {
+   "label": "Front",
+   "phrase": "soft light from the front, the face evenly lit"
+  },
+  "side": {
+   "label": "Side",
+   "phrase": "a single light from the side, half the face in shadow"
+  },
+  "rembrandt": {
+   "label": "Rembrandt",
+   "phrase": "a key light from 45 degrees above and to the side, a small triangle of light on the shadowed cheek"
+  },
+  "back": {
+   "label": "Backlight",
+   "phrase": "a strong light behind the subject, a glowing rim around the hair and shoulders"
+  },
+  "top": {
+   "label": "Overhead",
+   "phrase": "a hard light falling from straight above, deep shadows under the brow"
+  },
+  "under": {
+   "label": "From below",
+   "phrase": "lit from below the chin, shadows thrown upward across the face"
+  },
+  "window": {
+   "label": "Window",
+   "phrase": "soft daylight from a single window at the side"
+  },
+  "practicals": {
+   "label": "Practicals",
+   "phrase": "lit only by the lamps visible in the scene"
+  },
+  "silhouette": {
+   "label": "Silhouette",
+   "phrase": "the subject in silhouette against a bright background"
+  },
+  "low_key": {
+   "label": "Low key",
+   "phrase": "low-key lighting, mostly shadow, one small key light"
+  },
+  "high_key": {
+   "label": "High key",
+   "phrase": "bright, even high-key lighting with almost no shadows"
+  },
+  "cross": {
+   "label": "Soft cross",
+   "phrase": "two soft lights crossing from opposite sides"
+  }
+ },
+ "light_color": {
+  "auto": {
+   "label": "Auto",
+   "phrase": ""
+  },
+  "tungsten": {
+   "label": "Warm tungsten",
+   "phrase": "warm tungsten light"
+  },
+  "candle": {
+   "label": "Candle / oil lamp",
+   "phrase": "flickering warm candlelight"
+  },
+  "fire": {
+   "label": "Firelight",
+   "phrase": "orange firelight that moves on the faces"
+  },
+  "golden": {
+   "label": "Golden hour",
+   "phrase": "low golden-hour sun"
+  },
+  "daylight": {
+   "label": "Neutral daylight",
+   "phrase": "neutral white daylight"
+  },
+  "overcast": {
+   "label": "Overcast",
+   "phrase": "flat grey overcast light"
+  },
+  "moon": {
+   "label": "Moonlight",
+   "phrase": "cold blue moonlight"
+  },
+  "neon": {
+   "label": "Neon",
+   "phrase": "coloured light from neon signs, magenta and cyan"
+  },
+  "fluorescent": {
+   "label": "Sick fluorescent",
+   "phrase": "greenish fluorescent tube light"
+  },
+  "red": {
+   "label": "Red alert",
+   "phrase": "deep red light"
+  },
+  "tv": {
+   "label": "TV glow",
+   "phrase": "the shifting blue glow of a screen"
+  }
+ },
+ "genre": {
+  "auto": {
+   "label": "General",
+   "phrase": ""
+  },
+  "drama": {
+   "label": "Drama",
+   "phrase": "from a drama"
+  },
+  "noir": {
+   "label": "Noir",
+   "phrase": "from a film noir"
+  },
+  "comedy": {
+   "label": "Comedy",
+   "phrase": "from a comedy"
+  },
+  "horror": {
+   "label": "Horror",
+   "phrase": "from a horror film"
+  },
+  "thriller": {
+   "label": "Thriller",
+   "phrase": "from a thriller"
+  },
+  "action": {
+   "label": "Action",
+   "phrase": "from an action film"
+  },
+  "epic": {
+   "label": "Epic",
+   "phrase": "from an epic"
+  },
+  "scifi": {
+   "label": "Sci-fi",
+   "phrase": "from a science-fiction film"
+  },
+  "western": {
+   "label": "Western",
+   "phrase": "from a western"
+  },
+  "romance": {
+   "label": "Romance",
+   "phrase": "from a romance"
+  },
+  "documentary": {
+   "label": "Documentary",
+   "phrase": "from an observational documentary"
+  },
+  "bollywood": {
+   "label": "Bollywood",
+   "phrase": "from a Hindi film"
+  }
+ },
+ "decade": {
+  "auto": {
+   "label": "Any",
+   "phrase": ""
+  },
+  "1920s": {
+   "label": "1920s",
+   "phrase": "set in the 1920s"
+  },
+  "1940s": {
+   "label": "1940s",
+   "phrase": "set in the 1940s"
+  },
+  "1950s": {
+   "label": "1950s",
+   "phrase": "set in the 1950s"
+  },
+  "1960s": {
+   "label": "1960s",
+   "phrase": "set in the 1960s"
+  },
+  "1970s": {
+   "label": "1970s",
+   "phrase": "set in the 1970s"
+  },
+  "1980s": {
+   "label": "1980s",
+   "phrase": "set in the 1980s"
+  },
+  "1990s": {
+   "label": "1990s",
+   "phrase": "set in the 1990s"
+  },
+  "2000s": {
+   "label": "2000s",
+   "phrase": "set in the 2000s"
+  },
+  "now": {
+   "label": "Present day",
+   "phrase": "set in the present day"
+  },
+  "future": {
+   "label": "Future",
+   "phrase": "set in the near future"
+  }
+ },
+ "grade": {
+  "auto": {
+   "label": "Auto",
+   "phrase": "",
+   "ffmpeg": ""
+  },
+  "teal_orange": {
+   "label": "Teal and orange",
+   "phrase": "teal shadows and warm orange skin tones",
+   "ffmpeg": "colorbalance=rs=-0.06:gs=0.01:bs=0.09:rh=0.07:gh=0.02:bh=-0.07,eq=contrast=1.06:saturation=1.08"
+  },
+  "bleach": {
+   "label": "Bleach bypass",
+   "phrase": "desaturated, high-contrast bleach-bypass colour",
+   "ffmpeg": "eq=contrast=1.22:saturation=0.55:gamma=0.97"
+  },
+  "amber": {
+   "label": "Warm amber",
+   "phrase": "warm amber and brown tones",
+   "ffmpeg": "colorbalance=rm=0.07:gm=0.02:bm=-0.08:rh=0.05:bh=-0.06,eq=saturation=0.95"
+  },
+  "cold": {
+   "label": "Cold blue",
+   "phrase": "cold blue and steel-grey tones",
+   "ffmpeg": "colorbalance=rm=-0.05:bm=0.08:bs=0.06,eq=saturation=0.85:contrast=1.05"
+  },
+  "emerald": {
+   "label": "Emerald and gold",
+   "phrase": "deep emerald greens with gold highlights",
+   "ffmpeg": "colorbalance=gs=0.07:bs=0.02:rh=0.06:gh=0.03:bh=-0.06,eq=saturation=1.02"
+  },
+  "pastel": {
+   "label": "Pastel",
+   "phrase": "soft pastel colours, low contrast",
+   "ffmpeg": "eq=contrast=0.88:saturation=0.8:brightness=0.03:gamma=1.08"
+  },
+  "neon_night": {
+   "label": "Neon night",
+   "phrase": "saturated magenta, cyan and violet",
+   "ffmpeg": "colorbalance=rs=0.05:bs=0.1:rm=0.04:bm=0.05,eq=saturation=1.3:contrast=1.08"
+  },
+  "faded": {
+   "label": "Faded film",
+   "phrase": "faded film colours with lifted blacks",
+   "ffmpeg": "curves=all='0/0.06 0.5/0.5 1/0.94',eq=saturation=0.82"
+  },
+  "mono": {
+   "label": "Monochrome",
+   "phrase": "black and white",
+   "ffmpeg": "hue=s=0,eq=contrast=1.12"
+  },
+  "sepia": {
+   "label": "Sepia",
+   "phrase": "sepia-toned",
+   "ffmpeg": "colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131"
+  },
+  "crimson": {
+   "label": "Crimson",
+   "phrase": "deep crimson reds against black",
+   "ffmpeg": "colorbalance=rs=0.06:rm=0.05:gm=-0.03:bm=-0.03,eq=contrast=1.15:saturation=0.95:gamma=0.95"
+  },
+  "earth": {
+   "label": "Earth tones",
+   "phrase": "earthy ochre, olive and rust tones",
+   "ffmpeg": "colorbalance=rm=0.04:gm=0.02:bm=-0.06,eq=saturation=0.88"
+  },
+  "horror_night": {
+   "label": "Horror night",
+   "phrase": "cold desaturated night colours, deep blue-black shadows",
+   "ffmpeg": "eq=contrast=1.04:saturation=0.9:gamma=1.14,colorbalance=bs=0.04:bm=0.02:rh=0.02"
+  },
+  "print_2383": {
+   "label": "Film print",
+   "phrase": "the dense blacks and warm highlights of a film print",
+   "ffmpeg": "curves=r='0/0 0.5/0.52 1/1':b='0/0.02 0.5/0.47 1/0.95',eq=contrast=1.1:saturation=0.97"
+  }
+ },
+ "emotion": {
+  "_note": "Plutchik's wheel plus 'blank', three strengths each. Each level is a verb phrase that follows the subject ('The young woman' + phrase). Kept restrained on purpose: LTX overacts, and a big expression costs identity (a wide grin dropped the face score from 0.60 to 0.42 in the Munh Dikhai test).",
+  "joy": {
+   "label": "Joy",
+   "color": "#f2c94c",
+   "levels": [
+    "has a faint, private smile",
+    "smiles warmly, the smile reaching the eyes",
+    "laughs openly, eyes bright"
+   ]
+  },
+  "trust": {
+   "label": "Trust",
+   "color": "#8bc34a",
+   "levels": [
+    "has a calm, open look",
+    "looks reassured, the shoulders dropping",
+    "gazes with complete devotion"
+   ]
+  },
+  "fear": {
+   "label": "Fear",
+   "color": "#4caf50",
+   "levels": [
+    "looks uneasy, the eyes flicking to one side",
+    "looks frightened, breath quickening, eyes wide",
+    "is terrified, recoiling with the mouth open in a gasp"
+   ]
+  },
+  "surprise": {
+   "label": "Surprise",
+   "color": "#26a69a",
+   "levels": [
+    "does a small double-take, eyebrows lifting",
+    "is startled and takes a sharp breath",
+    "is stunned, frozen with the mouth open"
+   ]
+  },
+  "sadness": {
+   "label": "Sadness",
+   "color": "#5c9ded",
+   "levels": [
+    "has a distant, tired look",
+    "has wet eyes, the mouth tightening",
+    "is crying, the face crumpling"
+   ]
+  },
+  "disgust": {
+   "label": "Disgust",
+   "color": "#9575cd",
+   "levels": [
+    "curls the lip slightly",
+    "turns the face away, nose wrinkling",
+    "is revolted, gagging and pulling back"
+   ]
+  },
+  "anger": {
+   "label": "Anger",
+   "color": "#ef5350",
+   "levels": [
+    "sets the jaw and stares hard",
+    "glares, nostrils flaring, breathing hard",
+    "shouts in rage, veins standing out"
+   ]
+  },
+  "anticipation": {
+   "label": "Anticipation",
+   "color": "#ffa726",
+   "levels": [
+    "watches closely, very still",
+    "leans in, breath held",
+    "is on the edge of moving, every muscle tight"
+   ]
+  },
+  "blank": {
+   "label": "Blank / uncanny",
+   "color": "#9e9e9e",
+   "levels": [
+    "is expressionless, blinking slowly",
+    "holds a polite smile a little too long, the eyes not moving",
+    "holds a fixed smile far too long and does not blink at all"
+   ]
+  }
+ }
+}
