@@ -12,38 +12,16 @@ import pathlib, sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from consistency import imagegen, faces  # noqa: E402
+from cinema.angle_prompt import position_phrase, prompt, face_expected as _face_expected  # noqa: E402,F401
 
 SIZES = ["1024x576", "1280x720", "1088x608"]
-
-
-def position_phrase(yaw=0, pitch=0, distance=None):
-    y = ((yaw + 180) % 360) - 180; a = abs(y); side = "left" if y < 0 else "right"
-    if a < 12: yp = "the camera stays in front of the subject"
-    elif a < 65: yp = f"the camera has moved about {int(round(a / 5) * 5)} degrees around to the subject's {side}, a three-quarter view"
-    elif a < 125: yp = f"the camera is now side-on, a full profile view from the subject's {side}"
-    elif a < 165: yp = f"the camera is now behind the subject's {side} shoulder, looking past them"
-    else: yp = "the camera is now directly behind the subject, looking at their back"
-    if pitch >= 70: pp = "looking straight down from directly overhead"
-    elif pitch >= 15: pp = f"raised above head height and looking down at about {int(round(pitch / 5) * 5)} degrees"
-    elif pitch > -15: pp = "at eye level"
-    elif pitch > -50: pp = "lowered to waist height and looking up"
-    else: pp = "on the floor looking steeply up"
-    dp = {"closer": ", much closer to the subject", "farther": ", pulled back so more of the room is visible", None: "", "same": ""}[distance]
-    return f"{yp}, {pp}{dp}"
-
-
-def prompt(yaw=0, pitch=0, distance=None, subject="the person", extra="", keep=""):
-    subject = subject[4:] if subject.lower().startswith("the ") else subject
-    return (f"{keep} Keep the exact same scene: the same {subject} with the same face, hair, clothes and props, the same room, the same lighting and time of day. "
-            f"Show this same moment from a new camera position: {position_phrase(yaw, pitch, distance)}. "
-            f"Everything in the room stays where it is, seen from the new angle. {extra} Photorealistic cinematic film still, natural film grain.").replace("  ", " ").strip()
 
 
 def reshoot(still, out, yaw=0, pitch=0, distance=None, subject="the person", extra="", gallery=None, char=None, need=0.5, tries=3, log=print, keep=""):
     """-> dict(path, prompt, sim). With a gallery + char the best candidate by identity is kept and `ok` says if it passed.
     Back and top-down views cannot show a face; identity is then reported as None and must be judged by eye."""
     still, out = pathlib.Path(still), pathlib.Path(out); pr = prompt(yaw, pitch, distance, subject, extra, keep)
-    face_expected = abs(((yaw + 180) % 360) - 180) < 110 and pitch < 70
+    face_expected = _face_expected(yaw, pitch)
     best = None
     for n, size in enumerate(SIZES[:tries]):
         cand = out.with_name(f"{out.stem}.cand{n}.png")

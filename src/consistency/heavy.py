@@ -10,6 +10,9 @@ import httpx
 from . import cfg
 
 LOCK = pathlib.Path.home() / ".ultron/heavy.lock"
+# The Studio server (MCP tools and the web UI) queues its own heavy jobs behind this file. Taking it too means a job
+# started from the phone and a film run started here can never render at the same time.
+STUDIO_LOCK = pathlib.Path(os.environ.get("CONTENT_STUDIO_OUT", pathlib.Path.home() / "ai/content-studio/outputs")) / "locks/heavy0.lock"
 PAT = "mflux-generate|ltx-2-mlx (generate|a2v)|scripts/lipsync.py|scripts/inference.py|hyperframes render|mlx_lm|llama"
 
 
@@ -45,6 +48,16 @@ def heavy(kind, log=print, max_wait=3600):
     with open(LOCK, "a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         fh.seek(0); fh.truncate(); fh.write(f"{os.getpid()} {kind} {time.ctime()}\n"); fh.flush()
+        sh = None
+        if STUDIO_LOCK.parent.exists():
+            sh = open(STUDIO_LOCK, "w"); waited = False
+            while True:
+                try:
+                    fcntl.flock(sh, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+                except BlockingIOError:
+                    if not waited:
+                        log("[heavy] waiting for the Studio queue's running job"); waited = True
+                    time.sleep(3)
         t0 = time.time()
         while True:
             if kind == "ltx":
@@ -64,4 +77,6 @@ def heavy(kind, log=print, max_wait=3600):
         try:
             yield
         finally:
+            if sh is not None:
+                fcntl.flock(sh, fcntl.LOCK_UN); sh.close()
             fh.seek(0); fh.truncate(); fcntl.flock(fh, fcntl.LOCK_UN)
