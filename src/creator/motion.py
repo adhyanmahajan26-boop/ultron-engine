@@ -19,14 +19,14 @@ file is on disk pass --control-lora PATH and the driving clip is used as the con
 usage: python -m creator.motion DRIVER.mp4 OUT.mp4 --action "what the performer does, present tense"
          (--film FILM --char MEERA/night | --face PORTRAIT.png)      who plays it
          [--gap 24] [--seconds 5] [--start 0] [--background keep|"words for a new place"] [--audio driver|ltx]
-         [--strength 0.85] [--seed 7] [--control-lora PATH] [--repose]
+         [--strength 0.85] [--seed 7] [--first LOCKED_FIRST_FRAME.png] [--mode auto|keyframes] [--repose]
 """
 import json, pathlib, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import numpy as np, cv2  # noqa: E402
-from consistency import cfg, faces, imagegen  # noqa: E402
+from consistency import cfg, faces, imagegen, layout  # noqa: E402
 from consistency.heavy import heavy  # noqa: E402
 
 SIZES = {"wide": (1024, 576), "tall": (576, 1024), "square": (768, 768)}
@@ -47,6 +47,16 @@ def _fit(img, w, h):
     H, W = img.shape[:2]; s = max(w / W, h / H); r = cv2.resize(img, (int(round(W * s)), int(round(H * s))), interpolation=cv2.INTER_LANCZOS4)
     y, x = (r.shape[0] - h) // 2, (r.shape[1] - w) // 2
     return r[y:y + h, x:x + w]
+
+
+def _clay_unused(img):
+    """A filmed frame made to look like a grey 3D viewport render: no colour, no fine texture, mid-grey shading.
+    The LTX-2.5 layout-to-render control LoRA was trained on clay viewports and blockouts, not on footage."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    g = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(g)
+    for _ in range(2): g = cv2.bilateralFilter(g, 9, 40, 9)
+    g = cv2.normalize(g.astype(np.float32), None, 60, 215, cv2.NORM_MINMAX)
+    return cv2.cvtColor(np.clip(g, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
 
 
 def _main_face(img):
@@ -84,7 +94,9 @@ def follow(driver, result):
 
 
 def transfer(driver, out, action, film=None, char=None, face=None, gap=24, seconds=5.0, start=0.0, background="keep", audio="ltx",
-             strength=0.85, seed=7, control_lora=None, repose_first=False, log=print):
+             strength=0.85, seed=7, control_lora=None, repose_first=False, first=None, mode="auto", log=print):
+    # with the layout-control model installed, the driver becomes a grey layout and one first frame sets the look
+    if control_lora is None and mode != "keyframes" and layout.available(): control_lora = layout.LORA
     driver, out = pathlib.Path(driver).expanduser().resolve(), pathlib.Path(out).expanduser().resolve()      # LTX runs from its own folder: absolute paths only
     work = out.with_suffix(".work"); work.mkdir(parents=True, exist_ok=True)
     src, fps = _read(driver, start, seconds)
@@ -114,10 +126,13 @@ def transfer(driver, out, action, film=None, char=None, face=None, gap=24, secon
     # ---- keyframes: the performer replaced by the character, pose kept
     ks = list(range(0, frames - 1, max(8, 8 * round(gap / 8)))) + [frames - 1]
     if len(ks) >= 2 and ks[-1] - ks[-2] < 8: ks.pop(-2)
+    if control_lora: ks = [0]      # the control clip carries the motion; one keyframe sets the look
     bg = "Keep the background, the light and everything else in the first picture as it is." if background == "keep" else f"Place them in {background}, with the same framing and camera angle as the first picture."
     stills = []; rows = []; ref0 = None
     for n_, k in enumerate(ks):
         raw = work / f"drv_{k:03d}.png"; cv2.imwrite(str(raw), drv[k]); st = work / f"key_{k:03d}.png"; best = None
+        if first and k == 0:      # a locked first frame supplied by the caller (a checked scene still): it carries face and clothes
+            cv2.imwrite(str(st), _fit(cv2.imread(str(pathlib.Path(first).expanduser())), W, H))
         # every keyframe is made from the character MASTER. Making later keyframes from the first one was tried: the first
         # keyframe's props leaked in (a second phone) and the look turned to an outlined drawing by the third generation.
         who = ref
@@ -148,9 +163,11 @@ def transfer(driver, out, action, film=None, char=None, face=None, gap=24, secon
         if ref0 is None: ref0 = st
     # ---- one shot through all keyframes
     if control_lora:
-        ctrl = work / "control.mp4"; vw = cv2.VideoWriter(str(ctrl), cv2.VideoWriter_fourcc(*"mp4v"), cfg.FPS, (W, H))
-        for f in drv: vw.write(f)
-        vw.release()
+        # the driver as a grey "clay" layout: it carries the framing and the movement, the first keyframe carries the look
+        ctrl = work / "control.mp4"
+        pr = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(cfg.FPS), "-i", "-", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(ctrl)], stdin=subprocess.PIPE)
+        for f in drv: pr.stdin.write(layout.clay(f).tobytes())
+        pr.stdin.close(); pr.wait()
         cmd = ["uv", "run", "ltx-2-mlx", "ic-lora", "--model", str(cfg.LTX_PACK), "--prompt", action, "--height", str(H), "--width", str(W), "--frames", str(frames), "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out),
                "--lora", str(control_lora), "1.0", "--video-conditioning", str(ctrl), "1.0", "--image", str(stills[0]), "0", "1.0"]
     else:
@@ -182,5 +199,5 @@ if __name__ == "__main__":
         print(__doc__); sys.exit(2)
     o = lambda k, d=None: a[a.index(k) + 1] if k in a else d
     r = transfer(a[0], a[1], o("--action"), o("--film"), o("--char"), o("--face"), int(o("--gap", 24)), float(o("--seconds", 5)), float(o("--start", 0)), o("--background", "keep"),
-                 o("--audio", "ltx"), float(o("--strength", 0.85)), int(o("--seed", 7)), o("--control-lora"), "--repose" in a)
+                 o("--audio", "ltx"), float(o("--strength", 0.85)), int(o("--seed", 7)), o("--control-lora"), "--repose" in a, o("--first"), o("--mode", "auto"))
     sys.exit(0 if r.get("ok") else 1)

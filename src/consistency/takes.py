@@ -13,14 +13,20 @@ from .heavy import heavy
 from .scene import Scene
 from .shotqc import qc_take
 from . import stills as stills_mod
+from . import layout
 
 
 SOFT = ("checked by eye", "clothing colours change", "possible extra hand in 1/")      # properties of the shot (or a one-frame blip), not worth another take
 
 
 def render(scene, shot, seed, out, log=print):
-    cmd = ["uv", "run", "ltx-2-mlx", "generate", "--distilled", "--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"],
-           "--height", str(cfg.H), "--width", str(cfg.W), "--frames", str(shot["frames"]), "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out)]
+    common = ["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(cfg.H), "--width", str(cfg.W), "--frames", str(shot["frames"]),
+              "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out)]
+    if shot.get("control"):      # the take follows a grey layout clip (camera, framing, movement); the still sets who and how it looks
+        ctrl = layout.prepare(scene, shot, log)
+        cmd = ["uv", "run", "ltx-2-mlx", "ic-lora", *common, "--lora", str(layout.LORA), "1.0", "--video-conditioning", str(ctrl), str(shot.get("control_strength", 1.0))]
+    else:
+        cmd = ["uv", "run", "ltx-2-mlx", "generate", "--distilled", *common]
     cmd += ["--image", str(scene.still_path(shot["still"])), "0", "1.0"]
     if shot.get("end_still"):
         cmd += ["--image", str(scene.still_path(shot["end_still"])), str(shot["frames"] - 1), str(shot.get("end_strength", 1.0))]
@@ -50,7 +56,8 @@ def unflag(scene, shot_id):
 def take_tag(scene, shot):
     """Six characters that name one exact prompt + length + start/end frame. Change any of them and old takes are not reused."""
     import hashlib
-    sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)])
+    sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)]
+                   + ([layout.signature(scene, shot)] if shot.get("control") else []))
     return hashlib.sha1(sig.encode()).hexdigest()[:6]
 
 
@@ -76,6 +83,13 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
                 rec = {"id": sid, "status": "blocked", "why": f"still {n}: {why}", "takes": []}
                 rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
                 log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
+    if shot.get("control"):
+        try:
+            layout.prepare(scene, shot, log)
+        except ValueError as e:
+            rec = {"id": sid, "status": "blocked", "why": f"layout: {e}", "takes": []}
+            rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
+            log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
     N = max_takes or shot.get("takes", scene.T["takes"]); results = []
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()
@@ -94,7 +108,7 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         r = qc_take(scene, shot, out); results.append(r)
         with open(scene.D / "qc" / "auto.jsonl", "a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-        log(f"[qc] {out.name}: {'PASS' if r['ok'] else 'FAIL'} score {r['score']:.2f} ids {r.get('ids')} motion {r.get('motion')} handoff {r.get('handoff')} fails {r['fails']} flags {r['flags']}")
+        log(f"[qc] {out.name}: {'PASS' if r['ok'] else 'FAIL'} score {r['score']:.2f} ids {r.get('ids')} motion {r.get('motion')} handoff {r.get('handoff')} layout {r.get('layout')} fails {r['fails']} flags {r['flags']}")
         if r["ok"] and not [f for f in r["flags"] if not any(q in f for q in SOFT)]:
             break      # a clean pass, or only flags that another take cannot remove (a back view, a small face)
         ho = r.get("handoff")

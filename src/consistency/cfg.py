@@ -64,5 +64,6 @@ T = {
     "lunge_growth": 1.3,     # scare with an end frame: the face must end at least this much larger than it started
     # chained joins: B's first frames against A's last frames (ratios; 1.0 = identical), and the finished-file join check
     "handoff_sharp": (0.84, 1.18), "handoff_luma": (0.85, 1.18), "handoff_chroma": 1.5,      # brightness: sanity only, the edit levels it
+    "layout_match": 0.35, "layout_match_flag": 0.55,      # a take with a layout clip must follow its movement
     "join_ratio": 2.0, "join_sharp": 0.08, "join_luma": 0.03, "join_chroma": 0.8, "join_sound_db": 6.0,
 }

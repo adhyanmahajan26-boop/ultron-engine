@@ -15,6 +15,10 @@ server and the Studio page's Creator tools.
 | Restyle | `python -m creator.restyle in.mp4 out.mp4 --style "..." --action "..."` | first and last frames restyled, LTX re-performs between them; not frame-accurate |
 
 ## Motion transfer (Genjutsu style)
+**Since 16 Nov 2026 evening this runs on the layout-control model (see docs/LAYOUT.md): movement match 0.84, clothes
+steady.** Pass `--first` with a checked scene still for a face that holds. The notes below describe the earlier
+keyframe-only method (`--mode keyframes`).
+
 `python -m creator.motion DRIVER.mp4 OUT.mp4 --action "what the performer does" (--film FILM --char MEERA/night | --face PORTRAIT.png) [--gap 24] [--seconds 5] [--background keep|"a new place"] [--audio driver|ltx]`
 (MCP: `motion_transfer`.) The driving clip is sampled every `--gap` frames; in each sampled frame the performer is
 replaced by the character (image edit, pose kept); LTX plays one shot through those keyframes. The report gives identity

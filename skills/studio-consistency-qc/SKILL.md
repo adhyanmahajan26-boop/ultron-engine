@@ -91,3 +91,9 @@ interpolate real motion. It must pass the motion check (mean and peak frame diff
 - After `assemble`, read the join audit (`watch final`). A continuous take is done when it is clean AND you have looked
   at the frames around each join.
 - Places: `docs/SETS.md`. Check a take against its room with `watch room` before the review.
+
+## Layout control (installed 16 Nov 2026): read docs/LAYOUT.md
+Put `"control": "<grey clip>"` on a shot and the take follows that clip's camera and movement frame by frame, while the
+start still sets the look. Use a Blender blockout for true room geometry and camera paths; use footage with
+`"control_from": "footage"` to copy a performance onto another character. The start still must be a checked scene still
+showing the blockout's first-frame view. QC adds a layout check (movement match, fail under 0.35).

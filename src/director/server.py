@@ -109,6 +109,7 @@ def guide() -> dict:
             "A take that fails is never used. After 6 failed takes the shot is blocked: rewrite the prompt (calmer expression, fewer moves), do not lower the bar.",
             "Joins: continuous (chained) and character cuts are fine; same person + same framing = jump cut; a change of state with nothing in between = skipped action; never cut during physical contact.",
             "For a long unbroken shot chain takes: each shot's still is frame:<previous shot>:last. Each take is at most 10 s (241 frames). The runner tunes each start frame so detail carries across, the edit levels brightness and eases a jerky start in; after assemble run watch_final.",
+            "Exact movement or camera: put a grey layout clip on the shot (\"control\"). A Blender blockout gives the true room and camera path; footage with control_from 'footage' copies a performance onto another character. QC checks the take follows it.",
             "Places: a house is a set with rooms (SET/ROOM), exits and items (bible/sets.json). Shoot a room only from its locked views; watch_room tells you whether a frame is that room and what is out of place.",
             "One heavy job at a time is enforced for you. Launch long runs through these tools (they run in the background).",
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
@@ -119,7 +120,8 @@ def guide() -> dict:
                               "chars": {"MEERA": {"face": True}}, "hands": {"max": 2, "expected": False, "count": 2}, "id_min": 0.5, "why": "reason"},
             "shots[]": {"id": "T01", "kind": "talk | beat | action | bridge | scare | insert", "still": "NAME", "end_still": "NAME (bridge / scare)", "frames": "8k+1, 24 fps",
                         "prompt": "LTX prompt", "line": "spoken words", "use": [0.1, 4.2], "state_in": "pose/facing at the first frame", "state_out": "at the last frame",
-                        "shot_size": "wide|medium|close...", "angle": 0, "contact": False, "must_see": ["things the reviewer must confirm"]},
+                        "shot_size": "wide|medium|close...", "angle": 0, "contact": False, "must_see": ["things the reviewer must confirm"],
+                        "control": "grey layout clip (Blender blockout, or footage with control_from: 'footage'): the take follows its camera and movement frame by frame; see docs/LAYOUT.md"},
             "edit": {"order": ["T01", "T02", {"black": 1.0}], "match_cuts": ["A>B"], "morph": {"A>B": 4}, "grade": "ffmpeg filter", "music": {"file": "...", "gain": -19}, "sfx": [], "subs": True},
         },
         "tools_by_purpose": {
@@ -437,9 +439,10 @@ def restyle(video: str, out: str, style: str, action: str) -> dict:
 def motion_transfer(driver: str, out: str, action: str, film: str = "", char: str = "", face: str = "", gap: int = 24, seconds: float = 5.0, background: str = "keep", audio: str = "ltx") -> dict:
     """Motion transfer (Genjutsu style): the performance in the `driver` clip, played by another character. Say who
     plays it with film + char ("MEERA/night", a bible character) or with face (a portrait file). `action` describes
-    what the performer does, present tense. The driver is sampled every `gap` frames (24 = once a second), the character
-    is put into each sampled pose, and LTX plays one shot through them. The job's last line is a JSON report: identity
-    against the character and how well the face path and movement follow the driver. Background job."""
+    what the performer does, present tense. The driver is turned into a grey layout and the layout-control model plays
+    the character through it frame by frame (docs/LAYOUT.md). For a face that holds, do it as a scene shot instead: a
+    checked start still plus "control": driver clip, "control_from": "footage". The job's last line is a JSON report:
+    identity against the character and how well the face path and movement follow the driver. Background job."""
     args = ["-m", "creator.motion", str(Path(driver).expanduser()), str(Path(out).expanduser()), "--action", action, "--gap", str(gap), "--seconds", str(seconds), "--background", background, "--audio", audio]
     args += (["--film", _film(film), "--char", char] if film and char else ["--face", str(Path(face).expanduser())])
     return _job("motion", args, out)

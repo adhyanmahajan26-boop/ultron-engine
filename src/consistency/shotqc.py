@@ -170,6 +170,16 @@ def qc_take(scene, shot, clip, log=None):
                 res["handoff"] = dict(st, source=src, ok=True, judged=False)
             else:
                 probs = handoff.judge(st, T); res["handoff"] = dict(st, source=src, ok=not probs); fails += probs
+    if shot.get("control"):      # a take made on a layout clip must move the way the layout moves
+        from . import layout
+        try:
+            lf = read_frames(layout.prepare(scene, shot, lambda *_: None))
+            if shot.get("use"): lf = lf[int(shot["use"][0] * cfg.FPS):int(shot["use"][1] * cfg.FPS) if shot["use"][1] else None]
+            fo = layout.follow(lf, frames); res["layout"] = fo; mm = fo["movement_match"]
+            if mm is not None and mm < T["layout_match"]: fails.append(f"the take does not follow its layout (movement match {mm} < {T['layout_match']})")
+            elif mm is not None and mm < T["layout_match_flag"]: flags.append(f"the take follows its layout only loosely (movement match {mm}): compare it with the layout clip")
+        except ValueError as e:
+            fails.append(f"layout: {e}")
     if kind == "bridge":      # a slow move must not contain a hard jump of its own
         loc = np.array([np.median(d[max(0, k - 6):k + 7]) for k in range(len(d))]) + 1e-6
         hard = [int(k) for k, x in enumerate(d) if 2 <= k < len(d) - 2 and x > max(4.0 * loc[k], 6.0)]
