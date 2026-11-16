@@ -1,0 +1,123 @@
+"""Edit a scene from its ACCEPTED takes. Refuses to run unless the review gate is open.
+
+usage: python -m consistency.assemble <project> <SCENE> [--final] [--tag NAME]
+The scene json may carry an "edit" block:
+  "edit": {"order": ["T01", {"black": 0.4}, "T02", ...],          default = shots in order
+           "trim": {"T01": [0.12, null]}, "speed": {"T05": 1.5},   in/out seconds, playback speed
+           "grade": "eq=contrast=1.07:saturation=0.85",            ffmpeg filter for every clip
+           "music": {"file": "audio/score_dread_b.wav", "gain": -19, "offset": 20},
+           "sfx": [{"file": "audio/sfx/sting2.wav", "at": "T05", "offset": 0.0, "gain": 0}],
+           "mute_before": {"T05": 0.5}, "subs": true}
+"""
+import io, json, math, subprocess, sys
+import numpy as np, soundfile as sf
+from . import cfg
+from .scene import Scene
+from .review import gate
+
+W, H, SR = 1920, 1080, 48000
+POST = "unsharp=5:5:0.5:5:5:0,noise=alls=6:allf=t,vignette=PI/4.8,format=yuv420p"
+
+
+def dur(p):
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True).stdout)
+
+
+def load(p, start=0.0, length=None):
+    raw = subprocess.run([cfg.FF, "-v", "error", "-ss", f"{start:.3f}", "-i", str(p), *(["-t", f"{length:.3f}"] if length else []), "-vn", "-ac", "2", "-ar", str(SR), "-f", "wav", "-"], capture_output=True).stdout
+    if not raw:
+        return np.zeros((0, 2))
+    y, _ = sf.read(io.BytesIO(raw)); return y if y.ndim == 2 else np.stack([y, y], 1)
+
+
+def db(x):
+    return 10 ** (x / 20)
+
+
+def lufs(p):
+    m = subprocess.run([cfg.FF, "-hide_banner", "-i", str(p), "-af", "loudnorm=I=-14:TP=-1:print_format=json", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return float(json.loads(m[m.rfind("{"): m.rfind("}") + 1])["input_i"])
+
+
+def build(scene, final=False, tag="cut", log=print):
+    ok, problems = gate(scene, final)
+    if not ok:
+        raise SystemExit("EDIT REFUSED, gate closed:\n  " + "\n  ".join(problems))
+    ed = scene.spec.get("edit", {}); work = scene.D / "final" / f"work_{tag}"; work.mkdir(parents=True, exist_ok=True)
+    order = ed.get("order") or [s["id"] for s in scene.shots]
+    EDL, t = [], 0.0
+    for o in order:
+        if isinstance(o, dict):
+            e = {"k": "black", "d": float(o["black"])}
+        else:
+            take, rec = scene.accepted(o); shot = scene.shot(o)
+            i0, o1 = (ed.get("trim", {}).get(o) or [0.12, None]); o1 = o1 or dur(take) - 0.04
+            sp = float(ed.get("speed", {}).get(o, 1.0))
+            e = {"k": "clip", "c": o, "src": str(take), "i": i0, "len": o1 - i0, "speed": sp, "d": round((o1 - i0) / sp * cfg.FPS) / cfg.FPS, "line": shot.get("line")}
+        e["t"] = t; t += e["d"]; EDL.append(e)
+    total = t; segs = []
+    for n, e in enumerate(EDL):
+        out = work / f"seg{n:02d}.mp4"; segs.append(out)
+        enc = ["-r", str(cfg.FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", "-an", str(out)]
+        if e["k"] == "black":
+            subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={cfg.FPS}:d={e['d']}", *enc], check=True)
+        else:
+            vf = [f"setpts=PTS/{e['speed']}" if e["speed"] != 1.0 else None, f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
+            subprocess.run([cfg.FF, "-v", "error", "-y", "-ss", f"{e['i']:.3f}", "-t", f"{e['len']:.4f}", "-i", e["src"], "-vf", ",".join(v for v in vf if v), "-t", f"{e['d']:.4f}", *enc], check=True)
+    (work / "concat.txt").write_text("".join(f"file '{s}'\n" for s in segs))
+    subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(work / "concat.txt"), "-c", "copy", str(work / "video.mp4")], check=True)
+    # ---- audio: production sound of each take + optional music bed and effects
+    N = int(math.ceil(total * SR)) + SR; mix = np.zeros((N, 2)); bed = np.zeros((N, 2))
+    def put(buf, y, at, gain=0.0, fi=0.02, fo=0.06):
+        s = int(at * SR); y = y[: max(0, N - s)]
+        if not len(y): return
+        env = np.ones(len(y)); a, b = min(len(y), int(fi * SR)), min(len(y), int(fo * SR))
+        if a: env[:a] = np.linspace(0, 1, a)
+        if b: env[-b:] = np.minimum(env[-b:], np.linspace(1, 0, b))
+        buf[s:s + len(y)] += y * env[:, None] * db(gain)
+    T0 = {}
+    for e in EDL:
+        if e["k"] != "clip": continue
+        T0[e["c"]] = e["t"]; y = load(e["src"], e["i"], e["len"])
+        if e["speed"] != 1.0 and len(y):
+            idx = np.clip((np.arange(int(len(y) / e["speed"])) * e["speed"]).astype(int), 0, len(y) - 1); y = y[idx]
+        put(mix, y, e["t"], 0 if e["line"] else -4)
+    m = ed.get("music")
+    if m:
+        y = load(scene.P / m["file"], m.get("offset", 0.0), total + 0.5); put(bed, y[: int(total * SR)], 0.0, m.get("gain", -18), 1.5, 0.4)
+    for cid, secs in ed.get("mute_before", {}).items():
+        if cid in T0:
+            a, b = int((T0[cid] - secs) * SR), int(T0[cid] * SR); bed[a:b] *= np.linspace(1, 0, b - a)[:, None] ** 2; mix[a:b] *= np.linspace(1, 0.15, b - a)[:, None]
+    for s in ed.get("sfx", []):
+        if s["at"] in T0:
+            put(mix, load(scene.P / s["file"]), T0[s["at"]] + s.get("offset", 0.0), s.get("gain", 0), 0.003, 1.0)
+    master = (mix + bed)[: int(total * SR)]
+    sf.write(work / "mix_raw.wav", master.astype(np.float32), SR)
+    gain = -14.0 - lufs(work / "mix_raw.wav")
+    for _ in range(3):
+        subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(work / "mix_raw.wav"), "-af", f"volume={gain:.2f}dB,alimiter=limit=0.85:attack=1:release=60:level=disabled", "-ar", str(SR), str(work / "mix.wav")], check=True)
+        L = lufs(work / "mix.wav")
+        if abs(L + 14.0) < 0.4: break
+        gain += -14.0 - L
+    vf = []
+    if ed.get("subs"):
+        def ts(x): return f"{int(x // 3600)}:{int(x % 3600 // 60):02d}:{x % 60:05.2f}"
+        ass = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "", "[V4+ Styles]",
+               "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+               "Style: Sub,Kohinoor Devanagari,46,&H00DCDCDC,&H000000FF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,2,1,2,80,80,64,1", "", "[Events]",
+               "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+        ass += [f"Dialogue: 0,{ts(e['t'] + 0.15)},{ts(e['t'] + e['d'] - 0.05)},Sub,,0,0,0,,{e['line']}" for e in EDL if e["k"] == "clip" and e["line"]]
+        (work / "subs.ass").write_text("\n".join(ass) + "\n", encoding="utf-8"); vf = ["-vf", f"ass={work / 'subs.ass'}:fontsdir=/System/Library/Fonts"]
+    out = scene.D / "final" / f"{scene.id}_{tag}_1080p.mp4"
+    subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(work / "video.mp4"), "-i", str(work / "mix.wav"), *vf, "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-tune", "film",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", str(out)], check=True)
+    json.dump(EDL, open(work / "edl.json", "w"), ensure_ascii=False, indent=1)
+    log(f"[edit] wrote {out} ({dur(out):.1f}s, {sum(1 for e in EDL if e['k'] == 'clip')} shots)")
+    return out
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if len(a) < 2:
+        print(__doc__); sys.exit(2)
+    build(Scene(a[0], a[1]), "--final" in a, a[a.index("--tag") + 1] if "--tag" in a else "cut")

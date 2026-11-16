@@ -1,0 +1,59 @@
+"""Paths and thresholds for the consistency + QC layer.
+
+Every path can be overridden with an environment variable (ULTRON_AVATAR, ULTRON_LTX, ULTRON_TOOLVENVS,
+ULTRON_MLX_API); the defaults are the layout on the machine this was built on.
+Thresholds live here in one place so a project can tighten them in its bible.json ("thresholds": {...}).
+"""
+import os, pathlib
+
+HOME = pathlib.Path.home()
+HERE = pathlib.Path(__file__).resolve().parent
+ENGINE = HERE.parent.parent
+
+
+def _p(env, default):
+    return pathlib.Path(os.environ.get(env, str(default))).expanduser()
+
+
+AVATAR = _p("ULTRON_AVATAR", HOME / "jstest/work/local-avatar")
+LTX = _p("ULTRON_LTX", HOME / "jstest/work/ltx")
+TOOLVENVS = _p("ULTRON_TOOLVENVS", HOME / "jstest/work/tools-venvs")
+PY = str(AVATAR / ".venv/bin/python")                      # insightface, cv2, mlx-audio (Whisper)
+HAND_PY = str(TOOLVENVS / "handqc/bin/python")             # mediapipe lives in its own small venv
+HAND_MODEL = str(TOOLVENVS / "handqc/models/hand_landmarker.task")
+INSIGHT_ROOT = str(AVATAR / "latentsync-mlx/checkpoints/auxiliary")
+WHISPER = str(AVATAR / "models/whisper-turbo")
+LTX_RUNNER = LTX / "ltx-2-mlx-xoc"
+LTX_PACK = LTX / "pack"
+MLX_API = os.environ.get("ULTRON_MLX_API", "http://127.0.0.1:11234")
+EDIT_MODEL = "ddalcu/Mage-Flow-Edit-Turbo-MLX-Serve-8bit"
+T2I_MODEL = "ddalcu/Qwen-Image-2.1-MLX-Serve-8bit"
+GUARD = str(ENGINE / "src/tools/heavy_guard.sh")
+FF = "ffmpeg"
+W, H, FPS = 1024, 576, 24
+
+# ---- thresholds (ArcFace cosine against the character's MASTER gallery, never against the shot's own still)
+T = {
+    "id_close": 0.55,        # face wider than close_px: the take must hold this (20th percentile over the clip)
+    "id_medium": 0.50,       # face between small_px and close_px
+    "id_floor": 0.40,        # no sampled frame may fall below this (catches a face that morphs for a few frames)
+    "id_margin": 0.15,       # the expected character must beat every other cast member by this much
+    "id_drift": 0.14,        # max allowed fall of identity between the first and last third of a clip
+    "close_px": 110,         # face width (px at 1024 wide) that counts as a close-up
+    "small_px": 48,          # below this the face is too small to measure -> goes to the visual review
+    "still_id": 0.58,        # a scene still must match the master at least this well before any video is made
+    "still_candidates": 6,   # edits tried per still before it is flagged
+    "takes": 6,              # video takes per shot before the shot is flagged for a human (was 2-3)
+    "words": 0.80,           # Whisper character-overlap for spoken lines
+    "tail_db": -32.0,        # last 0.12 s must be quieter than this (last word not cut off)
+    "spike": 6.0,            # frame-difference spike factor that counts as a glitch
+    "hands_per_person": 2,   # more visible hands than 2 per visible person = extra limb
+    "hand_conf": 0.55,       # mean hand-landmark confidence below this = malformed hand suspect
+    "hand_flicker": 0.45,    # share of sampled frames in which a hand that should be visible is lost
+    "finger_ratio": (0.45, 2.3),  # plausible finger-length ratios relative to the middle finger / palm
+    "costume_dist": 0.38,    # max colour-signature distance between a character's torso and the costume master
+    "location_dist": 0.42,   # max background-signature distance between a still and its location master
+    "scene_jump": 0.55,      # max background-signature distance between the first and last frame of a take
+    "motion_min": 3.0,       # scare / action beats: mean frame difference must exceed this (no still flashes)
+    "motion_peak": 9.0,      # ...and the peak must reach this (a real lunge, not a slow zoom)
+}

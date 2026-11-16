@@ -1,0 +1,90 @@
+"""A scene = a group of shots in one place with one cast, built ONLY from locked bible masters.
+
+scenes/<ID>.json (authored; Claude expands the story into this at runtime):
+{
+ "id": "KITCHEN_NIGHT", "title": "...",
+ "location": "KITCHEN/night_blood",          # bible location / variant shared by the scene
+ "cast": {"ARJUN": "kurta", "MEERA": "night"},   # character -> costume for this scene
+ "props": ["PHONE", "NECKLACE"],
+ "stills": {                                  # every still is an edit; there is no text-to-image here
+   "NAME": {"refs": ["char:ARJUN/kurta", "loc:KITCHEN/night"],   # bible masters, "still:OTHER", or "frame:SHOT:last"
+            "prompt": "...what the frame shows...",
+            "chars": {"ARJUN": {"face": true}},     # who must be in frame; face:false = seen from behind
+            "hands": {"max": 2, "expected": true},  # most hands allowed / the shot is about hands
+            "wide": false, "id_min": 0.62, "why": "reason when id_min is lowered"}
+ },
+ "shots": [ {"id": "T01", "kind": "talk|beat|action|scare|insert", "still": "NAME", "end_still": "NAME2",
+             "frames": 121, "prompt": "LTX prompt", "speaker": "ARJUN", "line": "...", "seed": 11,
+             "must_see": ["phone light in his right hand"]} ]
+}
+Outputs live in scenes/<ID>/: stills/ clips/ qc/ sheets/ review.json final/
+"""
+import json, pathlib
+from .bible import Bible, BibleError, sha
+
+
+class Scene:
+    def __init__(self, project, sid, need_approval=False):
+        self.P = pathlib.Path(project).resolve()
+        self.id = sid
+        self.spec = json.loads((self.P / "scenes" / f"{sid}.json").read_text())
+        self.bible = Bible(self.P)
+        self.lock = self.bible.verify(need_approval=need_approval)   # raises if a master changed or the bible is unlocked
+        self.T = self.bible.T
+        self.D = self.P / "scenes" / sid
+        for d in ("stills", "clips", "qc", "sheets", "final", "logs"):
+            (self.D / d).mkdir(parents=True, exist_ok=True)
+        self.shots = self.spec["shots"]
+        self.cast = self.spec.get("cast", {})
+
+    def shot(self, shot_id):
+        return next(s for s in self.shots if s["id"] == shot_id)
+
+    def still_path(self, name):
+        return self.D / "stills" / f"{name}.png"
+
+    def still_meta(self, name):
+        p = self.D / "stills" / f"{name}.json"
+        return json.loads(p.read_text()) if p.exists() else None
+
+    def still_ok(self, name):
+        """A still may be used only if it passed its checks and its file is the one that was checked."""
+        m = self.still_meta(name); p = self.still_path(name)
+        if not m or not p.exists() or not m.get("ok"):
+            return False, "still missing or failed its checks"
+        if m.get("sha") != sha(p):
+            return False, "still file changed after it was checked"
+        for r in m.get("refs", []):
+            if r.get("take_sha"):
+                take, rec = self.accepted(r["shot"])
+                if take is None or rec["sha"] != r["take_sha"]:
+                    return False, f"it was cut from a take of {r['shot']} that is no longer the accepted one"
+        return True, ""
+
+    def shot_chars(self, shot):
+        """Characters whose identity must hold in a shot: union of the start (and end) still's cast."""
+        chars = {}
+        for key in ("still", "end_still"):
+            n = shot.get(key)
+            if n and n in self.spec["stills"]:
+                for c, v in self.spec["stills"][n].get("chars", {}).items():
+                    chars.setdefault(c, dict(v))
+        for c, v in shot.get("chars", {}).items():
+            chars[c] = dict(chars.get(c, {}), **v)
+        return chars
+
+    def take_path(self, shot_id, seed):
+        return self.D / "clips" / f"{shot_id}_s{seed}.mp4"
+
+    def accepted(self, shot_id):
+        """-> (path, record) of the accepted take, or (None, record) when the shot is blocked / waiting for review."""
+        rp = self.D / "qc" / f"{shot_id}.json"
+        if not rp.exists():
+            return None, None
+        r = json.loads(rp.read_text())
+        if r.get("status") != "accepted":
+            return None, r
+        p = self.D / "clips" / r["take"]
+        if not p.exists() or sha(p) != r["sha"]:
+            return None, dict(r, status="stale", why="take file changed after QC")
+        return p, r

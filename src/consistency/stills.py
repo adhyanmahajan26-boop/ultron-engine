@@ -1,0 +1,218 @@
+"""Scene stills: every first frame is an EDIT of locked masters, checked against the masters before any video is made.
+
+usage: python -m consistency.stills <project> <SCENE> [NAME ...] [--force]
+A still that cannot pass after all candidates is NOT written; it is recorded as failed and the shots that need it are
+blocked and flagged for a person. Nothing downstream may use a failed still.
+"""
+import json, pathlib, sys, time
+import numpy as np, cv2
+from . import cfg, faces, hands, imagegen, continuity, compose
+from .bible import BibleError, sha
+from .scene import Scene
+
+SIZES = ["1024x576", "1280x720", "1088x608", "1216x688", "960x544"]
+TWEAKS = ["", " Same person, same face.", " Natural unretouched skin, sharp focus."]
+
+
+def resolve(scene, ref):
+    """-> (path, provenance dict). Refs may only point at bible masters, checked stills, or accepted takes."""
+    kind, _, rest = ref.partition(":")
+    extra = {}
+    if kind == "still":
+        ok, why = scene.still_ok(rest)
+        if not ok:
+            raise BibleError(f"ref still:{rest} unusable: {why}")
+        p = scene.still_path(rest)
+    elif kind == "frame":
+        shot_id, _, which = rest.partition(":")
+        take, rec = scene.accepted(shot_id)
+        if take is None:
+            raise BibleError(f"ref frame:{rest} unusable: shot {shot_id} has no accepted take")
+        p = scene.D / "stills" / f"_frame_{shot_id}_{which or 'last'}.png"
+        cap = cv2.VideoCapture(str(take)); n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        idx = max(0, n - 2) if (which or "last") == "last" else int(which)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, idx); okf, fr = cap.read(); cap.release()
+        if not okf:
+            raise BibleError(f"could not read frame {idx} of {take}")
+        cv2.imwrite(str(p), cv2.resize(fr, (cfg.W, cfg.H), interpolation=cv2.INTER_LANCZOS4))
+        extra = {"shot": shot_id, "take": rec["take"], "take_sha": rec["sha"]}
+    else:
+        p = scene.bible.resolve(ref)
+    return p, dict({"ref": ref, "file": str(p), "sha": sha(p)}, **extra)
+
+
+def check_still(scene, img_path, spec, log=None):
+    """Identity vs the master gallery, face count, hands, location. -> result dict (ok, score, fails, flags, ...)."""
+    T = scene.T; g = scene.bible.gallery()
+    im = faces.read(img_path); fs = [f for f in faces.detect(im) if f["det"] >= 0.55]
+    fails, flags, ids = [], [], {}
+    chars = spec.get("chars", {})
+    facing = [c for c, v in chars.items() if v.get("face", True)]
+    got, extras = faces.assign(fs, g, facing)
+    need = spec.get("id_min", T["still_id"])
+    for c in facing:
+        f = got[c]
+        if f is None:
+            fails.append(f"{c}: face not found"); ids[c] = None; continue
+        others = max([v for k, v in f["others"].items() if k != c and v is not None] or [0])
+        ids[c] = {"sim": round(f["sim"], 3), "w": round(f["w"]), "next_best": round(others, 3)}
+        if f["w"] < T["small_px"]:
+            flags.append(f"{c}: face only {f['w']:.0f}px wide, identity cannot be measured")
+        elif f["sim"] < need:
+            fails.append(f"{c}: identity {f['sim']:.2f} < {need:.2f} against the master")
+        elif f["sim"] - others < T["id_margin"]:
+            fails.append(f"{c}: looks as much like another cast member ({others:.2f}) as like the master ({f['sim']:.2f})")
+    for c, v in chars.items():
+        if not v.get("face", True):
+            flags.append(f"{c}: seen from behind, identity is checked by eye on the scene sheet")
+    big_extras = [f for f in extras if f["w"] >= T["small_px"]]
+    allowed = sum(1 for v in chars.values() if not v.get("face", True))   # a back-view character may show a sliver of face
+    if len(big_extras) > allowed and not spec.get("crowd"):
+        fails.append(f"{len(big_extras)} extra face(s) in frame that are not in the shot's cast")
+    hs = spec.get("hands", {})
+    hmax = hs.get("max", 2 * max(1, len(chars)))
+    hres = hands.detect([img_path]).get(str(img_path)) or []
+    hf, hfl, hstat = hands.judge([hres], hmax, hs.get("expected", False))
+    fails += hf; flags += hfl
+    loc = None
+    if spec.get("wide") and spec.get("location"):
+        lid, _, var = spec["location"].partition("/")
+        ref_sig = scene.bible.state["locs"].get(lid, {}).get(var or "master", {}).get("sig")
+        loc = continuity.background_dist(continuity.background_sig(im, [f["box"] for f in fs]), ref_sig)
+        if loc is not None and loc > T["location_dist"]:
+            flags.append(f"location differs from the {spec['location']} master (distance {loc:.2f})")
+    sims = [v["sim"] for v in ids.values() if v]
+    score = (min(sims) if sims else 0.6) - 0.05 * len(flags) - 0.5 * len(fails) - (0.5 * loc if loc is not None else 0)
+    torso = {c: continuity.torso_sig(im, got[c]["box"]) for c in facing if got.get(c)}
+    return {"ok": not fails, "score": round(float(score), 3), "fails": fails, "flags": flags, "ids": ids,
+            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs)}
+
+
+def _candidates(scene, name, refs, prompt, spec, tries, log, tag):
+    """One edit step. The edit model has no seed, so candidates vary size and wording. -> (result, path, prompt, size, rows)"""
+    out = scene.still_path(name); best = None; rows = []; n = 0
+    need = spec.get("id_min", scene.T["still_id"])
+    def good(r):
+        return r["ok"] and not [f for f in r["flags"] if "seen from behind" not in f] and r["score"] >= need + 0.06
+    for size in SIZES:
+        for tw in TWEAKS:
+            if n >= tries or (best and good(best[0])):
+                break
+            cand = out.with_name(f"{name}.{tag}.cand{n}.png")
+            try:
+                imagegen.edit(refs, prompt + tw, cand, size=size, log=lambda *_: None)
+            except Exception as e:
+                log(f"[still] {name}: edit failed: {e}"); n += 1; continue
+            res = check_still(scene, cand, spec)
+            rows.append({"step": tag, "n": n, "size": size, "tweak": tw, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
+            log(f"[still] {name} {tag} cand{n} {size}: {'PASS' if res['ok'] else 'FAIL'} score {res['score']:.2f} ids {res['ids']} {res['fails'] or ''} {res['flags'] or ''}")
+            if best is None or (res["ok"], -len(res["flags"]), res["score"]) > (best[0]["ok"], -len(best[0]["flags"]), best[0]["score"]):
+                if best and best[1].exists():
+                    best[1].unlink()
+                best = (res, cand, prompt + tw, size)
+            else:
+                cand.unlink()
+            n += 1
+    return best, rows
+
+
+def build_still(scene, name, force=False, log=print):
+    """Recipes:
+      edit     (default) refs -> one edit. Put the location plate FIRST for wide or back-view shots (the room stays
+               pixel-true); identity cannot be measured there anyway.
+      compose  the character's locked cut-out is placed on the locked location plate, then a small relight edit and
+               optional "then" steps (one small change each). Use this whenever a face must be recognisable.
+      as-is    use_ref_as_is: a frame of an accepted take becomes the next start frame.
+    Every step is checked against the master gallery; a failing step ends the chain and the still is not written."""
+    spec = scene.spec["stills"][name]; out = scene.still_path(name); meta_p = out.with_suffix(".json")
+    if not force and scene.still_ok(name)[0]:
+        log(f"[still] {name}: already checked, skipping"); return scene.still_meta(name)
+    recipe = spec.get("recipe", "as-is" if spec.get("use_ref_as_is") else "edit")
+    style = scene.bible.spec.get("style", ""); keep = " ".join(scene.bible.chars[c]["keep"] for c in spec.get("chars", {}))
+    tries = spec.get("candidates", scene.T["still_candidates"]); prov, rows, best = [], [], None
+    mid = dict(spec, hands=dict(spec.get("hands", {}), expected=False)) if spec.get("then") else spec
+    if recipe == "as-is":
+        p, pv = resolve(scene, spec["refs"][0]); prov.append(pv)
+        tmp = out.with_name(f"{name}.asis.cand0.png"); imagegen.fit(p, tmp)
+        res = check_still(scene, tmp, spec); best = (res, tmp, None, "as-is")
+        rows.append({"step": "as-is", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
+        log(f"[still] {name} as-is: {'PASS' if res['ok'] else 'FAIL'} score {res['score']:.2f} ids {res['ids']} {res['fails'] or ''}")
+    else:
+        if recipe == "compose":
+            cid = spec["char"]; cos = spec.get("costume") or scene.cast[cid]
+            plate, pv = resolve(scene, spec["plate"]); prov.append(pv)
+            key = scene.bible.key(cid, cos); prov.append({"ref": f"key:{cid}/{cos}", "file": str(key), "sha": sha(key)})
+            base = out.with_name(f"{name}.base.png")
+            compose.place(plate, key, base, crop=tuple(spec.get("crop", (0, 0, 1, 1))), blur=spec.get("blur", 2.0), scale=spec.get("scale", 1.0),
+                          x=spec.get("x", 0.5), y=spec.get("y", 1.0), gain=spec.get("gain", 0.6), tint=spec.get("tint", 0.3), flip=spec.get("flip", False))
+            anchor = check_still(scene, base, dict(spec, hands={"max": 9}, id_min=scene.T["still_id"]))
+            log(f"[still] {name}: master cut-out on the plate, identity {anchor['ids']}")
+            rows.append({"step": "composite", "ids": anchor["ids"]}); refs = [base]
+        else:
+            if not spec.get("refs"):
+                raise BibleError(f"still {name} has no refs: every still must be an edit of locked masters (no text-to-image)")
+            refs = []
+            for r in spec["refs"]:
+                p, pv = resolve(scene, r); refs.append(p); prov.append(pv)
+        steps = [spec["prompt"]] + list(spec.get("then", []))
+        for k, step in enumerate(steps):
+            last = k == len(steps) - 1
+            best, r_ = _candidates(scene, name, refs, f"{keep} {step} {style}".strip(), spec if last else mid, tries, log, f"s{k}")
+            rows += r_
+            if not best or not best[0]["ok"]:
+                break
+            wd = out.parent / "_work"; wd.mkdir(exist_ok=True)
+            import shutil; shutil.copy(best[1], wd / f"{name}.s{k}.png")
+            refs = [best[1]]
+    meta = {"name": name, "recipe": recipe, "refs": prov, "prompt": best[2] if best else None, "size": best[3] if best else None,
+            "candidates": rows, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    rej = out.with_name(f"{name}.rejected.png")
+    if best and best[0]["ok"]:
+        best[1].replace(out); rej.unlink(missing_ok=True)
+        meta.update(best[0], sha=sha(out))
+        log(f"[still] {name}: LOCKED score {best[0]['score']:.2f} ids {best[0]['ids']} flags {best[0]['flags']}")
+    else:
+        if best and best[1].exists():
+            best[1].replace(rej)          # kept only so a person can see why it failed; never used downstream
+        out.unlink(missing_ok=True)
+        meta.update(best[0] if best else {"fails": ["no candidate could be made"], "flags": []}, ok=False, sha=None)
+        log(f"[still] {name}: FAILED -> shots using it are blocked and flagged")
+    for c in out.parent.glob(f"{name}.*.cand*.png"):
+        c.unlink()
+    meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+    return meta
+
+
+def order(scene, names):
+    """Stills that reference other stills are built after them."""
+    done, out = set(), []
+    def visit(n):
+        if n in done:
+            return
+        for r in scene.spec["stills"][n].get("refs", []):
+            if r.startswith("still:") and r[6:] in scene.spec["stills"]:
+                visit(r[6:])
+        done.add(n); out.append(n)
+    for n in names:
+        visit(n)
+    return out
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__); return 2
+    scene = Scene(argv[0], argv[1]); force = "--force" in argv
+    names = [a for a in argv[2:] if not a.startswith("--")] or [n for n, s in scene.spec["stills"].items() if not any(r.startswith("frame:") for r in s.get("refs", []))]
+    bad = 0
+    for n in order(scene, names):
+        try:
+            m = build_still(scene, n, force)
+            bad += 0 if m.get("ok") else 1
+        except BibleError as e:
+            print(f"[still] {n}: BLOCKED: {e}"); bad += 1
+    print(f"[stills] done, {bad} failed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

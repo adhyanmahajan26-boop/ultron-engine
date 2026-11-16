@@ -1,0 +1,52 @@
+---
+name: studio-consistency-qc
+description: Keep characters, costumes, props and locations identical across every shot of a film made with the local studio, and stop bad takes from reaching the edit. Use for any multi-shot story (short film, series episode, ad with a recurring character), when faces change between shots, when hands or props look wrong, or before reshooting an existing film. Character bible with locked masters, stills as edits of masters only, identity checks against the masters, hand checks, hard-fail takes, per-scene review sheet and a gate in front of the edit. No model or LoRA training.
+---
+
+# Consistency and QC layer (`src/consistency`, built 2026-11-16 after the Munh Dikhai review)
+
+Read `docs/CONSISTENCY.md` for the full picture. This is the working order and the lessons.
+
+## Order of work
+1. **Bible** (`<film>/bible/bible.json`): every character gets a seed portrait, a `look` line, a `keep` sentence and
+   costumes; locations get a master plate and variants (night, blood on the floor...) as edits of the plate.
+   `python -m consistency.bible <film> build`, then LOOK at `bible/sheets/*.jpg` before `lock`.
+2. **Scene file** (`<film>/scenes/<SCENE>.json`): stills + shots. You (Claude) write this from the story.
+3. `consistency.stills` -> `consistency.takes` -> `consistency.review sheet` -> look at the scene sheet ->
+   `consistency.review record` -> `consistency.review gate` -> `consistency.assemble`.
+Run everything from `src/` with the avatar venv python. One heavy job at a time is enforced by `heavy.py`.
+
+## Still recipes (measured on Mage-Flow Edit Turbo)
+* A two-reference edit ("put the person from image 2 into the room of image 1") holds identity at only **0.42-0.51**.
+  Use it only when the face cannot be read anyway (wide shot, back view), with the **location plate first** so the
+  room stays pixel-true.
+* For any shot where the face matters use **`"recipe": "compose"`**: the character's grey-backdrop cut-out is placed on
+  a crop of the locked location plate (raw composite 0.78-0.93), then one small relight edit (0.60-0.71) and optional
+  `then` steps that change ONE thing each.
+* Single-reference edits that change only the background or only the costume hold **0.70-0.90**.
+* Big expressions cost identity score: wide bloody smile 0.42, scream 0.31-0.36 as a plain edit. Start the take from
+  a calm face and let LTX act the expression; build a scream end-frame with `compose` at scale ~2.5 (0.49).
+* The edit model has **no seed**; candidates vary size and wording and differ by only about 0.05. If a recipe fails,
+  change the recipe, not the candidate count.
+
+## Prompt wording that bit us
+* "keep his light stubble exactly as light as it is" turned the stubble **white** and aged him 20 years (ArcFace still
+  said 0.61). Say "short dark stubble, smooth cheeks, no beard, 29 years old".
+* "lit by a flashlight" / "a hard white light from behind the camera" draws a flashlight, a candle or a glowing niche.
+  Describe where the light falls ("her face and chest are lit softly from the direction of the camera").
+* "red sindoor in her hair parting" drew a red line down the forehead. Leave marks that are already right alone.
+* "teeth bared in a snarl" gave fangs. Say "ordinary human teeth".
+* Edit prompts accept "add no new objects, no flame, no lamp". LTX prompts still must not use negations.
+
+## What the numbers cannot see
+ArcFace does not notice a beard changing colour, skin getting paler, an added earring or a candle that was not in
+the plate. The scene sheet puts the master next to every shot for exactly this reason: look at it, and reject takes
+in `review record` (a rejected take is never reused).
+
+## Thresholds (cfg.T, override per film in bible.json "thresholds")
+stills 0.58, takes 0.55 close-up / 0.50 medium on the 20th percentile, floor 0.40, margin 0.15 over every other
+cast member, drift 0.14, 6 takes per shot. A lowered `id_min` needs a `why` in the scene file.
+
+## Scares and action
+`"kind": "scare"` with `still` = `frame:<previous shot>:last` and `end_still` = the lunge end frame makes LTX
+interpolate real motion. It must pass the motion check (mean and peak frame difference); a zoom on a still cannot.
