@@ -42,3 +42,30 @@ from the character's own left or right master view.
 
 `videos/_cinema_lab/moves_lab.py` renders one still with several move phrases and records motion and background
 change (`moves_lab.json`). Use it before trusting a new phrase.
+
+First run (16 Nov 2026, wide kitchen still, 3 s, same seed):
+
+| Move | Rated | What LTX did | Motion mean / peak | Room held |
+|---|---|---|---|---|
+| Dolly in | ok | clear push-in | 1.91 / 2.23 | yes |
+| Truck left | ok | camera slides left, window enters frame | 3.04 / 6.15 | yes |
+| Handheld push-in | ok | clear push-in | 1.79 / 2.20 | yes |
+| Pan right | ok | slight pan | 0.90 / 1.51 | yes |
+| Crane up | ok | weak, mostly static | 1.17 / 1.80 | yes |
+| Arc left | risky | not executed (stayed put) | 0.92 / 1.41 | yes |
+| Drone orbit | risky | not executed (stayed put) | 1.09 / 1.99 | yes |
+
+So on this still the circling moves were ignored rather than destructive; an earlier lab saw them jump to another room.
+Either way they cannot be relied on, which is why the panel points to 3D Angle for them.
+
+## Web UI
+
+The Studio page (`~/ai/content-studio/web`, port 8790) has a **Cinema** tab: scene and action boxes, grouped chips for
+every catalog section, ordered multi-select for moves (two at most), an emotion wheel with strength, a 3D Angle pad
+(needs a start still), a live prompt preview that you can edit, **Make the still** and **Render the shot**. In the
+gallery lightbox, images get **Cinema** (use as start still) and images and videos get **Grade** (ffmpeg preset, saved
+as a new copy). Jobs go through the Studio queue; the engine's `heavy.py` now takes the same lock file, so a film run
+and a job from the phone cannot render at the same time.
+Backups of the files replaced on 16 Nov 2026: `app.py.bak-2026-11-16-before-cinema`, `index.html.bak-2026-11-16-before-cinema`,
+`server.py.bak-2026-11-16-before-cinema`. Restart only the web app with
+`cd ~/ai/content-studio/web && NO_TUNNEL=1 nohup uv run --script $PWD/app.py >> app.log 2>&1 &` (run.sh also kills the tunnel).
