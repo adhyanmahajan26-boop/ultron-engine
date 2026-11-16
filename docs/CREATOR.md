@@ -29,3 +29,9 @@ Frame-accurate control needs an LTX-2.5 control LoRA. On 16 Nov 2026 Lightricks 
 2.5 (only for 2.3, which does not match the installed 2.5 pack); the closest is
 `Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render` (1.31 GB, gated: a Hugging Face account must accept the licence).
 With that file on disk: `--control-lora PATH`.
+What that model is (its card, read 16 Nov 2026): it turns a 3D viewport animation (a grey clay render or a blocky
+playblast from Blender or Unreal, carrying the camera move and the objects) plus a styled first frame into a finished
+shot that keeps the camera path and where objects sit. It is not a pose copier for a filmed performance. Its natural use
+here is sets: block a house out once in Blender and every shot follows the real layout and camera. Control clip: 24 fps,
+width and height divisible by 64 (1920x1088 known good), frames 8k+1. The gate needs the account holder's own click
+("Agree and Access" shares their Hugging Face details).
