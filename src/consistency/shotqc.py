@@ -52,15 +52,21 @@ def tail_db(clip):
 
 def qc_take(scene, shot, clip, log=None):
     T = scene.T; g = scene.bible.gallery(); kind = shot.get("kind", "beat")
-    frames = read_frames(clip); n = len(frames)
-    res = {"id": shot["id"], "clip": pathlib.Path(clip).name, "frames": n, "kind": kind}
+    frames = read_frames(clip)
+    if shot.get("use"):      # only the part of the take that the edit will show is judged (and only that part is cut in)
+        a, b = shot["use"]; frames = frames[int(a * cfg.FPS):int(b * cfg.FPS) if b else None]
+    n = len(frames)
+    res = {"id": shot["id"], "clip": pathlib.Path(clip).name, "frames": n, "kind": kind, "use": shot.get("use")}
     fails, flags = [], []
     if n < 9:
         return dict(res, ok=False, fails=["take has no frames"], flags=[], score=-9)
     chars = scene.shot_chars(shot)
     facing = [c for c, v in chars.items() if v.get("face", True)]
-    idx = list(range(3, n, 6))
+    fast = kind in ("scare", "action")
+    idx = list(range(1, n, 2)) if fast else list(range(3, n, 6))      # fast beats are sampled every other frame
+    seen_at = {c: [] for c in chars}
     per = {c: [] for c in facing}; widths = {c: [] for c in facing}; others = {c: [] for c in facing}; miss = {c: 0 for c in facing}
+    sharp = {c: [] for c in facing}
     extra_frames = 0; torso = {c: [] for c in facing}; boxes_first, boxes_last = [], []
     for k, i in enumerate(idx):
         fs = [f for f in faces.detect(frames[i]) if f["det"] >= 0.5]
@@ -73,30 +79,47 @@ def qc_take(scene, shot, clip, log=None):
             f = got[c]
             if f is None or f["w"] < T["small_px"]:
                 miss[c] += 1; continue
+            seen_at[c].append(k)
             per[c].append(f["sim"]); widths[c].append(f["w"])
+            x0, y0, x1, y1 = [int(max(0, v)) for v in f["box"]]
+            crop = cv2.cvtColor(frames[i][y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+            sharp[c].append(float(cv2.Laplacian(cv2.resize(crop, (128, 128)), cv2.CV_64F).var()) if crop.size else 0.0)
             others[c].append(max([v for kk, v in f["others"].items() if kk != c and v is not None] or [0]))
             ts = continuity.torso_sig(frames[i], f["box"])
             if ts is not None: torso[c].append(ts)
     ids = {}
     relax = shot.get("id_min")   # lowered only with a written reason (extreme expression, scare)
     for c in facing:
-        s = np.array(per[c]); m = len(idx)
+        s = np.array(per[c]); m = len(idx); blurred = 0
+        if len(s) >= 4:      # a motion-blurred face cannot be identified by anyone; measure identity on the sharp frames
+            sh = np.array(sharp[c]); keep = sh >= T["blur_keep"] * np.median(sh)
+            if keep.sum() >= max(3, 0.5 * len(s)):
+                blurred = int((~keep).sum()); s = s[keep]
+                widths[c] = list(np.array(widths[c])[keep]); others[c] = list(np.array(others[c])[keep])
         if len(s) < max(2, int(0.25 * m)):
             if chars[c].get("must_face", kind == "talk"):
                 fails.append(f"{c}: face visible in only {len(s)}/{m} sampled frames")
             else:
                 flags.append(f"{c}: face measurable in only {len(s)}/{m} frames, identity checked by eye")
             ids[c] = {"n": int(len(s))}; continue
-        w = float(np.median(widths[c])); need = relax if relax is not None else (T["id_close"] if w >= T["close_px"] else T["id_medium"])
-        p20 = float(np.percentile(s, 20)); lo = float(s.min()); margin = float(np.median(s) - np.median(others[c]))
+        w = float(np.median(widths[c]))
+        need = relax if relax is not None else (T["id_close"] if w >= T["close_px"] else T["id_medium"])
+        if relax is None and kind == "action":
+            need = min(need, T["id_action"])
+        p20 = float(np.percentile(s, 20)); margin = float(np.median(s) - np.median(others[c]))
+        lo = float(np.percentile(s, 5)) if (fast and len(s) >= 20) else float(s.min())   # dense sampling: one odd frame is not a break
         third = max(1, len(s) // 3); drift = float(s[:third].mean() - s[-third:].mean())
-        ids[c] = {"p20": round(p20, 3), "min": round(lo, 3), "mean": round(float(s.mean()), 3), "w": round(w), "margin": round(margin, 3), "drift": round(drift, 3), "n": int(len(s)), "need": need}
+        ids[c] = {"p20": round(p20, 3), "min": round(lo, 3), "mean": round(float(s.mean()), 3), "w": round(w), "margin": round(margin, 3), "drift": round(drift, 3), "n": int(len(s)), "need": need, "blurred_skipped": blurred}
         floor = min(T["id_floor"], need - 0.12)
         if p20 < need: fails.append(f"{c}: identity {p20:.2f} < {need:.2f} against the master")
         if lo < floor: fails.append(f"{c}: face breaks in some frames (min {lo:.2f} < {floor:.2f})")
         if margin < T["id_margin"]: fails.append(f"{c}: not clearly this character (margin {margin:.2f})")
         if drift > shot.get("id_drift", T["id_drift"]) and kind != "scare": fails.append(f"{c}: face drifts during the take (-{drift:.2f})")
         if miss[c] > 0.5 * m and kind == "talk": flags.append(f"{c}: face lost in {miss[c]}/{m} frames")
+        if fast and len(seen_at[c]) >= 3:      # a face that vanishes in the middle of a fast beat has melted or smeared
+            span = seen_at[c][-1] - seen_at[c][0] + 1; gaps = span - len(seen_at[c])
+            ids[c]["mid_gaps"] = int(gaps)
+            if gaps > max(1, 0.15 * span): fails.append(f"{c}: face breaks up in the middle of the move ({gaps}/{span} sampled frames have no readable face)")
     res["ids"] = ids
     if extra_frames >= max(2, int(0.2 * len(idx))):
         fails.append(f"an extra face that is not in the cast appears in {extra_frames}/{len(idx)} frames")
@@ -108,6 +131,13 @@ def qc_take(scene, shot, clip, log=None):
         mpeak = shot.get("motion_peak", T["motion_peak"] if kind == "scare" else T["motion_peak"] * 0.5)
         if d.mean() < mmin: fails.append(f"not enough motion for a {kind} beat (mean {d.mean():.1f} < {mmin})")
         if d.max() < mpeak: fails.append(f"no fast move in the {kind} beat (peak {d.max():.1f} < {mpeak})")
+        if kind == "scare" and shot.get("end_still"):
+            for c in facing:
+                wv = widths.get(c) or []
+                if len(wv) >= 6:
+                    third = max(1, len(wv) // 3); grow = float(np.median(wv[-third:]) / max(1.0, np.median(wv[:third])))
+                    res.setdefault("growth", {})[c] = round(grow, 2)
+                    if grow < T["lunge_growth"]: fails.append(f"{c} does not come at the camera (face grows only x{grow:.2f})")
         frozen = int((d < 0.15).sum())
         if frozen > 0.4 * len(d): fails.append(f"{frozen}/{len(d)} frames are frozen (a still, not motion)")
     else:

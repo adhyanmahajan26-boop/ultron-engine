@@ -36,8 +36,10 @@ W, H, FPS = 1024, 576, 24
 T = {
     "id_close": 0.55,        # face wider than close_px: the take must hold this (20th percentile over the clip)
     "id_medium": 0.50,       # face between small_px and close_px
+    "id_action": 0.50,       # action beats (a gasp, a flinch): expression and motion cost a few points even when it is clearly them
     "id_floor": 0.40,        # no sampled frame may fall below this (catches a face that morphs for a few frames)
     "id_margin": 0.15,       # the expected character must beat every other cast member by this much
+    "blur_keep": 0.40,       # identity is not measured on frames whose face is motion-blurred below this share of the take's median sharpness
     "id_drift": 0.14,        # max allowed fall of identity between the first and last third of a clip
     "close_px": 110,         # face width (px at 1024 wide) that counts as a close-up
     "small_px": 48,          # below this the face is too small to measure -> goes to the visual review
@@ -55,5 +57,6 @@ T = {
     "location_dist": 0.42,   # max background-signature distance between a still and its location master
     "scene_jump": 0.55,      # max background-signature distance between the first and last frame of a take
     "motion_min": 3.0,       # scare / action beats: mean frame difference must exceed this (no still flashes)
-    "motion_peak": 9.0,      # ...and the peak must reach this (a real lunge, not a slow zoom)
+    "motion_peak": 6.0,      # ...and the peak must reach this. Measured: calm shots mean ~1.0 / peak 1.5-3, a clean lunge mean 4.1 / peak 7.5
+    "lunge_growth": 1.3,     # scare with an end frame: the face must end at least this much larger than it started
 }

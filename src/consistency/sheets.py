@@ -13,8 +13,9 @@ from .shotqc import read_frames
 BG = (18, 18, 20)
 
 
-def font(n):
-    for f in ("/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"):
+def font(n, deva=False):
+    first = ("/System/Library/Fonts/Kohinoor.ttc", "/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc") if deva else ()
+    for f in first + ("/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"):
         try:
             return ImageFont.truetype(f, n)
         except Exception:
@@ -96,7 +97,8 @@ def shot_row(scene, shot, W):
         for wl in wrap(ln, 46):
             if y > TH + Z - 6:
                 break
-            d.text((8, y), wl, fill=(255, 170, 60) if ln.startswith(("FLAG", "WHY")) else (200, 200, 200), font=font(13)); y += 16
+            deva = any("\u0900" <= ch <= "\u097f" for ch in wl)
+            d.text((8, y), wl, fill=(255, 170, 60) if ln.startswith(("FLAG", "WHY")) else (200, 200, 200), font=font(13, deva)); y += 16
     x = LBL
     sp = scene.still_path(shot["still"]) if shot.get("still") else None
     if sp and sp.exists():
@@ -106,7 +108,10 @@ def shot_row(scene, shot, W):
     x += TW + 6
     if take is None:
         return row
-    frames = read_frames(take); n = len(frames)
+    frames = read_frames(take)
+    if shot.get("use"):
+        frames = frames[int(shot["use"][0] * cfg.FPS):int(shot["use"][1] * cfg.FPS) if shot["use"][1] else None]
+    n = len(frames)
     pick = [int(v) for v in np.linspace(1, n - 2, 5)]
     for i in pick:
         row.paste(label(fit(pil(frames[i]), TW, TH), f"{i / cfg.FPS:.1f}s"), (x, 0)); x += TW + 4

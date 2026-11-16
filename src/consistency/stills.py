@@ -30,7 +30,9 @@ def resolve(scene, ref):
             raise BibleError(f"ref frame:{rest} unusable: shot {shot_id} has no accepted take")
         p = scene.D / "stills" / f"_frame_{shot_id}_{which or 'last'}.png"
         cap = cv2.VideoCapture(str(take)); n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        idx = max(0, n - 2) if (which or "last") == "last" else int(which)
+        use = scene.shot(shot_id).get("use")
+        last = min(n - 2, int(use[1] * cfg.FPS) - 1) if use and use[1] else n - 2
+        idx = max(0, last) if (which or "last") == "last" else int(which)
         cap.set(cv2.CAP_PROP_POS_FRAMES, idx); okf, fr = cap.read(); cap.release()
         if not okf:
             raise BibleError(f"could not read frame {idx} of {take}")

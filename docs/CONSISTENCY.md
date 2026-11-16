@@ -10,7 +10,7 @@ an ArcFace gallery.
 |---|---|
 | 51 of 91 stills were fresh text-to-image, so each scene got a new face | **Character bible**: every character, costume, prop and location has locked masters; every scene still is an **edit** of them. `stills.py` has no text-to-image path at all |
 | Identity was compared with the shot's own start still | Identity is compared with the **master gallery** (seed portrait + verified views + costumes) |
-| Thresholds 0.4 / 0.5 | 0.60 close-up, 0.52 medium, no frame under 0.42, must beat every other cast member by 0.12, no drift inside the take |
+| Thresholds 0.4 / 0.5 against the shot's own still | Against the master: 0.55 close-up, 0.50 medium or action beat (20th percentile), no frame under 0.40, must beat every other cast member by 0.15, no drift inside the take. Stills 0.58 |
 | No anatomy, prop or location checks | Hands (MediaPipe): extra hands fail, malformed or melting hands are flagged. Costume and location colour signatures. Place-jump check inside each take |
 | All takes failed? the best failed take was used. 2-3 takes | **Hard fail**: 6 takes, a failed take is never linked, the shot is blocked and written to `qc/flags.json` for a person |
 | Nothing looked at whole scenes | **Scene contact sheet** with masters on top, every shot in order, zoomed faces and hands. `review.py gate` must be open before `assemble.py` will cut anything |
@@ -52,6 +52,26 @@ python -m consistency.audit   <film>                  # re-check an old-format f
    (identity, hands, costume, props, location, motion) for exactly that take before the gate opens.
 5. A take rejected in review is never reused; the runner renders new seeds.
 6. `heavy.py` adds a machine-wide lock on top of `heavy_guard.sh`, so two scripts cannot start GPU jobs in the same second.
+
+## What the first test scene measured (Munh Dikhai, KITCHEN_NIGHT, 16 Nov 2026)
+
+* Cast look-alike ceiling (how similar two different characters score): 0.34. Old stills scored 0.2-0.5 against the masters.
+* Stills built with `compose`: 0.60-0.66 against the masters (raw cut-out on the plate 0.78-0.93).
+* Takes: talking close-up 0.60, frozen bloody smile 0.48, gasp and flinch 0.53, scream lunge 0.44.
+* 5 shots took 17 takes: 12 were rejected automatically (third hand, face drifting into a grin, warped face in a
+  flinch, face smeared in a lunge, a light flare over the face). One shot was blocked outright after 6 takes and had
+  to be re-directed (frozen smile instead of a widening grin) before any take passed.
+* Re-checking the old film's 87 shipped takes with `audit.py`: see the numbers in the film's `qa/audit_new_qc.json`.
+
+## Shot fields worth knowing
+
+* `"use": [in, out]` seconds: only this window of the take is judged, cut in, and used for `frame:<shot>:last`.
+* `"id_min"` with `"why"`: lower the identity bar for one shot (blood makeup, a scream). Printed on the sheet.
+* `"hands": {"expected": true, "count": 2, "max": 2}` for hand close-ups. The landmark model only reports hands it can
+  fit, so a three-handed close-up reads as "found 1, needs 2"; that is a flag for the reviewer.
+* `"kind": "action"` and `"scare"` are sampled every other frame, skip motion-blurred frames for identity, fail when
+  the face breaks up mid-move, and must pass the motion check. A scare with an `end_still` must also grow the face.
+* Take files carry a hash of the prompt and start/end frames: change the prompt and the old takes are never reused.
 
 ## Honest limits
 

@@ -44,8 +44,21 @@ the plate. The scene sheet puts the master next to every shot for exactly this r
 in `review record` (a rejected take is never reused).
 
 ## Thresholds (cfg.T, override per film in bible.json "thresholds")
-stills 0.58, takes 0.55 close-up / 0.50 medium on the 20th percentile, floor 0.40, margin 0.15 over every other
-cast member, drift 0.14, 6 takes per shot. A lowered `id_min` needs a `why` in the scene file.
+stills 0.58, takes 0.55 close-up / 0.50 medium or action on the 20th percentile, floor 0.40, margin 0.15 over every
+other cast member, drift 0.14, 6 takes per shot. A lowered `id_min` needs a `why` in the scene file.
+Measured on the first scene: talking 0.60, frozen bloody smile 0.48, gasp 0.53, scream lunge 0.44.
+
+## Directing lessons from the first scene (17 takes for 5 shots, 12 rejected)
+* "Her smile slowly widens into a grin" made LTX play a happy laugh and the face drifted (0.40-0.44, blocked after
+  6 takes). "Her faint closed-lip smile stays frozen, lips closed, almost no movement" passed first take and is scarier.
+* Action words stack up into chaos: "jerks backward, stumbling, light swings wildly, camera jolts" warped the face and
+  changed the room. "Flinches hard and takes one quick step backward ... The camera stays locked" worked.
+* "The flashlight beam flaring across her face" put a lens flare over the face for the whole shot.
+* Lunge: 33 frames, `still` = `frame:<prev>:last`, `end_still` = scream close-up, prompt of two plain sentences, camera
+  locked. 49 frames with a busy prompt melted the face mid-move.
+* Use `"use": [in, out]` to keep only the good window of a take; QC, the edit and `frame:<shot>:last` all follow it.
+* Never start a second `consistency.takes` run while one is alive (`pgrep -f consistency.takes`); they share take files.
+* Launch long runs with nohup. A background tool call is killed after 10 minutes.
 
 ## Scares and action
 `"kind": "scare"` with `still` = `frame:<previous shot>:last` and `end_still` = the lunge end frame makes LTX

@@ -51,7 +51,7 @@ def build(scene, final=False, tag="cut", log=print):
             e = {"k": "black", "d": float(o["black"])}
         else:
             take, rec = scene.accepted(o); shot = scene.shot(o)
-            i0, o1 = (ed.get("trim", {}).get(o) or [0.12, None]); o1 = o1 or dur(take) - 0.04
+            i0, o1 = (ed.get("trim", {}).get(o) or shot.get("use") or [0.12, None]); o1 = o1 or dur(take) - 0.04
             sp = float(ed.get("speed", {}).get(o, 1.0))
             e = {"k": "clip", "c": o, "src": str(take), "i": i0, "len": o1 - i0, "speed": sp, "d": round((o1 - i0) / sp * cfg.FPS) / cfg.FPS, "line": shot.get("line")}
         e["t"] = t; t += e["d"]; EDL.append(e)
