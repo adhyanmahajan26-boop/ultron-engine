@@ -55,7 +55,7 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
             continue
         key = f"{a}>{b}"
         if cuts.chained_from(scene, scene.shot(b)) == a:
-            win[a][1] = len(frames[a]) - 2; win[b][0] = 1; joins[key] = "continuous"
+            win[a][1] = cuts.handoff_index(scene, a, len(frames[a])); win[b][0] = 1; joins[key] = "continuous"
         elif key in ed.get("match_cuts", []) or key in ed.get("morph", {}):
             ia, ib, _ = cuts.join_points(scene, a, b, frames[a], frames[b]); win[a][1] = ia; win[b][0] = ib; joins[key] = "match"
     EDL, t = [], 0.0

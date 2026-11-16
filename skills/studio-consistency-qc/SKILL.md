@@ -73,3 +73,21 @@ Measured on the first scene: talking 0.60, frozen bloody smile 0.48, gasp 0.53, 
 ## Scares and action
 `"kind": "scare"` with `still` = `frame:<previous shot>:last` and `end_still` = the lunge end frame makes LTX
 interpolate real motion. It must pass the motion check (mean and peak frame difference); a zoom on a still cannot.
+
+
+## Long unbroken shots (chained takes): lessons from 16 Nov 2026
+- Chain everything: each shot's still is `frame:<previous>:last` with `use_ref_as_is`. A bridge that ends on a still and
+  a next shot that starts FROM that still is a match cut, not a continuous shot: detail and tone differ across it.
+- The runner tunes each chained start frame for detail (`handoff`), the edit carries brightness, tone and speed across
+  (`joinfix`). Never pre-lift brightness on the start frame.
+- A shot pinned to an end frame snaps to it in its last frames. If the next shot is chained to it, its usable part stops
+  9 frames early automatically. Add `"snap": false` to the shot only after measuring that its last 8 frames are level.
+- An end frame at strength 0.6 on a held close-up or a talk shot keeps framing and identity from drifting
+  (identity 0.56 with it, 0.48 without).
+- A scare that starts from a close-up: the lunge is over in 5 frames. Growth is measured from frame 0, and its first
+  frames are not judged for the hand-off.
+- Name the things that must stay put in a move prompt ("the small fire keeps burning in the clay stove, the plate of
+  meat stays on the floor"). Without that the fire went out for two seconds while she stood up.
+- After `assemble`, read the join audit (`watch final`). A continuous take is done when it is clean AND you have looked
+  at the frames around each join.
+- Places: `docs/SETS.md`. Check a take against its room with `watch room` before the review.

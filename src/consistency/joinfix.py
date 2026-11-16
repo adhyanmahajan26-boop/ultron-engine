@@ -47,8 +47,25 @@ def gain(f, g):
     return np.clip(out + 0.5, 0, 255).astype(np.uint8)
 
 
+def _lap(y):
+    return float(cv2.Laplacian(y, cv2.CV_64F).var())
+
+
+def _detail_to(y, target):
+    """Sharpen a luma plane until its fine detail reaches `target` (blending two frames averages their grain away)."""
+    cur = _lap(y)
+    if cur >= 0.97 * target: return y
+    f = y.astype(np.float32); hi = f - cv2.GaussianBlur(f, (0, 0), 1.0); lo, up = 0.0, 4.0
+    for _ in range(14):
+        a = (lo + up) / 2
+        if _lap(np.clip(f + a * hi, 0, 255).astype(np.uint8)) < target: lo = a
+        else: up = a
+    return np.clip(f + ((lo + up) / 2) * hi + 0.5, 0, 255).astype(np.uint8)
+
+
 def interp(f0, f1, t):
-    """The frame a fraction t of the way from f0 to f1 (flow-warped blend; the two frames must be neighbours)."""
+    """The frame a fraction t of the way from f0 to f1 (flow-warped blend; the two frames must be neighbours). Its fine
+    detail is brought back to the level of the two real frames."""
     if t <= 0.001: return f0
     if t >= 0.999: return f1
     fw = cv2.calcOpticalFlowFarneback(f0[0], f1[0], None, 0.5, 4, 25, 4, 7, 1.5, 0); bw = cv2.calcOpticalFlowFarneback(f1[0], f0[0], None, 0.5, 4, 25, 4, 7, 1.5, 0)
@@ -57,6 +74,7 @@ def interp(f0, f1, t):
         a = cv2.remap(f0[c], xx - t * fw[..., 0], yy - t * fw[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         b = cv2.remap(f1[c], xx - (1 - t) * bw[..., 0], yy - (1 - t) * bw[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         out[c] = cv2.addWeighted(a, 1 - t, b, t, 0)
+    out[0] = _detail_to(out[0], (1 - t) * _lap(f0[0]) + t * _lap(f1[0]))
     return out
 
 

@@ -61,6 +61,13 @@ def used(scene, shot_id):
     return fr
 
 
+def handoff_index(scene, shot_id, n_used):
+    """Index, within a shot's used frames, of the frame the next chained shot starts on (the same frame `frame:SHOT:last`
+    cuts out). The edit shows A up to and including this frame and B from its frame 1."""
+    sh = scene.shot(shot_id); use = sh.get("use")
+    return n_used - 1 if (use and use[1] and int(use[1] * cfg.FPS) < sh["frames"]) else n_used - 2
+
+
 def _g(f):
     return cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
 
@@ -70,7 +77,7 @@ def join_points(scene, a_id, b_id, A, B, window=0.5):
     last/first `window` seconds for the least different pair, preferring frames where both shots are moving."""
     b = scene.shot(b_id)
     if chained_from(scene, b) == a_id:
-        return len(A) - 2, 1, "continuous"          # frame:A:last was cut from frame n-2 of the used window
+        return handoff_index(scene, a_id, len(A)), 1, "continuous"      # the exact frame B was started on
     n = max(2, int(window * cfg.FPS)); best = None
     ga = [_g(f) for f in A[-n:]]; gb = [_g(f) for f in B[:n]]
     for i in range(1, len(ga)):
