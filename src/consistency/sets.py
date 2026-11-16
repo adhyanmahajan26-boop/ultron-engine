@@ -298,13 +298,15 @@ class Sets:
             # ---- the map: rooms as boxes on a ring, exits as lines
             rooms = list(sv.get("rooms", {})); W, Hh = 1600, 520; mp = Image.new("RGB", (W, Hh), (18, 18, 20)); d = ImageDraw.Draw(mp)
             d.text((24, 16), f"SET {s}: {sv.get('desc', '')}"[:120], font=font(26), fill=(235, 235, 235)); pos = {}
-            for k, r in enumerate(rooms):
-                pos[r] = (170 + (W - 340) * (k % 4) / 3 if len(rooms) > 1 else W / 2, 170 + 220 * (k // 4))
+            for k, r in enumerate(rooms):      # rooms on a ring, so a line between two rooms does not run through a third
+                ang = -np.pi / 2 + 2 * np.pi * k / max(1, len(rooms)) + (np.pi / 4 if len(rooms) == 4 else 0)
+                pos[r] = (W / 2 + (W / 2 - 220) * np.cos(ang), 300 + 170 * np.sin(ang)) if len(rooms) > 1 else (W / 2, 290)
+            drawn = set()
             for r in rooms:
                 for label, to in sv["rooms"][r].get("exits", {}).items():
-                    if to in pos:
-                        d.line([pos[r], pos[to]], fill=(215, 255, 62), width=3)
-                        mx, my = (pos[r][0] + pos[to][0]) / 2, (pos[r][1] + pos[to][1]) / 2; d.text((mx - 60, my - 24), label[:26], font=font(15), fill=(160, 160, 160))
+                    if to in pos and frozenset((r, to)) not in drawn:
+                        drawn.add(frozenset((r, to))); d.line([pos[r], pos[to]], fill=(215, 255, 62), width=3)
+                        mx, my = (pos[r][0] + pos[to][0]) / 2, (pos[r][1] + pos[to][1]) / 2; d.text((mx - 70, my - 22), label[:30], font=font(15), fill=(190, 190, 190))
             for r in rooms:
                 x, y = pos[r]; built = bool(sv["rooms"][r].get("views")) and not sv["rooms"][r].get("planned")
                 d.rounded_rectangle([x - 130, y - 44, x + 130, y + 44], 10, fill=(40, 44, 30) if built else (36, 36, 40), outline=(215, 255, 62) if built else (110, 110, 110), width=2)
