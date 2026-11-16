@@ -62,11 +62,11 @@ def qc_take(scene, shot, clip, log=None):
         return dict(res, ok=False, fails=["take has no frames"], flags=[], score=-9)
     chars = scene.shot_chars(shot)
     facing = [c for c, v in chars.items() if v.get("face", True)]
-    fast = kind in ("scare", "action")
+    fast = kind in ("scare", "action", "bridge")
     idx = list(range(1, n, 2)) if fast else list(range(3, n, 6))      # fast beats are sampled every other frame
     seen_at = {c: [] for c in chars}
     per = {c: [] for c in facing}; widths = {c: [] for c in facing}; others = {c: [] for c in facing}; miss = {c: 0 for c in facing}
-    sharp = {c: [] for c in facing}
+    sharp = {c: [] for c in facing}; soft = {c: 0 for c in facing}
     extra_frames = 0; torso = {c: [] for c in facing}; boxes_first, boxes_last = [], []
     for k, i in enumerate(idx):
         fs = [f for f in faces.detect(frames[i]) if f["det"] >= 0.5]
@@ -80,6 +80,8 @@ def qc_take(scene, shot, clip, log=None):
             if f is None or f["w"] < T["small_px"]:
                 miss[c] += 1; continue
             seen_at[c].append(k)
+            if f["w"] < T["id_px"] or abs(f.get("yaw", 0.0)) > T["yaw_max"]:      # too small or too turned to identify
+                soft[c] += 1; continue
             per[c].append(f["sim"]); widths[c].append(f["w"])
             x0, y0, x1, y1 = [int(max(0, v)) for v in f["box"]]
             crop = cv2.cvtColor(frames[i][y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
@@ -100,11 +102,15 @@ def qc_take(scene, shot, clip, log=None):
             if chars[c].get("must_face", kind == "talk"):
                 fails.append(f"{c}: face visible in only {len(s)}/{m} sampled frames")
             else:
-                flags.append(f"{c}: face measurable in only {len(s)}/{m} frames, identity checked by eye")
-            ids[c] = {"n": int(len(s))}; continue
+                flags.append(f"{c}: face measurable in only {len(s)}/{m} frames ({soft[c]} too small or turned away), identity checked by eye")
+            ids[c] = {"n": int(len(s)), "small_or_turned": soft[c]}
+            if fast and len(seen_at[c]) >= 3:
+                span = seen_at[c][-1] - seen_at[c][0] + 1; gaps = span - len(seen_at[c]); ids[c]["mid_gaps"] = int(gaps)
+                if gaps > max(1, 0.15 * span): fails.append(f"{c}: face breaks up in the middle of the move ({gaps}/{span} sampled frames have no readable face)")
+            continue
         w = float(np.median(widths[c]))
         need = relax if relax is not None else (T["id_close"] if w >= T["close_px"] else T["id_medium"])
-        if relax is None and kind == "action":
+        if relax is None and kind in ("action", "bridge"):
             need = min(need, T["id_action"])
         p20 = float(np.percentile(s, 20)); margin = float(np.median(s) - np.median(others[c]))
         lo = float(np.percentile(s, 5)) if (fast and len(s) >= 20) else float(s.min())   # dense sampling: one odd frame is not a break
@@ -126,9 +132,9 @@ def qc_take(scene, shot, clip, log=None):
     # ---- motion / glitch / jump
     d = continuity.frame_diffs(frames); med = float(np.median(d)) + 1e-6
     res["motion"] = {"mean": round(float(d.mean()), 2), "peak": round(float(d.max()), 2), "median": round(med, 2)}
-    if kind in ("scare", "action"):
-        mmin = shot.get("motion_min", T["motion_min"] if kind == "scare" else T["motion_min"] * 0.5)
-        mpeak = shot.get("motion_peak", T["motion_peak"] if kind == "scare" else T["motion_peak"] * 0.5)
+    if kind in ("scare", "action", "bridge"):
+        mmin = shot.get("motion_min", T["motion_min"] if kind == "scare" else T["motion_min"] * (0.5 if kind == "action" else 0.3))
+        mpeak = shot.get("motion_peak", T["motion_peak"] if kind == "scare" else T["motion_peak"] * (0.5 if kind == "action" else 0.0))
         if d.mean() < mmin: fails.append(f"not enough motion for a {kind} beat (mean {d.mean():.1f} < {mmin})")
         if d.max() < mpeak: fails.append(f"no fast move in the {kind} beat (peak {d.max():.1f} < {mpeak})")
         if kind == "scare" and shot.get("end_still"):

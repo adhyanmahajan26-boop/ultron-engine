@@ -37,7 +37,11 @@ def detect(img, min_px=24):
         w = x1 - x0
         if w < min_px:
             continue
-        out.append({"box": [x0, y0, x1, y1], "w": w * 1024.0 / img.shape[1], "emb": f.normed_embedding, "det": float(f.det_score)})
+        yaw = 0.0
+        if getattr(f, "kps", None) is not None:      # eyes, nose, mouth corners: how far the nose sits from the eye midline
+            le, re_, nose = f.kps[0], f.kps[1], f.kps[2]; ed = float(np.linalg.norm(re_ - le)) + 1e-6
+            yaw = float((nose[0] - (le[0] + re_[0]) / 2) / ed)
+        out.append({"box": [x0, y0, x1, y1], "w": w * 1024.0 / img.shape[1], "emb": f.normed_embedding, "det": float(f.det_score), "yaw": yaw})
     return sorted(out, key=lambda q: -q["w"])
 
 

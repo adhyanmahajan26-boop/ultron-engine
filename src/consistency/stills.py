@@ -58,8 +58,8 @@ def check_still(scene, img_path, spec, log=None):
             fails.append(f"{c}: face not found"); ids[c] = None; continue
         others = max([v for k, v in f["others"].items() if k != c and v is not None] or [0])
         ids[c] = {"sim": round(f["sim"], 3), "w": round(f["w"]), "next_best": round(others, 3)}
-        if f["w"] < T["small_px"]:
-            flags.append(f"{c}: face only {f['w']:.0f}px wide, identity cannot be measured")
+        if f["w"] < T["id_px"]:
+            flags.append(f"{c}: face only {f['w']:.0f}px wide, identity is checked by eye on the scene sheet")
         elif f["sim"] < need:
             fails.append(f"{c}: identity {f['sim']:.2f} < {need:.2f} against the master")
         elif f["sim"] - others < T["id_margin"]:

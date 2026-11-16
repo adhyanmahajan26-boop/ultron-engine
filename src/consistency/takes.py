@@ -15,6 +15,9 @@ from .shotqc import qc_take
 from . import stills as stills_mod
 
 
+SOFT = ("checked by eye", "clothing colours change", "possible extra hand in 1/")      # properties of the shot (or a one-frame blip), not worth another take
+
+
 def render(scene, shot, seed, out, log=print):
     cmd = ["uv", "run", "ltx-2-mlx", "generate", "--distilled", "--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"],
            "--height", str(cfg.H), "--width", str(cfg.W), "--frames", str(shot["frames"]), "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out)]
@@ -86,8 +89,8 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         with open(scene.D / "qc" / "auto.jsonl", "a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
         log(f"[qc] {out.name}: {'PASS' if r['ok'] else 'FAIL'} score {r['score']:.2f} ids {r.get('ids')} motion {r.get('motion')} fails {r['fails']} flags {r['flags']}")
-        if r["ok"] and not r["flags"]:
-            break
+        if r["ok"] and not [f for f in r["flags"] if not any(k in f for k in SOFT)]:
+            break      # a clean pass, or only flags that another take cannot remove (a back view, a small face)
     passed = [r for r in results if r.get("ok")]
     link = scene.D / "clips" / f"{sid}.mp4"; link.unlink(missing_ok=True)
     slim = [{k: r.get(k) for k in ("clip", "ok", "score", "fails", "flags")} for r in results]

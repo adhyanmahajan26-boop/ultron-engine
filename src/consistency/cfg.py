@@ -42,7 +42,9 @@ T = {
     "blur_keep": 0.40,       # identity is not measured on frames whose face is motion-blurred below this share of the take's median sharpness
     "id_drift": 0.14,        # max allowed fall of identity between the first and last third of a clip
     "close_px": 110,         # face width (px at 1024 wide) that counts as a close-up
-    "small_px": 48,          # below this the face is too small to measure -> goes to the visual review
+    "small_px": 48,          # below this a face is ignored
+    "id_px": 90,             # below this width ArcFace is not trustworthy (a correct wide shot read 0.2): identity goes to the visual review
+    "yaw_max": 0.38,         # a face turned further than this (nose offset / eye distance) is not measured: profiles score low for anyone
     "still_id": 0.58,        # a scene still must match the master at least this well before any video is made
     "still_candidates": 6,   # edits tried per still before it is flagged
     "takes": 6,              # video takes per shot before the shot is flagged for a human (was 2-3)

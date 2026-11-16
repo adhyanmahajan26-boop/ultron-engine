@@ -14,6 +14,7 @@ import numpy as np, soundfile as sf
 from . import cfg
 from .scene import Scene
 from .review import gate
+from . import cuts
 
 W, H, SR = 1920, 1080, 48000
 POST = "unsharp=5:5:0.5:5:5:0,noise=alls=6:allf=t,vignette=PI/4.8,format=yuv420p"
@@ -45,22 +46,49 @@ def build(scene, final=False, tag="cut", log=print):
         raise SystemExit("EDIT REFUSED, gate closed:\n  " + "\n  ".join(problems))
     ed = scene.spec.get("edit", {}); work = scene.D / "final" / f"work_{tag}"; work.mkdir(parents=True, exist_ok=True)
     order = ed.get("order") or [s["id"] for s in scene.shots]
+    # ---- joins: chained shots are trimmed to the exact shared frame; listed match cuts get the least-visible frame pair
+    ids = [o for o in order if isinstance(o, str)]; frames = {i: cuts.used(scene, i) for i in ids}
+    win = {i: [0 if scene.shot(i).get("use") else 3, len(frames[i]) - 2] for i in ids}; joins = {}
+    for a, b in zip(order, order[1:]):
+        if not (isinstance(a, str) and isinstance(b, str)):
+            continue
+        key = f"{a}>{b}"
+        if cuts.chained_from(scene, scene.shot(b)) == a:
+            win[a][1] = len(frames[a]) - 2; win[b][0] = 1; joins[key] = "continuous"
+        elif key in ed.get("match_cuts", []) or key in ed.get("morph", {}):
+            ia, ib, _ = cuts.join_points(scene, a, b, frames[a], frames[b]); win[a][1] = ia; win[b][0] = ib; joins[key] = "match"
     EDL, t = [], 0.0
-    for o in order:
+    for n_, o in enumerate(order):
         if isinstance(o, dict):
             e = {"k": "black", "d": float(o["black"])}
         else:
-            take, rec = scene.accepted(o); shot = scene.shot(o)
-            i0, o1 = (ed.get("trim", {}).get(o) or shot.get("use") or [0.12, None]); o1 = o1 or dur(take) - 0.04
+            take, rec = scene.accepted(o); shot = scene.shot(o); use0 = (shot.get("use") or [0, None])[0]
+            tr = ed.get("trim", {}).get(o)
+            if tr:      # an explicit trim in seconds wins over everything
+                i0 = tr[0]; ln = (tr[1] or dur(take) - 0.04) - tr[0]
+            else:
+                i0 = use0 + win[o][0] / cfg.FPS; ln = (win[o][1] - win[o][0] + 1) / cfg.FPS
             sp = float(ed.get("speed", {}).get(o, 1.0))
-            e = {"k": "clip", "c": o, "src": str(take), "i": i0, "len": o1 - i0, "speed": sp, "d": round((o1 - i0) / sp * cfg.FPS) / cfg.FPS, "line": shot.get("line")}
+            prev = order[n_ - 1] if n_ else None; nxt = order[n_ + 1] if n_ + 1 < len(order) else None
+            e = {"k": "clip", "c": o, "src": str(take), "i": i0, "len": ln, "speed": sp, "d": round(ln / sp * cfg.FPS) / cfg.FPS, "line": shot.get("line"),
+                 "join_in": joins.get(f"{prev}>{o}") if isinstance(prev, str) else None, "join_out": joins.get(f"{o}>{nxt}") if isinstance(nxt, str) else None}
         e["t"] = t; t += e["d"]; EDL.append(e)
+        k = ed.get("morph", {}).get(f"{o}>{order[n_ + 1]}") if isinstance(o, str) and n_ + 1 < len(order) and isinstance(order[n_ + 1], str) else None
+        if k:           # match cut: flow-morphed in-between frames
+            m = {"k": "morph", "a": o, "b": order[n_ + 1], "n": int(k), "d": int(k) / cfg.FPS, "t": t}; t += m["d"]; EDL.append(m)
     total = t; segs = []
     for n, e in enumerate(EDL):
         out = work / f"seg{n:02d}.mp4"; segs.append(out)
         enc = ["-r", str(cfg.FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", "-an", str(out)]
         if e["k"] == "black":
             subprocess.run([cfg.FF, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={cfg.FPS}:d={e['d']}", *enc], check=True)
+        elif e["k"] == "morph":
+            import cv2
+            md = work / f"morph{n:02d}"; md.mkdir(exist_ok=True)
+            for q, fr in enumerate(cuts.morph_frames(frames[e["a"]][win[e["a"]][1]], frames[e["b"]][win[e["b"]][0]], e["n"])):
+                cv2.imwrite(str(md / f"{q:03d}.png"), fr)
+            vf = [f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
+            subprocess.run([cfg.FF, "-v", "error", "-y", "-framerate", str(cfg.FPS), "-i", str(md / "%03d.png"), "-vf", ",".join(v for v in vf if v), *enc], check=True)
         else:
             vf = [f"setpts=PTS/{e['speed']}" if e["speed"] != 1.0 else None, f"scale={W}:{H}:flags=lanczos", "setsar=1", ed.get("grade"), POST]
             subprocess.run([cfg.FF, "-v", "error", "-y", "-ss", f"{e['i']:.3f}", "-t", f"{e['len']:.4f}", "-i", e["src"], "-vf", ",".join(v for v in vf if v), "-t", f"{e['d']:.4f}", *enc], check=True)
@@ -81,7 +109,7 @@ def build(scene, final=False, tag="cut", log=print):
         T0[e["c"]] = e["t"]; y = load(e["src"], e["i"], e["len"])
         if e["speed"] != 1.0 and len(y):
             idx = np.clip((np.arange(int(len(y) / e["speed"])) * e["speed"]).astype(int), 0, len(y) - 1); y = y[idx]
-        put(mix, y, e["t"], 0 if e["line"] else -4)
+        put(mix, y, e["t"], 0 if e["line"] else -4, 0.004 if e.get("join_in") == "continuous" else 0.02, 0.004 if e.get("join_out") == "continuous" else 0.06)
     m = ed.get("music")
     if m:
         y = load(scene.P / m["file"], m.get("offset", 0.0), total + 0.5); put(bed, y[: int(total * SR)], 0.0, m.get("gain", -18), 1.5, 0.4)
@@ -106,7 +134,7 @@ def build(scene, final=False, tag="cut", log=print):
                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
                "Style: Sub,Kohinoor Devanagari,46,&H00DCDCDC,&H000000FF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,2,1,2,80,80,64,1", "", "[Events]",
                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
-        ass += [f"Dialogue: 0,{ts(e['t'] + 0.15)},{ts(e['t'] + e['d'] - 0.05)},Sub,,0,0,0,,{e['line']}" for e in EDL if e["k"] == "clip" and e["line"]]
+        ass += [f"Dialogue: 0,{ts(e['t'] + 0.15)},{ts(e['t'] + e['d'] - 0.05)},Sub,,0,0,0,,{e['line']}" for e in EDL if e["k"] == "clip" and e.get("line")]
         (work / "subs.ass").write_text("\n".join(ass) + "\n", encoding="utf-8"); vf = ["-vf", f"ass={work / 'subs.ass'}:fontsdir=/System/Library/Fonts"]
     out = scene.D / "final" / f"{scene.id}_{tag}_1080p.mp4"
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(work / "video.mp4"), "-i", str(work / "mix.wav"), *vf, "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-tune", "film",

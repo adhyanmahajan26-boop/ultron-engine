@@ -140,9 +140,35 @@ def shot_row(scene, shot, W):
     return row
 
 
+def join_row(scene, r, W):
+    """Strip for one join: the last two frames of A, the first two of B, its class and any warning."""
+    from . import cuts
+    TW, TH = 224, 126; row = Image.new("RGB", (W, TH + 10), (28, 28, 34)); d = ImageDraw.Draw(row)
+    col = {"continuous": (120, 230, 120), "match": (120, 230, 120), "cut": (200, 200, 200)}.get(r.get("class"), (255, 120, 90))
+    if r.get("warn"): col = (255, 170, 60)
+    d.text((8, 6), f"JOIN {r['a']} > {r['b']}", fill=(255, 255, 255), font=font(16)); d.text((8, 28), str(r.get("class", "")).upper(), fill=col, font=font(15))
+    if "difference" in r: d.text((8, 50), f"difference {r['difference']}  (motion before {r['motion_before']})", fill=(190, 190, 190), font=font(12))
+    y = 68
+    for wl in [l for w in r.get("warn", []) for l in wrap("! " + w, 46)][:4]:
+        d.text((8, y), wl, fill=(255, 170, 60), font=font(12)); y += 15
+    A, B = cuts.used(scene, r["a"]), cuts.used(scene, r["b"])
+    if A is not None and B is not None and "a_frame" in r:
+        x = 330
+        for lab, fr in ((f"{r['a']} -1", A[max(0, r["a_frame"] - 1)]), (f"{r['a']} out", A[r["a_frame"]]), (f"{r['b']} in", B[r["b_frame"]]), (f"{r['b']} +1", B[min(len(B) - 1, r["b_frame"] + 1)])):
+            row.paste(label(fit(pil(fr), TW, TH), lab), (x, 5)); x += TW + (22 if lab.endswith("out") else 4)
+    return row
+
+
 def scene_sheet(scene, log=print):
     W = 330 + 6 * 326 + 8
-    rows = [shot_row(scene, s, W) for s in scene.shots]
+    from . import cuts
+    order = cuts.order(scene); by = {s["id"]: s for s in scene.shots}
+    cp = scene.D / "qc" / "cuts.json"; joins = {r["a"]: r for r in (json.loads(cp.read_text()) if cp.exists() else [])}
+    rows = []
+    for sid in order:
+        rows.append(shot_row(scene, by[sid], W))
+        if sid in joins and joins[sid].get("class") != "missing":
+            rows.append(join_row(scene, joins[sid], W))
     # reference strip
     TW, TH = 300, 169; refs = []
     for c, cos in scene.cast.items():

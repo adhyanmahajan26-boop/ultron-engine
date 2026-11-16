@@ -1,0 +1,256 @@
+"""Cuts: measure every join in a scene, classify it, and make the ones that should be invisible invisible.
+
+Why: the first test cut jumped from a woman crouching with her back to us straight to her bloody face. Each shot was
+fine; the JOIN was wrong, and nothing looked at joins.
+
+How shots are joined without a visible cut
+  continuous  shot B starts on shot A's last frame ("still": "frame:A:last"). The two takes are one continuous shot;
+              the edit trims A to that exact frame and starts B one frame in, so no frame repeats and nothing jumps.
+  bridge      a shot whose start is A's last frame and whose END is the next set-up's first frame (end_still). LTX
+              plays the move between them (she rises and turns; the camera pushes in), so the next shot also joins
+              continuously.
+  match       framing differs a little: the edit searches the last/first half second of both takes for the pair of
+              frames that differ least and where both are moving (cut on action), and can add a short morph.
+  cut         a real change of set-up (cutaway, reverse angle). Nothing to hide, but if the same character is in both
+              shots the reviewer must confirm the action carries across.
+The scene sheet shows a strip for every join and the review needs "continuity" confirmed for every shot.
+
+usage: python -m consistency.cuts <film> <SCENE>      -> prints the join report and writes qc/cuts.json
+"""
+import json, pathlib, sys
+import numpy as np, cv2
+from . import cfg, continuity, faces
+from .scene import Scene
+from .shotqc import read_frames
+
+
+def order(scene):
+    ed = scene.spec.get("edit", {})
+    return [o for o in (ed.get("order") or [s["id"] for s in scene.shots]) if isinstance(o, str)]
+
+
+def chained_from(scene, shot):
+    """-> id of the shot whose last frame this shot starts on, or None (read from the scene file, so it works before
+    anything is rendered)."""
+    for r in scene.spec.get("stills", {}).get(shot.get("still", ""), {}).get("refs", []):
+        if r.startswith("frame:") and r.endswith(":last"):
+            return r.split(":")[1]
+    return None
+
+
+def bridged(scene, a_shot, b_shot):
+    """True when A ends on the very still that B starts from (A is a bridge into B's set-up)."""
+    return bool(a_shot.get("end_still")) and a_shot.get("end_still") == b_shot.get("still")
+
+
+def used(scene, shot_id):
+    """Frames of the accepted take that the edit will show (the shot's "use" window)."""
+    take, rec = scene.accepted(shot_id)
+    if take is None:
+        return None
+    fr = read_frames(take); u = scene.shot(shot_id).get("use")
+    if u:
+        fr = fr[int(u[0] * cfg.FPS):int(u[1] * cfg.FPS) if u[1] else None]
+    return fr
+
+
+def _g(f):
+    return cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (256, 144)).astype(np.float32)
+
+
+def join_points(scene, a_id, b_id, A, B, window=0.5):
+    """Where to leave A and enter B. Chained shots: A's exact source frame and B's second frame. Otherwise search the
+    last/first `window` seconds for the least different pair, preferring frames where both shots are moving."""
+    b = scene.shot(b_id)
+    if chained_from(scene, b) == a_id:
+        return len(A) - 2, 1, "continuous"          # frame:A:last was cut from frame n-2 of the used window
+    n = max(2, int(window * cfg.FPS)); best = None
+    ga = [_g(f) for f in A[-n:]]; gb = [_g(f) for f in B[:n]]
+    for i in range(1, len(ga)):
+        for j in range(len(gb) - 1):
+            d = float(np.abs(ga[i] - gb[j]).mean())
+            mo = float(np.abs(ga[i] - ga[i - 1]).mean() + np.abs(gb[j + 1] - gb[j]).mean())
+            score = d - 0.6 * min(mo, 8.0)      # a cut inside movement hides better than one between two held frames
+            if best is None or score < best[0]:
+                best = (score, len(A) - n + i, j, d)
+    return best[1], best[2], "search"
+
+
+def measure(scene, a_id, b_id, A=None, B=None):
+    A = A if A is not None else used(scene, a_id); B = B if B is not None else used(scene, b_id)
+    if A is None or B is None:
+        return {"a": a_id, "b": b_id, "class": "missing"}
+    ia, ib, how = join_points(scene, a_id, b_id, A, B)
+    fa, fb = A[ia], B[ib]; diff = float(np.abs(_g(fa) - _g(fb)).mean())
+    within = float(np.median(continuity.frame_diffs(A[-13:]))) if len(A) > 13 else 1.0
+    bg = continuity.background_dist(continuity.background_sig(fa), continuity.background_sig(fb))
+    ca, cb = scene.shot_chars(scene.shot(a_id)), scene.shot_chars(scene.shot(b_id)); common = sorted(set(ca) & set(cb))
+    g = scene.bible.gallery(); jumps = {}
+    for c in common:
+        qa, _ = faces.assign(faces.detect(fa), g, [c]); qb, _ = faces.assign(faces.detect(fb), g, [c])
+        if qa[c] is not None and qb[c] is not None and min(qa[c]["sim"], qb[c]["sim"]) > 0.3:
+            (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = qa[c]["box"], qb[c]["box"]
+            jumps[c] = {"scale": round((bx1 - bx0) / max(1.0, ax1 - ax0), 2), "shift": round(float(np.hypot((ax0 + ax1 - bx0 - bx1) / 2, (ay0 + ay1 - by0 - by1) / 2)) / fa.shape[1], 3)}
+        else:
+            jumps[c] = {"face_a": qa[c] is not None, "face_b": qb[c] is not None}
+    chained = how == "continuous"
+    if chained and diff <= max(6.0, 4 * within): cls = "continuous"
+    elif chained: cls = "continuous-but-shifted"
+    elif diff < 10: cls = "match"
+    elif any("scale" in j and 0.8 <= j["scale"] <= 1.25 and j["shift"] < 0.12 for j in jumps.values()): cls = "jump"
+    else: cls = "cut"
+    warn = []
+    if cls == "jump":
+        warn.append("same framing, different pose: this reads as a jump cut. Chain the shot, add a bridge, or change the angle by 30 degrees or more")
+    if cls == "continuous-but-shifted":
+        warn.append(f"the chained start differs from the previous shot's last frame (difference {diff:.1f}); check for a visible bump")
+    if cls == "cut" and common:
+        flip = [c for c in common if ca[c].get("face", True) != cb[c].get("face", True) or ("face_a" in jumps.get(c, {}) and jumps[c]["face_a"] != jumps[c]["face_b"])]
+        warn.append(f"{', '.join(common)} is in both shots and the second does not start where the first ends"
+                    + (" (back view to face or the reverse)" if flip else "") + ": confirm the action in between is shown, or add a bridge shot")
+    return {"a": a_id, "b": b_id, "class": cls, "a_frame": int(ia), "b_frame": int(ib), "difference": round(diff, 2), "motion_before": round(within, 2),
+            "background": None if bg is None else round(bg, 3), "characters": jumps, "warn": warn}
+
+
+def report(scene, log=print):
+    ids = order(scene); cache = {i: used(scene, i) for i in ids}; rows = []
+    for a, b in zip(ids, ids[1:]):
+        r = measure(scene, a, b, cache[a], cache[b]); rows.append(r)
+        log(f"[cut] {a} > {b}: {r['class']}" + (f" (difference {r['difference']}, frames {r['a_frame']}>{r['b_frame']})" if "difference" in r else "") + "".join(f"\n      ! {w}" for w in r.get("warn", [])))
+    (scene.D / "qc" / "cuts.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    return rows
+
+
+# ---------------------------------------------------------------- cut judgment (the policy)
+SIZES = ["extreme_wide", "wide", "full", "cowboy", "medium", "medium_close", "close", "extreme_close", "insert"]
+POLICY = """Cut policy (what a join may be):
+  OK    continuous      B starts on A's last frame: no cut exists.
+  OK    character cut   B shows different people than A (a cutaway, a reaction).
+  OK    big cut         same people, but the angle changes by 30 degrees or more OR the shot size changes by two steps or
+                        more, AND the person is in the same state on both sides (pose, facing, props).
+  BAD   jump cut        same people, about the same framing, not continuous: a head-spin. Fix: chain B to A.
+  BAD   skipped action  same people, and A's end state is not B's start state (crouching with her back to us -> standing
+                        facing us). Fix: add a bridge shot that plays the action, or chain.
+  BAD   contact cut     the characters are in physical contact (a fight, an embrace, a grab) and the join is not
+                        continuous. Fix: chain; a cut is allowed only once they are separated.
+"""
+
+
+def _visible(scene, shot):
+    return {c for c in scene.shot_chars(shot)}
+
+
+def judge(scene, measured=None):
+    """Judge every join of the scene's edit order against the policy. Works from the scene file alone (before any render)
+    and uses the measured cut report when it exists. -> list of {a, b, verdict: ok|bad, type, why, fix: [...]}.
+
+    Shot fields it reads (all optional, written by whoever authors the scene, usually Claude):
+      setup      a name for the camera set-up; shots with the same setup have the same angle and size
+      shot_size  one of SIZES;  angle  degrees around the subject (0 front, 90 profile, 180 behind)
+      state_in / state_out   a few words on pose, facing and props at the first / last frame
+      contact    true or a list of character pairs who touch during the shot;  separated_at_end  true when they part
+    """
+    ids = order(scene); out = []; meas = {(r["a"], r["b"]): r for r in (measured or [])}
+    blacks = set(); ed = scene.spec.get("edit", {}); seq = ed.get("order") or [s["id"] for s in scene.shots]
+    for x, y in zip(seq, seq[1:]):
+        if isinstance(x, str) and isinstance(y, dict): blacks.add(x)      # a black / title after x: a hard scene break
+    for a, b in zip(ids, ids[1:]):
+        A, B = scene.shot(a), scene.shot(b); va, vb = _visible(scene, A), _visible(scene, B); common = va & vb
+        m = meas.get((a, b), {}); j = {"a": a, "b": b, "common_characters": sorted(common), "measured": m.get("class")}
+        chained = chained_from(scene, B) == a
+        contact = bool(A.get("contact") or B.get("contact")) and not A.get("separated_at_end")
+        if chained:
+            j.update(verdict="ok", type="continuous", why="B starts on A's last frame")
+            if m.get("class") == "continuous-but-shifted":
+                j.update(verdict="bad", type="bumpy join", why=f"chained, but the frames differ by {m.get('difference')}", fix=["re-render B (its first frame must equal A's last frame)"])
+        elif bridged(scene, A, B):
+            j.update(verdict="ok", type="continuous (bridge)", why="A ends on the frame B starts from")
+            if m.get("class") in ("cut", "jump"):
+                j.update(verdict="bad", type="bumpy join", why=f"A should end on B's first frame but they differ by {m.get('difference')}", fix=["re-render A with end_strength 1.0, or trim with match_cuts"])
+        elif a in blacks:
+            j.update(verdict="ok", type="scene break", why="a black or title separates them")
+        elif not common:
+            j.update(verdict="ok", type="character cut", why=f"A shows {sorted(va) or 'no one'}, B shows {sorted(vb) or 'no one'}")
+        else:
+            why = []; fix = []; typ = None
+            if contact:
+                typ = "contact cut"; why.append(f"{sorted(common)} are in physical contact and the join is not continuous")
+                fix.append({"op": "chain", "shot": b, "after": a, "note": "make B start on A's last frame; cut only after they separate"})
+            so, si = (A.get("state_out") or "").strip().lower(), (B.get("state_in") or "").strip().lower()
+            flip = [c for c in common if scene.shot_chars(A)[c].get("face", True) != scene.shot_chars(B)[c].get("face", True)]
+            if typ is None and so and si and so != si:
+                typ = "skipped action"; why.append(f"A ends '{A.get('state_out')}', B starts '{B.get('state_in')}'")
+            if typ is None and flip and not (so and si and so == si):
+                typ = "skipped action"; why.append(f"{flip} goes from {'back view to face' if not scene.shot_chars(A)[flip[0]].get('face', True) else 'face to back view'} with nothing in between")
+            if typ == "skipped action":
+                fix.append({"op": "bridge", "after": a, "before": b, "note": "add a shot that starts on A's last frame and ends on B's first frame, and plays the action in between"})
+            same_setup = A.get("setup") and A.get("setup") == B.get("setup")
+            ds = abs(SIZES.index(A["shot_size"]) - SIZES.index(B["shot_size"])) if A.get("shot_size") in SIZES and B.get("shot_size") in SIZES else None
+            da = abs(((float(A["angle"]) - float(B["angle"]) + 180) % 360) - 180) if "angle" in A and "angle" in B else None
+            small = same_setup or m.get("class") == "jump" or (ds is not None and da is not None and ds < 2 and da < 30)
+            if typ is None and small:
+                typ = "jump cut"; why.append("same people in about the same framing, not continuous" + (f" (size steps {ds}, angle change {da:.0f})" if ds is not None and da is not None else ""))
+                fix.append({"op": "chain", "shot": b, "after": a, "note": "start B on A's last frame"})
+                fix.append({"op": "reframe", "shot": b, "note": "or change B's angle by 30 degrees or more, or its size by two steps (use 3D Angle for the new still)"})
+            if typ is None:
+                known = ds is not None or da is not None or (so and si)
+                j.update(verdict="ok" if known else "check", type="big cut" if known else "undeclared cut",
+                         why=("angle or size changes enough and the state carries across" if known else
+                              f"{sorted(common)} is in both shots; declare state_out / state_in, shot_size and angle so this can be judged, or look at the join strip"))
+            else:
+                j.update(verdict="bad", type=typ, why="; ".join(why), fix=fix)
+        out.append(j)
+    return out
+
+
+def add_bridge(scene_path, after, before, prompt, frames=97, shot_id=None):
+    """Insert a bridge shot between two shots in a scene file: starts on `after`'s last frame, ends on `before`'s first
+    frame, and plays the action described in `prompt`. -> the new shot id."""
+    p = pathlib.Path(scene_path); spec = json.loads(p.read_text()); shots = spec["shots"]; ids = [s["id"] for s in shots]
+    B = shots[ids.index(before)]; sid = shot_id or f"{after}_to_{before}"
+    start = f"{sid}_START"; spec["stills"][start] = {"refs": [f"frame:{after}:last"], "use_ref_as_is": True, "prompt": "", "chars": dict(spec["stills"].get(shots[ids.index(after)].get("still", ""), {}).get("chars", {})),
+                                                   "hands": {"max": 4, "expected": False}, "id_min": 0.35, "why": "a video frame from the previous take"}
+    new = {"id": sid, "kind": "bridge", "still": start, "end_still": B["still"], "frames": int(frames), "prompt": prompt,
+           "chars": {c: {"face": True, "must_face": False} for c in spec["stills"].get(B["still"], {}).get("chars", {})}, "id_min": 0.4, "why": "a move between two set-ups"}
+    shots.insert(ids.index(before), new)
+    ed = spec.setdefault("edit", {}); od = ed.get("order")
+    if od:
+        od.insert(od.index(before), sid)
+    ed.setdefault("match_cuts", []).append(f"{sid}>{before}")
+    p.write_text(json.dumps(spec, ensure_ascii=False, indent=1))
+    return sid
+
+
+def chain_shot(scene_path, shot, after):
+    """Make `shot` start on `after`'s last frame (one continuous shot across the join)."""
+    p = pathlib.Path(scene_path); spec = json.loads(p.read_text()); S = next(s for s in spec["shots"] if s["id"] == shot)
+    name = f"{shot}_START"; old = spec["stills"].get(S.get("still", ""), {})
+    spec["stills"][name] = {"refs": [f"frame:{after}:last"], "use_ref_as_is": True, "prompt": "", "chars": dict(old.get("chars", {})), "hands": dict(old.get("hands", {"max": 4, "expected": False})),
+                            "id_min": min(0.45, old.get("id_min", 0.45)), "why": "a video frame from the previous take"}
+    S["still"] = name; p.write_text(json.dumps(spec, ensure_ascii=False, indent=1))
+    return name
+
+
+def morph_frames(fa, fb, k):
+    """k in-between frames for a match cut: flow-warped cross-blend (the two frames must already be similar)."""
+    ga, gb = cv2.cvtColor(fa, cv2.COLOR_BGR2GRAY), cv2.cvtColor(fb, cv2.COLOR_BGR2GRAY)
+    flow = cv2.calcOpticalFlowFarneback(ga, gb, None, 0.5, 4, 31, 4, 7, 1.5, 0); back = cv2.calcOpticalFlowFarneback(gb, ga, None, 0.5, 4, 31, 4, 7, 1.5, 0)
+    h, w = ga.shape; yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); out = []
+    for i in range(1, k + 1):
+        t = i / (k + 1)
+        wa = cv2.remap(fa, xx - t * flow[..., 0], yy - t * flow[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        wb = cv2.remap(fb, xx - (1 - t) * back[..., 0], yy - (1 - t) * back[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        out.append(cv2.addWeighted(wa, 1 - t, wb, t, 0))
+    return out
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if len(a) < 2:
+        print(__doc__); sys.exit(2)
+    sc = Scene(a[0], a[1])
+    if len(a) > 2 and a[2] == "judge":      # policy verdicts from the scene file (+ measurements when takes exist)
+        cp = sc.D / "qc" / "cuts.json"
+        print(json.dumps(judge(sc, json.loads(cp.read_text()) if cp.exists() else None), ensure_ascii=False, indent=1))
+    else:
+        report(sc)

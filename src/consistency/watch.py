@@ -1,0 +1,150 @@
+"""Consistency watchers: machine-readable reports so an AI can see what is and is not consistent without being told.
+
+Every watcher returns plain JSON with the same shape: {"what", "ok", "summary", "problems": [...], "next_actions": [...],
+"look_at": [image paths worth opening], ...details}. Numbers are ArcFace similarities against the MASTER gallery
+(1.0 = identical, cast look-alike ceiling about 0.34), not opinions.
+
+usage: python -m consistency.watch bible  <film>
+       python -m consistency.watch scene  <film> <SCENE>
+       python -m consistency.watch shot   <film> <SCENE> <SHOT>
+       python -m consistency.watch joins  <film> <SCENE>
+       python -m consistency.watch frame  <film> <image-or-clip> [CHAR ...]     who is in this picture, by the bible
+       python -m consistency.watch films  <videos-folder>
+"""
+import json, pathlib, sys
+import numpy as np
+from .bible import Bible, BibleError
+
+
+def _j(o):
+    print("JSON:" + json.dumps(o, ensure_ascii=False, default=str))
+    return o
+
+
+def bible(film):
+    b = Bible(film); probs, acts = [], []
+    try:
+        lock = b.verify(); locked = True
+    except BibleError as e:
+        lock = None; locked = False; probs.append(str(e)); acts.append("python -m consistency.bible <film> build, look at bible/sheets/*.jpg, then lock")
+    chars = {}
+    for cid, c in b.chars.items():
+        st = b.state["chars"].get(cid, {})
+        failed = [f"{g}:{k}" for g in ("views", "costumes") for k, v in st.get(g, {}).items() if v.get("failed")]
+        chars[cid] = {"name": c.get("name"), "look": c.get("look"), "views": {k: v.get("score") for k, v in st.get("views", {}).items()},
+                      "costumes": {k: {"score": v.get("score"), "cutout": bool(v.get("key")) and not v["key"].get("failed"), "desc": c["costumes"][k]["desc"]} for k, v in st.get("costumes", {}).items() if k in c.get("costumes", {})},
+                      "failed_masters": failed, "sheet": str(b.D / "sheets" / f"{cid}.jpg")}
+        if [f for f in failed if f.startswith("costumes")]:
+            probs.append(f"{cid}: costume master failed identity: {failed}")
+    return {"what": "bible", "ok": locked and not probs, "film": str(b.P), "locked": locked, "approved_by": (lock or {}).get("approved_by"),
+            "summary": f"{len(chars)} characters, {len(b.spec.get('locations', {}))} locations, " + ("locked" if locked else "NOT locked") + (", approved by " + str(lock.get("approved_by")) if lock and lock.get("approved_by") else ", not yet approved by a person"),
+            "characters": chars, "locations": {k: sorted(v) for k, v in b.state.get("locs", {}).items()}, "look_alikes": b.state.get("impostor_max", {}),
+            "thresholds": {k: b.T[k] for k in ("still_id", "id_close", "id_medium", "id_action", "id_floor", "id_margin", "takes")},
+            "problems": probs, "next_actions": acts, "look_at": [str(b.D / "sheets" / f"{c}.jpg") for c in b.chars]}
+
+
+def shot(film, scene_id, shot_id, scene=None):
+    from .scene import Scene
+    sc = scene or Scene(film, scene_id); sh = sc.shot(shot_id); take, rec = sc.accepted(shot_id); probs, acts = [], []
+    stills = {}
+    for key in ("still", "end_still"):
+        if sh.get(key):
+            ok, why = sc.still_ok(sh[key]); m = sc.still_meta(sh[key]) or {}
+            stills[key] = {"name": sh[key], "ok": ok, "why": why, "identity": m.get("ids"), "flags": m.get("flags"), "file": str(sc.still_path(sh[key]))}
+            if not ok:
+                probs.append(f"{key} {sh[key]}: {why or 'not built'}; " + "; ".join(m.get("fails", [])))
+                acts.append(f"python -m consistency.stills <film> {sc.id} {sh[key]}  (if it keeps failing, change the recipe: use compose for faces, or lower the ask)")
+    status = (rec or {}).get("status", "not rendered"); qc = (rec or {}).get("qc", {})
+    if status == "blocked":
+        probs.append(f"blocked: {rec.get('why')}"); fails = sorted({f for t in rec.get("takes", []) for f in (t.get("fails") or [])})
+        acts.append("no take passed. Read the fails, then change the DIRECTION (prompt, expression, move), not the bar: " + " | ".join(fails[:4]))
+    elif status == "rejected":
+        probs.append(rec.get("why", "rejected in review")); acts.append(f"python -m consistency.takes <film> {sc.id} {shot_id}")
+    elif status in ("not rendered", "stale"):
+        acts.append(f"python -m consistency.takes <film> {sc.id} {shot_id}")
+    if qc.get("flags"):
+        probs.append("flags to clear in review: " + "; ".join(qc["flags"]))
+    return {"what": "shot", "ok": status == "accepted" and not qc.get("flags"), "shot": shot_id, "kind": sh.get("kind", "beat"), "status": status,
+            "summary": f"{shot_id} {status}" + (f", identity {', '.join(c + ' ' + str(v.get('p20')) + '/' + str(v.get('need')) for c, v in qc.get('ids', {}).items() if 'p20' in v)}" if qc else ""),
+            "take": str(take) if take else None, "cast": {c: dict(v, costume=sc.cast.get(c)) for c, v in sc.shot_chars(sh).items()}, "stills": stills,
+            "identity": qc.get("ids"), "motion": qc.get("motion"), "hands": {k: v for k, v in (qc.get("hands") or {}).items() if k != "unexplained_skin"},
+            "words": {"expected": sh.get("line"), "heard": qc.get("heard"), "match": qc.get("words")} if sh.get("line") else None,
+            "takes_tried": [{"clip": t.get("clip"), "ok": t.get("ok"), "fails": t.get("fails"), "flags": t.get("flags")} for t in (rec or {}).get("takes", [])],
+            "must_see": sh.get("must_see", []), "problems": probs, "next_actions": acts,
+            "look_at": [str(sc.D / "sheets" / f"{shot_id}_take.jpg")] if take else [v["file"] for v in stills.values()]}
+
+
+def joins(film, scene_id, scene=None):
+    from .scene import Scene
+    from . import cuts
+    sc = scene or Scene(film, scene_id); cp = sc.D / "qc" / "cuts.json"; meas = json.loads(cp.read_text()) if cp.exists() else None
+    js = cuts.judge(sc, meas); bad = [j for j in js if j["verdict"] == "bad"]; chk = [j for j in js if j["verdict"] == "check"]
+    acts = []
+    for j in bad:
+        for f in j.get("fix", []):
+            if isinstance(f, dict) and f.get("op") == "bridge": acts.append(f"add_bridge(after={j['a']}, before={j['b']}, prompt=<the action between them>)")
+            elif isinstance(f, dict) and f.get("op") == "chain": acts.append(f"chain_shot(shot={j['b']}, after={j['a']})")
+            else: acts.append(f"{j['a']}>{j['b']}: {f if isinstance(f, str) else f.get('note')}")
+    for j in chk:
+        acts.append(f"{j['a']}>{j['b']}: declare state_out/state_in, shot_size and angle on both shots, or open the scene sheet and look at the join strip")
+    return {"what": "joins", "ok": not bad and not chk, "summary": f"{len(js)} joins: {sum(1 for j in js if j['verdict'] == 'ok')} ok, {len(bad)} bad, {len(chk)} to check",
+            "policy": cuts.POLICY, "joins": js, "measured": meas, "problems": [f"{j['a']}>{j['b']}: {j['type']}: {j['why']}" for j in bad], "next_actions": acts,
+            "look_at": [str(sc.D / "sheets" / f"{sc.id}_scene.jpg")]}
+
+
+def scene(film, scene_id):
+    from .scene import Scene
+    from .review import gate
+    sc = Scene(film, scene_id); shots = [shot(film, scene_id, s["id"], sc) for s in sc.shots]; jn = joins(film, scene_id, sc)
+    ok, gp = gate(sc); probs = [f"{s['shot']}: {p}" for s in shots for p in s["problems"]] + jn["problems"]
+    acts = []
+    for s in shots: acts += s["next_actions"]
+    acts += jn["next_actions"]
+    if not acts and not ok: acts.append(f"python -m consistency.review <film> {sc.id} sheet, look at it, then record verdicts (all seven checks per shot)")
+    if ok: acts.append(f"python -m consistency.assemble <film> {sc.id}")
+    return {"what": "scene", "ok": ok, "scene": sc.id, "title": sc.spec.get("title"), "cast": sc.cast, "location": sc.spec.get("location"),
+            "summary": f"{sum(1 for s in shots if s['status'] == 'accepted')}/{len(shots)} shots accepted; {jn['summary']}; gate {'OPEN' if ok else 'closed'}",
+            "gate": {"open": ok, "problems": gp}, "shots": [{k: s[k] for k in ("shot", "kind", "status", "summary", "identity", "problems")} for s in shots], "joins": jn["joins"],
+            "problems": probs, "next_actions": list(dict.fromkeys(acts)), "look_at": [str(sc.D / "sheets" / f"{sc.id}_scene.jpg")],
+            "final": sorted(str(p) for p in (sc.D / "final").glob("*.mp4"))}
+
+
+def frame(film, path, expect=()):
+    """Ad-hoc check of any image or clip: which bible characters are in it and how well they match."""
+    from . import faces, hands
+    from .shotqc import read_frames
+    b = Bible(film); g = b.gallery(); p = pathlib.Path(path)
+    frs = read_frames(p)[::12] if p.suffix.lower() in (".mp4", ".mov") else [faces.read(p)]
+    seen = {}
+    for fr in frs:
+        for f in faces.detect(fr):
+            cid, sim, allsc = g.best(f["emb"])
+            if sim >= 0.3: seen.setdefault(cid, []).append(sim)
+            else: seen.setdefault("unknown", []).append(sim)
+    chars = {c: {"frames": len(v), "identity_min": round(float(np.min(v)), 3), "identity_mean": round(float(np.mean(v)), 3)} for c, v in seen.items()}
+    probs = [f"{c} expected but not recognised" for c in expect if c not in chars] + [f"{c}: identity {v['identity_min']} is under the still bar {b.T['still_id']}" for c, v in chars.items() if c != "unknown" and v["identity_min"] < b.T["still_id"]]
+    if "unknown" in chars: probs.append(f"{chars['unknown']['frames']} face(s) match no bible character (best similarity {chars['unknown']['identity_mean']})")
+    return {"what": "frame", "ok": not probs, "file": str(p), "frames_checked": len(frs), "characters": chars, "summary": ", ".join(f"{c} {v['identity_mean']}" for c, v in chars.items()) or "no faces found",
+            "problems": probs, "next_actions": ["rebuild with recipe compose from the character's master" ] if probs else [], "look_at": [str(p)]}
+
+
+def films(root):
+    out = []
+    for d in sorted(pathlib.Path(root).expanduser().iterdir()):
+        if (d / "bible" / "bible.json").exists():
+            out.append({"film": str(d), "name": d.name, "scenes": sorted(p.stem for p in (d / "scenes").glob("*.json")) if (d / "scenes").exists() else [], "bible_locked": (d / "bible" / "bible.lock.json").exists()})
+        elif (d / "shots.json").exists():
+            out.append({"film": str(d), "name": d.name, "old_format": True, "note": "no bible yet: write bible/bible.json, then scenes"})
+    return {"what": "films", "ok": True, "films": out, "summary": f"{len(out)} film folders", "problems": [], "next_actions": []}
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if len(a) < 2:
+        print(__doc__); sys.exit(2)
+    try:
+        r = {"bible": lambda: bible(a[1]), "scene": lambda: scene(a[1], a[2]), "shot": lambda: shot(a[1], a[2], a[3]), "joins": lambda: joins(a[1], a[2]),
+             "frame": lambda: frame(a[1], a[2], a[3:]), "films": lambda: films(a[1])}[a[0]]()
+    except Exception as e:
+        r = {"what": a[0], "ok": False, "summary": f"{type(e).__name__}: {e}", "problems": [str(e)], "next_actions": []}
+    _j(r)

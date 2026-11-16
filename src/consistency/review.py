@@ -5,17 +5,19 @@ usage:
   python -m consistency.review <project> <SCENE> record --by NAME --verdicts verdicts.json
   python -m consistency.review <project> <SCENE> gate [--final]        exit 0 only if the scene may be edited
 verdicts.json: {"SHOT": {"verdict": "pass"|"fail", "identity": true, "hands": true, "costume": true, "props": true,
-                         "location": true, "motion": true, "notes": "..."}}
+                         "location": true, "motion": true, "continuity": true, "cut_ok": "why the join INTO this shot is fine
+                         (needed when the cut report warned about it)", "notes": "..."}}
 A "fail" verdict rejects that take for good: the runner will render new takes and never reuse it.
 The gate needs, for every shot: an accepted take whose file has not changed, a "pass" verdict given for exactly that
-take with all six checks true, and no open flag. --final additionally needs the bible approved by a person.
+take with all seven checks true (continuity = the action carries across the joins on both sides), every warned join
+answered, and no open flag. --final additionally needs the bible approved by a person.
 """
 import json, sys, time
 from .bible import BibleError, sha
 from .scene import Scene
-from . import sheets
+from . import sheets, cuts
 
-CHECKS = ("identity", "hands", "costume", "props", "location", "motion")
+CHECKS = ("identity", "hands", "costume", "props", "location", "motion", "continuity")
 
 
 def record(scene, by, verdicts):
@@ -70,6 +72,17 @@ def gate(scene, final=False):
             problems.append(f"{sid}: review did not confirm {missing}")
         if sid in flags:
             problems.append(f"{sid}: open flag: {flags[sid]['why']}")
+    # joins: anything the cut report warned about needs the reviewer's written answer on the shot it leads into
+    cp = scene.D / "qc" / "cuts.json"
+    if not cp.exists():
+        problems.append("joins not measured yet: run `review sheet` (it writes qc/cuts.json)")
+    else:
+        for r in json.loads(cp.read_text()):
+            if r.get("class") == "missing":
+                continue
+            v = rev["shots"].get(r["b"], {})
+            if r.get("warn") and not str(v.get("cut_ok", "")).strip():
+                problems.append(f"join {r['a']} > {r['b']} ({r['class']}): {r['warn'][0]} -> not answered in the review (cut_ok)")
     return (not problems), problems
 
 
@@ -78,6 +91,7 @@ def main(argv):
         print(__doc__); return 2
     scene = Scene(argv[0], argv[1]); cmd = argv[2]
     if cmd == "sheet":
+        cuts.report(scene)
         print(sheets.scene_sheet(scene))
         for s in scene.shots:
             sheets.shot_sheet(scene, s)
