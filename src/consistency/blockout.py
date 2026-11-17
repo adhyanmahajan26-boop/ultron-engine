@@ -17,8 +17,8 @@ usage: python -m consistency.blockout <film> build
        python -m consistency.blockout <film> plate <ROOM> [view] [--dry] [--open FRONT_DOOR=85]
        python -m consistency.blockout <film> shot <SCENE> <SHOT> [--dry]        -> prints the "control" path for the shot
        python -m consistency.blockout <film> layout <NAME> <blocking.json> [--frames 121] [--dry]   the same from a file
-       python -m consistency.blockout <film> replate <ROOM> [view] [--variant night] [--tries 2]
-       python -m consistency.blockout <film> adopt <ROOM> [view] [--variant night]
+       python -m consistency.blockout <film> replate <ROOM> [view] [--tries 2] [--look text|plate] [--style-from loc:ID]
+       python -m consistency.blockout <film> adopt <ROOM> [view] [--force] [--no-variants]
        python -m consistency.blockout <film> status
 A shot's blocking, in the scene file (metres in the room: x from its left wall, y from the wall behind the front camera):
   "blocking": {"room": "BEDROOM",
@@ -142,21 +142,40 @@ WORDS = {"door": "a closed door", "arch": "an open archway", "glass": "a glazed 
          "desk": "a desk", "chair": "a chair", "counter": "a counter", "tv_unit": "a low TV unit", "box": "a box"}
 
 
+def _plan_room(film, room):
+    plan = scale.load_plan(film) or {}
+    for sv in plan.get("sets", {}).values():
+        if room in sv.get("rooms", {}): return sv, sv["rooms"][room]
+    return {}, {}
+
+
 def in_view(film, room, view):
     """What the blockout really shows in a room view, in words, from the projection it wrote: the plate prompt names
-    exactly these things, so that nothing else (a door from the old plate, a second handle, a bench) gets drawn in."""
+    exactly these things, each with the look the plan gives it, so that nothing else (a door from an old plate, a
+    second handle, a bench) gets drawn in."""
     sp = _dir(film) / f"{room}__{view}.scale.json"
     if not sp.exists():
         return ""
+    _, r = _plan_room(film, room); looks = {o["id"]: o.get("look") for o in r.get("openings", []) + r.get("furniture", [])}
     refs = json.loads(sp.read_text()).get("frame", {}).get("refs", {}); parts = []; doors = 0
-    for rid, r in sorted(refs.items(), key=lambda kv: kv[1]["box"][0]):
-        x = (r["box"][0] + r["box"][2]) / 2; where = "far left" if x < 0.15 else "left" if x < 0.4 else "centre" if x < 0.6 else "right" if x < 0.85 else "far right"
-        parts.append(f"{WORDS.get(r.get('kind', ''), 'a ' + rid.lower().replace('_', ' '))} ({where})"); doors += r.get("kind") == "door"
+    for rid, q in sorted(refs.items(), key=lambda kv: kv[1]["box"][0]):
+        x = (q["box"][0] + q["box"][2]) / 2; where = "far left" if x < 0.15 else "left" if x < 0.4 else "centre" if x < 0.6 else "right" if x < 0.85 else "far right"
+        what = looks.get(rid) or WORDS.get(q.get("kind", ""), "a " + rid.lower().replace("_", " ")); doors += q.get("kind") == "door"
+        parts.append(f"{where}: {what}" + (", closed" if q.get("kind") == "door" and "closed" not in what else ""))
     if not parts:
         return "The view shows bare walls and floor only: no doors, no windows, no furniture."
-    handles = (f" There {'is' if doors == 1 else 'are'} exactly {doors} door{'s' if doors != 1 else ''} in view, closed, each with one lever handle where the first picture has it; no other handles, knobs or hinges anywhere." if doors
-               else " There is no door in this view: draw no door, no door frame and no door handle.")
-    return "The view holds exactly these things, from left to right: " + ", ".join(parts) + "." + handles + " Nothing else: no other doors or windows, no extra furniture, no bench, no curtains over a wall."
+    handles = (f" There {'is' if doors == 1 else 'are'} exactly {doors} door{'s' if doors != 1 else ''} in view, {'with' if doors == 1 else 'each with'} one lever handle exactly where the grey picture has it; no other door handles or door knobs anywhere." if doors
+               else " There is no room door in this view: draw no door, no door frame and no door lever.")
+    return "The view holds exactly these things: " + "; ".join(parts) + "." + handles + " Nothing else: no other doors, archways or windows, no extra furniture, no bench, no boxes, no rugs, no curtains over a bare wall."
+
+
+def look_text(film, room, variant="master"):
+    """Materials and light for a room in words, from the plan ("look" on the set and on the room). The plate is made
+    from the grey picture and these words alone: a photo of the old plate as a second picture gets its CONTENT copied
+    (its doors, its sofa, its boxes), not only its materials."""
+    sv, r = _plan_room(film, room); sl = sv.get("look", {}); mats = "; ".join(x for x in (sl.get("materials"), r.get("look")) if x)
+    light = (sl.get("light_" + variant) or r.get("light_" + variant) or sl.get("light") or "soft natural daylight, no lamps switched on") if variant != "master" else (r.get("light") or sl.get("light") or "soft natural daylight, no lamps switched on")
+    return mats, light
 
 
 def overlay(clay, photo, out):
@@ -168,49 +187,139 @@ def overlay(clay, photo, out):
     vis = b.copy(); vis[ea > 0] = (62, 255, 215); cv2.imwrite(str(out), np.hstack([a, vis]), [cv2.IMWRITE_JPEG_QUALITY, 88]); return round(score, 3)
 
 
-def replate(film, room, view="front", variant="master", tries=2, log=print):
-    """Remake a room's photo plate from the scaled blockout. -> report with the candidate path and the overlay."""
+def _room_loc(film, room):
+    """The bible location that is this room's main plate (for a new view's description and variants)."""
+    sp = pathlib.Path(film) / "bible" / "sets.json"
+    if sp.exists():
+        for sv in json.loads(sp.read_text()).values():
+            r = sv.get("rooms", {}).get(room) if isinstance(sv, dict) else None
+            if r:
+                f = r.get("views", {}).get("front", {}).get("from", "")
+                return f[4:] if f.startswith("loc:") else r.get("location")
+    return None
+
+
+def replate(film, room, view="front", variant="master", tries=2, log=print, look="text", style_from=None):
+    """Remake a room's photo plate from the scaled blockout. -> report with the candidate path and the overlay.
+    look "text" (default): the grey picture is the ONLY picture; materials and light come in words from the plan.
+    look "plate": the old plate (or --style-from loc:ID[/variant]) goes in as a second picture; it gets its contents
+    copied as well as its materials, so use it only to compare. A view with no bible location yet (a new view) is
+    made the same way; `adopt` then creates the location."""
     from . import imagegen
     from .bible import Bible
     b = Bible(film); d = _dir(film); lid = _loc_of(film, room, view); clay = d / f"{room}__{view}.png"
     if not clay.exists(): plate(film, room, view, log=log)
-    old = b.location(lid, variant); style = b.spec.get("style", ""); desc = b.spec["locations"].get(lid, {}).get("desc", ""); seen = in_view(film, room, view)
-    wording = [f"Turn the grey 3D room in the first picture into a photorealistic film still of {desc}. Keep every wall, door, door frame, window and piece of furniture exactly where it is in the first picture, at exactly the same size and shape, seen from the same camera. {seen} Take only the materials, colours, furniture style, light and mood from the second picture, never its doors, windows or layout. No people. {style}",
-               f"Photorealistic version of the grey blockout in the first picture: the same room geometry, the same door and furniture sizes and positions, the same camera. {seen} Materials, colours, light and time of day as in the second picture ({desc}), but none of its doors, windows or layout. No people. {style}"]
+    is_new = lid not in b.spec.get("locations", {}); _, r = _plan_room(film, room); pv = r.get("views", {}).get(view, {})
+    if is_new and variant != "master":
+        raise ValueError(f"{lid} is a new location: replate and adopt its master first; its {variant} variant is then made from that master by adopt")
+    style = b.spec.get("style", ""); seen = in_view(film, room, view); mats, light = look_text(film, room, variant)
+    desc = pv.get("desc") or (b.spec["locations"][lid].get("desc", "") if not is_new else "") or f"{r.get('name', room.lower())}, {view} view"
+    name = r.get("name") or desc.split(":")[0]
+    old = None
+    if look == "plate":
+        if style_from:
+            sl, _, svr = style_from.replace("loc:", "").partition("/"); old = b.location(sl, svr or variant)
+        elif not is_new: old = b.location(lid, variant)
+        else:
+            rl = _room_loc(film, room)
+            if not rl: raise ValueError(f"{lid} has no plate of its own and the room has no other plate: use --look text, or --style-from loc:ID")
+            old = b.location(rl, variant)
+    if look == "text" and not mats:
+        raise ValueError(f"the plan says nothing about materials: add \"look\": {{\"materials\": \"...\", \"light\": \"...\"}} to the set and \"look\": \"...\" to room {room} in bible/plan.json (docs/SCALE.md), or use --look plate")
+    keep = ("Keep the exact geometry of the grey picture: every wall, corner, ceiling line, door, door frame, door handle, window and piece of furniture stays exactly where it is, "
+            "at exactly the same size and shape, seen from the same camera. Do not add, remove or move anything.")
+    if look == "text":
+        refs = [clay]
+        wording = [f"Turn this grey 3D model of a room into a photorealistic film still of {name}. {keep} {seen} Materials: {mats}. Light: {light}. No people. {style}",
+                   f"A real photograph of the room this grey 3D model shows ({name}). {keep} {seen} Surfaces and colours: {mats}. Lighting: {light}. No people, no added objects. {style}"]
+    else:
+        refs = [clay, old]
+        wording = [f"Turn the grey 3D room in the first picture into a photorealistic film still of {name}. {keep} {seen} Take only the materials, colours, light and mood from the second picture, never its doors, windows, furniture or layout. No people. {style}",
+                   f"Photorealistic version of the grey blockout in the first picture ({name}). {keep} {seen} Materials, colours, light and time of day as in the second picture, but none of its doors, windows, furniture or layout. No people. {style}"]
     best = None
     for t in range(max(1, min(tries, len(wording)))):
-        cand = d / f"{lid}__{variant}.cand{t}.png"; imagegen.edit([clay, old], wording[t].strip(), cand, log=lambda *_: None)
+        cand = d / f"{lid}__{variant}.cand{t}.png"; imagegen.edit(refs, wording[t].strip(), cand, log=lambda *_: None)
         sc_ = overlay(clay, cand, d / f"{lid}__{variant}.cand{t}.overlay.jpg")
         if best is None or sc_ > best[0]: best = (sc_, cand, t)
     out = d / f"{lid}__{variant}.png"; shutil.copy(best[1], out); shutil.copy(d / f"{lid}__{variant}.cand{best[2]}.overlay.jpg", d / f"{lid}__{variant}.overlay.jpg")
     for c in d.glob(f"{lid}__{variant}.cand*"): c.unlink()
     probs = [f"the plate follows only {best[0] * 100:.0f}% of the blockout's lines (0.70 is a fair match): do not adopt it; run replate again"] if best[0] < 0.7 else []
-    rep = {"room": room, "view": view, "location": lid, "variant": variant, "candidate": str(out), "overlay": str(d / f"{lid}__{variant}.overlay.jpg"), "geometry_match": best[0], "ok": not probs, "problems": probs,
-           "in_view": seen, "old_plate": str(old), "look_for": "count the doors and the handles against the grey picture; a door, handle, bench or window the grey picture does not have is a reject",
+    rep = {"room": room, "view": view, "location": lid, "new_location": is_new, "variant": variant, "look": look, "candidate": str(out), "overlay": str(d / f"{lid}__{variant}.overlay.jpg"),
+           "geometry_match": best[0], "ok": not probs, "problems": probs, "prompt": wording[best[2]].strip(), "in_view": seen, "desc": desc, "old_plate": str(old) if old else None,
+           "look_for": "count the doors, handles and furniture against the grey picture; a door, archway, handle, bench, box or window the grey picture does not have is a reject",
            "next": f"look at the overlay; if the room is right: python -m consistency.blockout {film} adopt {room} {view} --variant {variant}"}
     (d / f"{lid}__{variant}.replate.json").write_text(json.dumps(rep, indent=1))
     log("JSON:" + json.dumps(rep)); return rep
 
 
-def adopt(film, room, view="front", variant="master", log=print, force=False):
-    """Make an approved candidate the location master. The old plate is kept in blockouts/scaled/replaced/. The bible
-    lock must then be renewed (`bible lock --by NAME`) and every still built on the old plate rebuilt."""
-    from .bible import Bible
-    b = Bible(film); d = _dir(film); lid = _loc_of(film, room, view); cand = d / f"{lid}__{variant}.png"
+KEEP_SAME = "Keep the exact same room: every wall, door, door frame, door handle, window and piece of furniture in exactly the same places, same camera angle. Add nothing. "
+
+
+def _variant_prompt(prompt):
+    """A variant made from a blockout plate keeps the room as it is: the old prompts list things the old plate had
+    (boxes, a half-open door), which would be painted back in. Only the part that says what changes is kept."""
+    k = prompt.find("Change only"); return (KEEP_SAME + prompt[k:]) if k >= 0 else (KEEP_SAME + prompt)
+
+
+def adopt(film, room, view="front", variant="master", log=print, force=False, variants=True):
+    """Make an approved candidate the location master. For a location the bible has, the old plate is kept in
+    blockouts/scaled/replaced/. For a new view the location is created in the bible (bible.json, refs/, the room's
+    view in sets.json). With `variants` (default) the location's other versions (night ...) are then remade FROM the
+    new master by the bible's own variant edits, so day and night share one geometry. The bible and set locks must
+    then be renewed by a person (`bible lock --by NAME`, `sets lock --by NAME`) and the stills on the plate rebuilt."""
+    import time
+    from .bible import Bible, sha
+    P = pathlib.Path(film).resolve(); b = Bible(film); d = _dir(film); lid = _loc_of(film, room, view); cand = d / f"{lid}__{variant}.png"
     if not cand.exists():
         raise ValueError(f"no candidate {cand.name}: run replate first")
-    rp = d / f"{lid}__{variant}.replate.json"; gm = json.loads(rp.read_text()).get("geometry_match", 1.0) if rp.exists() else 1.0
+    rp = d / f"{lid}__{variant}.replate.json"; rr = json.loads(rp.read_text()) if rp.exists() else {}; gm = rr.get("geometry_match", 1.0)
     if gm < 0.6 and not force:
         raise ValueError(f"this candidate follows only {gm * 100:.0f}% of the blockout's lines: replate again (or adopt with --force if a person has decided it is right)")
-    old = b.location(lid, variant); keep = d / "replaced"; keep.mkdir(exist_ok=True)
-    kept = keep / f"{lid}__{variant}.png"
-    if kept.exists(): kept = keep / f"{lid}__{variant}.{int(os.path.getmtime(old))}.png"      # never write over an earlier original
-    shutil.copy(old, kept); shutil.copy(cand, old)
-    from .bible import sha
-    import time
-    ad = scale.adopted(film); ad[f"{lid}/{variant}"] = {"room": room, "view": view, "sha": sha(old), "at": time.time()}; (d / "adopted.json").write_text(json.dumps(ad, indent=1))
-    rep = {"location": lid, "variant": variant, "master": str(old), "old_kept": str(kept),
-           "next": ["python -m consistency.bible <film> lock --by NAME   (the master changed, so the lock must be renewed)", "rebuild the scene stills that use this plate (stills --force) and re-shoot their shots"]}
+    bj = P / "bible" / "bible.json"; spec = json.loads(bj.read_text()); is_new = lid not in spec.get("locations", {}); keep = d / "replaced"; keep.mkdir(exist_ok=True); kept = []; at = time.time()
+    if is_new:
+        if variant != "master":
+            raise ValueError(f"{lid} is not in the bible yet: adopt its master first")
+        src = spec["locations"].get(_room_loc(film, room) or "", {}); seed = P / "refs" / f"{lid}.png"; seed.parent.mkdir(exist_ok=True); shutil.copy(cand, seed)
+        spec.setdefault("locations", {})[lid] = {"desc": rr.get("desc") or f"{room.lower()}, {view} view", "seed": f"refs/{lid}.png", "from_blockout": {"room": room, "view": view},
+                                                 "variants": {v: {"prompt": _variant_prompt(vs["prompt"])} for v, vs in src.get("variants", {}).items()} if variants else {}}
+        bj.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
+        sp = P / "bible" / "sets.json"
+        if sp.exists():      # the room gets the new view, so the set knows which plate shows it
+            sets = json.loads(sp.read_text())
+            for sv in sets.values():
+                if isinstance(sv, dict) and room in sv.get("rooms", {}):
+                    _, r = _plan_room(film, room); sv["rooms"][room].setdefault("views", {})[view] = {"from": f"loc:{lid}", "facing": r.get("views", {}).get(view, {}).get("why", "")}
+            sp.write_text(json.dumps(sets, indent=1, ensure_ascii=False))
+    else:
+        old = b.location(lid, variant); k = keep / f"{lid}__{variant}.png"
+        if k.exists(): k = keep / f"{lid}__{variant}.{int(os.path.getmtime(old))}.png"      # never write over an earlier original
+        shutil.copy(old, k); kept.append(str(k)); shutil.copy(cand, old)
+        if variant == "master" and variants:      # its other versions were made from the old master: set them aside so they are made again from the new one
+            st = json.loads((P / "bible" / "state.json").read_text()) if (P / "bible" / "state.json").exists() else {"locs": {}}
+            for v, vs in spec["locations"][lid].get("variants", {}).items():
+                vp = P / "bible" / "masters" / "_loc" / lid / f"{v}.png"
+                if vp.exists():
+                    k = keep / f"{lid}__{v}.png"
+                    if k.exists(): k = keep / f"{lid}__{v}.{int(os.path.getmtime(vp))}.png"
+                    shutil.move(str(vp), str(k)); kept.append(str(k))
+                st.get("locs", {}).get(lid, {}).pop(v, None)
+                if "Keep the exact same room: every wall" not in vs["prompt"]:
+                    vs["prompt_before_blockout"] = vs["prompt"]; vs["prompt"] = _variant_prompt(vs["prompt"])
+            (P / "bible" / "state.json").write_text(json.dumps(st)); bj.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
+    made = []
+    if variant == "master":
+        b = Bible(film); before = {p.name for p in (b.M / "_loc" / lid).glob("*.png")} if (b.M / "_loc" / lid).exists() else set()
+        b.build_locations(log)      # a new master from its seed; every missing variant as an edit of the master
+        made = sorted(p.name for p in (b.M / "_loc" / lid).glob("*.png") if p.name not in before)
+    master = Bible(film).location(lid, variant)
+    ad = scale.adopted(film); ad[f"{lid}/{variant}"] = {"room": room, "view": view, "sha": sha(master), "at": at}; (d / "adopted.json").write_text(json.dumps(ad, indent=1))
+    rep = {"location": lid, "new_location": is_new, "variant": variant, "master": str(master), "made": made, "old_kept": kept,
+           "look_at": [str(p) for p in sorted((Bible(film).M / "_loc" / lid).glob("*.png"))],
+           "next": [f"look at every picture under look_at (a variant is a new picture: count its doors and handles too)",
+                    f"python -m consistency.bible {film} lock --by NAME   (masters changed: nothing renders on this film until the lock is renewed; a person's approval is recorded separately)",
+                    f"python -m consistency.sets {film} lock --by NAME   (only when a new view was added)" if is_new else "",
+                    "rebuild the scene stills that use this plate (stills --force) and re-shoot their shots"]}
+    rep["next"] = [x for x in rep["next"] if x]
     log("JSON:" + json.dumps(rep)); return rep
 
 
@@ -229,14 +338,14 @@ if __name__ == "__main__":
     if len(a) < 2:
         print(__doc__); sys.exit(2)
     opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
-    pos = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in ("--variant", "--tries", "--frames", "--open")]
+    pos = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in ("--variant", "--tries", "--frames", "--open", "--look", "--style-from")]
     try:
         if a[1] == "build": r = build(a[0]); sys.exit(0 if r["ok"] else 1)
         elif a[1] == "plate": plate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", "--dry" in a, doors={k: float(v) for k, v in (x.split("=") for x in opt("--open", "").split(",") if "=" in x)})
         elif a[1] == "shot": shot(a[0], pos[0], pos[1], "--dry" in a)
         elif a[1] == "layout": layout(a[0], pos[0], pos[1], opt("--frames", 121), "--dry" in a)
-        elif a[1] == "replate": replate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), int(opt("--tries", 2)))
-        elif a[1] == "adopt": adopt(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), force="--force" in a)
+        elif a[1] == "replate": replate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), int(opt("--tries", 2)), look=opt("--look", "text"), style_from=opt("--style-from"))
+        elif a[1] == "adopt": adopt(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), force="--force" in a, variants="--no-variants" not in a)
         elif a[1] == "status": print("JSON:" + json.dumps(status(a[0])))
         else: print(__doc__); sys.exit(2)
     except ValueError as e:

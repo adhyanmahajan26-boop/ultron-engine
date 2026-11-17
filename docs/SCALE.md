@@ -139,3 +139,31 @@ The picture models copy whatever the grey picture shows, and invent whatever it 
   and tells the model to take only materials and light from the old plate, never its doors or layout.
 - `replate` marks a candidate that follows under 70% of the blockout's lines as a problem, and `adopt` refuses one
   under 60% unless `--force`. The number is rough: always count doors and handles against the grey picture by eye.
+
+## Plates come from the grey picture and words, never from an old photo (17 Nov 2026)
+
+Tried and rejected: giving the image model the grey still plus the old plate "for materials". It copies the old
+plate's CONTENT too: a second archway, the front door at the edge of the frame, a second sofa, the moving boxes, a
+bench at the foot of the bed. So `replate` now sends the grey still as the only picture. Materials and light come in
+words from the plan:
+```json
+"sets": {"FLAT1104": {"look": {"materials": "walls and ceilings painted warm off-white, white skirting boards",
+                                "light": "soft hazy daylight through the windows, no lamps on"},
+  "rooms": {"LIVING": {"name": "the living room of flat 1104", "look": "floor of large pale beige polished tiles",
+     "openings": [{"id": "FRONT_DOOR", "...": "...", "look": "a dark brown panelled wooden front door with a steel lever handle"}],
+     "furniture": [{"id": "SOFA", "...": "...", "look": "a grey fabric two-seat sofa wrapped in clear plastic sheeting"}],
+     "views": {"door": {"cam": [0.7, 5.3], "look": [5.0, 2.4, 1.15], "desc": "the living room seen toward the front door"}}}}}}
+```
+The prompt is built from these: the room's `name`, the `in_view` list (each thing with its own `look`, left to
+right), the set's materials plus the room's `look`, and the light. One set of words for the whole flat is also what
+keeps the walls and floors the same from room to room. `--look plate` (with `--style-from loc:ID` for a view that has
+no plate) still sends an old plate as a second picture, for comparison only.
+
+A view the bible does not know (a new camera position in a room) is replated the same way. `adopt` then creates the
+location: the candidate becomes `refs/<LOC>.png` and the master, the entry goes into `bible.json` (variants copied
+from the room's main location), and the room gets the view in `sets.json`. For any adopted master the other versions
+(night ...) are remade from it by the bible's own variant edits, with the variant prompt cut down to "keep the exact
+same room ... change only <the light>": the old variant prompts list things the old plate had (boxes, a half-open
+door) and would paint them back. Old masters and variants are kept in `blockouts/scaled/replaced/`.
+After any adopt the bible lock no longer matches (and the set lock, for a new view): nothing renders on the film
+until `bible lock --by NAME` is run again. That lock is provisional; a person's approval is recorded separately.
