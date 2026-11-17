@@ -118,6 +118,24 @@ def track_assign(dets, gallery, chars, prev):
     return got
 
 
+def fix_image(img, gallery, cid, model="hyperswap", detail=0.8, detail_scale=40.0):
+    """The master face put back onto the one person in a single picture (a full-length master whose face the edit
+    redrew). The largest face is taken to be that person. -> (picture, True when a face was found and swapped)"""
+    dets = detect_kps(img)
+    if not dets or cid not in gallery.mean:
+        return img, False
+    f = max(dets, key=lambda q: q["box"][2] - q["box"][0])
+    return fix_frame(img.copy(), {cid: f}, {cid: source_vec(gallery, cid, model)}, model, detail, detail_scale), True
+
+
+def glint_image(img, gmean):
+    """The second, independent identity score (glintr100) of the largest face in a picture, or None."""
+    if not (cfg.FACEFIX / "glintr100.onnx").exists():
+        return None
+    dets = detect_kps(img)
+    return float(_glint(img, max(dets, key=lambda q: q["box"][2] - q["box"][0])["kps"]) @ gmean) if dets else None
+
+
 def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0):
     from .heavy import heavy
     with heavy("cpu", log):      # every core for half a minute: it queues behind renders, never beside them

@@ -16,9 +16,12 @@ Project layout (inside a film folder):
   bible/bible.lock.json     sha256 of every master; scene work refuses to run if anything changed after the lock
 
 usage: python -m consistency.bible <project> build [CHAR ...] | sheets | lock [--by NAME] | approve --by NAME | verify | status
-       python -m consistency.bible <project> bodies [CHAR ...] [--costume day] [--force]
-           full-length standing masters, front and back, per costume (body_<costume>.png, body_<costume>_back.png and
-           their cut-outs): what a whole person is placed from in a still. Each costume needs "legs" in bible.json.
+       python -m consistency.bible <project> bodies [CHAR ...] [--costume day] [--force] [--no-facefix]
+           full-length standing pictures, front and back, per costume: what a whole person is placed from in a still.
+           Each costume needs "legs" in bible.json. They are made in bible/pending/<CHAR>/ (with every candidate) and do
+           not touch the lock; the character sheet shows them as WAITING.
+       python -m consistency.bible <project> accept-bodies [CHAR ...] [--costume day]
+           after a person approved them: they become masters (then renew the lock).
 """
 import hashlib, json, pathlib, shutil, sys, time
 import numpy as np, cv2
@@ -230,13 +233,25 @@ class Bible:
         p = self.M / cid / f"body_{costume}{'_back' if back else ''}.rgba.png"
         return p if p.exists() else None
 
-    def build_bodies(self, cid, log=print, force=False, costumes=None):
+    def build_bodies(self, cid, log=print, force=False, costumes=None, facefix=True):
         """Full-length standing masters, front and back, for every costume: what a whole person is placed from when a
-        shot shows more than head and shoulders. The front is an edit of the costume's key master (so the face stays
-        the master's); the back is an edit of that front (so the clothes stay the same). They do not go into the
-        identity gallery. Each costume must say what is worn below the waist: "legs" in bible.json."""
-        c = self.chars[cid]; st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); bodies = st.setdefault("bodies", {})
+        shot shows more than head and shoulders. The front is an edit of the costume's key master; the back is an edit
+        of that front (so the clothes stay the same). Extending a head-and-shoulders master to full length makes the
+        edit model redraw the face (measured 17 Nov 2026: 0.04 to 0.35 against the seed), so the master face is put
+        back onto every front candidate (face swap from the gallery, detail carried over) before it is judged, and it
+        is judged by two networks: the gallery's own and an independent one. Every candidate is kept on disk as
+        body_<costume>[_back].cand<N>.png so a person can see what was rejected. They do not go into the identity
+        gallery. Each costume must say what is worn below the waist: "legs" in bible.json."""
+        c = self.chars[cid]; st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); bodies = st.setdefault("bodies_pending", {})
         seed_emb = faces.detect(faces.read(self.seed(cid)))[0]["emb"]; style = self.spec.get("style", ""); need = self.T.get("body_id", 0.42)
+        pend = self.D / "pending" / cid; pend.mkdir(parents=True, exist_ok=True)      # NOT under masters/: an unapproved picture must never touch the lock
+        ff = gal = gmean = None
+        if facefix:
+            try:
+                from . import facefix as ff
+                gal = self.gallery(); gmean = ff.glint_gallery(self.gallery_images(cid)) if (cfg.FACEFIX / "glintr100.onnx").exists() else None
+            except Exception as e:
+                log(f"[bible] {cid}: the face swap is not available ({type(e).__name__}: {e}); candidates are judged as the edit made them"); ff = None
         for cos, cs in c.get("costumes", {}).items():
             if costumes and cos not in costumes: continue
             if st.get("costumes", {}).get(cos, {}).get("failed"): continue
@@ -245,40 +260,79 @@ class Bible:
                 raise BibleError(f"{cid}/{cos}: no key master yet (bible build first)")
             if not cs.get("legs"):
                 raise BibleError(f"{cid}/{cos}: the costume says nothing below the waist. Add \"legs\" to it in bible/bible.json, for example \"legs\": \"dark blue jeans and brown leather sandals\" (what is worn on the legs and the feet)")
+            worn = f"{cs['desc']}, {cs['legs']}"
+            neck = "" if any(w_ in worn.lower() for w_ in ("necklace", "chain", "pendant", "mangalsutra", "scarf", "dupatta", "tie")) else " Nothing is worn at the neck: no necklace, no chain, no pendant, bare neck."
+            never = " ".join(x for x in (self.spec.get("never"), c.get("never"), cs.get("never")) if x)      # film, character or costume wide "never" text
             rec = bodies.setdefault(cos, {})
             for view in ("front", "back"):
-                out = self.M / cid / f"body_{cos}{'_back' if view == 'back' else ''}.png"; rgba = out.with_suffix(".rgba.png")
-                if out.exists() and rgba.exists() and rec.get(view) and not rec[view].get("failed") and not force:
-                    continue
-                src = kp if view == "front" else self.M / cid / f"body_{cos}.png"
+                out = pend / f"body_{cos}{'_back' if view == 'back' else ''}.png"; rgba = out.with_suffix(".rgba.png"); live = self.M / cid / out.name
+                if not force and (live.exists() or (out.exists() and rgba.exists() and rec.get(view) and not rec[view].get("failed"))):
+                    continue      # already accepted, or already waiting for a person
+                src = kp if view == "front" else (out.with_name(f"body_{cos}.png") if out.with_name(f"body_{cos}.png").exists() else self.M / cid / f"body_{cos}.png")
                 if not src.exists():
                     rec[view] = {"failed": True, "why": "the front body failed, so there is nothing to turn round"}; continue
+                for old in out.parent.glob(f"{out.stem}.cand*.png"): old.unlink()
                 keep = c["keep"] if view == "front" else f"Keep {c['pos']} exact same hair, build, skin tone and clothes."
-                base = (f"{keep} The same {c['who'].replace('the ', '')}, the same clothes. Show {c['pos']} whole body, full length, {self.BODY[view]}. Wearing {cs['desc']}, {cs['legs']}. "
+                base = (f"{keep} The same {c['who'].replace('the ', '')}, the same clothes. Show {c['pos']} whole body, full length, {self.BODY[view]}. Wearing {worn}.{neck} {never} "
                         f"The whole figure from the top of the hair to the soles of the feet is inside the picture, with empty space above the head and below the feet. "
                         f"Plain flat medium grey studio backdrop, completely empty, evenly lit, soft even light, no furniture, no horizon line. Photorealistic full-length photograph. {style}")
-
-                def score(pth, view=view):
-                    try: cut = compose.cutout_full(pth, pathlib.Path(pth).with_suffix(".rgba.tmp.png"))
-                    except Exception as e: return 0.0, f"no figure ({e})"
-                    finally: pathlib.Path(pth).with_suffix(".rgba.tmp.png").unlink(missing_ok=True)
-                    x0, y0, x1, y1 = cut["box"]; W, H = cut["size"]; tall = (y1 - y0) / H; ratio = (y1 - y0) / max(1, x1 - x0)
-                    if cut["touches"][0] or cut["touches"][1]: return 0.05, "the head or the feet are cut off by the edge"
-                    if tall < 0.6 or not 1.8 <= ratio <= 5.5: return 0.1, f"not a full-length standing figure (fills {tall:.0%} of the height, {ratio:.1f} times as tall as wide)"
-                    fs = faces.detect(faces.read(pth))
-                    if view == "back":
-                        return (0.2, "a face is visible in the back view") if fs and fs[0]["w"] > 0.02 * W and fs[0]["det"] > 0.6 else (1.0, f"full length {tall:.0%}")
-                    if not fs: return 0.15, "no face found"
-                    return float(fs[0]["emb"] @ seed_emb), f"full length {tall:.0%}, face {fs[0]['w']:.0f}px"
-
-                r = self._best_edit([src], [base + t for t in TWEAKS], out, score, need if view == "front" else 0.9, 6, log, sizes=self.BODY_SIZES)
-                if r:
-                    cut = compose.cutout_full(out, rgba); rec[view] = dict(r, box=cut["box"], size=cut["size"])
-                    log(f"[bible] {cid}: full-length {view} for {cos} ready ({r['score']:.2f})")
+                need_v = need if view == "front" else 0.9; best = None; rows = []; n = 0
+                for size in self.BODY_SIZES:
+                    for tw in TWEAKS[:2]:
+                        if n >= 6 or (best and best[0] >= need_v + 0.08): break
+                        cand = out.with_name(f"{out.stem}.cand{n}.png"); n += 1
+                        try: imagegen.edit([src], base + tw, cand, size=size, log=lambda *_: None)
+                        except Exception as e:
+                            log(f"   edit failed: {e}"); continue
+                        row = {"n": n - 1, "size": size, "file": cand.name}; im = faces.read(cand)
+                        try: cut = compose.cutout_full(cand, cand.with_suffix(".rgba.tmp.png"))
+                        except Exception as e: cut = None; row["why"] = f"no figure found ({e})"
+                        finally: cand.with_suffix(".rgba.tmp.png").unlink(missing_ok=True)
+                        s_ = 0.0
+                        if cut:
+                            x0, y0, x1, y1 = cut["box"]; W_, H_ = cut["size"]; tall = (y1 - y0) / H_; ratio = (y1 - y0) / max(1, x1 - x0); row["full_length"] = round(tall, 2)
+                            if cut["touches"][0] or cut["touches"][1]: s_ = 0.05; row["why"] = "the head or the feet are cut off by the edge"
+                            elif tall < 0.6 or not 1.8 <= ratio <= 5.5: s_ = 0.1; row["why"] = f"not a full-length standing figure (fills {tall:.0%} of the height, {ratio:.1f} times as tall as wide)"
+                            elif view == "back":
+                                fs = faces.detect(im); shows = bool(fs and fs[0]["w"] > 0.02 * W_ and fs[0]["det"] > 0.6); s_ = 0.2 if shows else 1.0
+                                if shows: row["why"] = "a face is visible in the back view"
+                            else:
+                                fs = faces.detect(im); row["as_made"] = round(float(fs[0]["emb"] @ seed_emb), 3) if fs else None
+                                if ff is not None and fs:      # the master face back on, then judged
+                                    fixed, done = ff.fix_image(im, gal, cid, "hyperswap", 0.8)
+                                    if done: cv2.imwrite(str(cand), fixed); im = fixed; fs = faces.detect(im); row["face_swapped"] = True
+                                if not fs: s_ = 0.15; row["why"] = "no face found"
+                                else:
+                                    a_ = float(fs[0]["emb"] @ seed_emb); g2 = ff.glint_image(im, gmean) if (ff is not None and gmean is not None) else None
+                                    row["identity"] = round(a_, 3); row["second_scorer"] = None if g2 is None else round(g2, 3); row["face_px"] = round(fs[0]["w"]); s_ = a_ if g2 is None else min(a_, g2)
+                                    if s_ < need_v: row["why"] = f"identity {a_:.2f}" + (f" / second scorer {g2:.2f}" if g2 is not None else "") + f" under {need_v}"
+                        row["score"] = round(s_, 3); rows.append(row)
+                        log(f"   {cand.name} {size}: {s_:.2f} " + (row.get("why") or "ok") + (f" (as the edit made it: {row['as_made']})" if row.get("as_made") is not None else ""))
+                        if best is None or s_ > best[0]: best = (s_, cand, base + tw, size)
+                    if n >= 6 or (best and best[0] >= need_v + 0.08): break
+                if best and best[0] >= need_v:
+                    shutil.copy(best[1], out); cut = compose.cutout_full(out, rgba)
+                    rec[view] = {"score": round(best[0], 3), "prompt": best[2], "size": best[3], "box": cut["box"], "frame": cut["size"], "from": best[1].name, "candidates": rows,
+                                 **({"face": "the master face swapped back on (hyperswap, detail 0.8), judged by two networks"} if view == "front" and ff is not None else {})}
+                    log(f"[bible] {cid}: full-length {view} for {cos} ready ({best[0]:.2f}) in bible/pending/{cid}/ : it is NOT a master yet. After a person has looked (face, neck, hands, shoes): bible accept-bodies {cid} --costume {cos}")
                 else:
-                    rec[view] = {"failed": True, "score": 0}; out.unlink(missing_ok=True); rgba.unlink(missing_ok=True)
-                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (identity under {need}, or not full length); a still falls back to the grey dummy for this person")
+                    rec[view] = {"failed": True, "score": round(best[0], 3) if best else 0, "candidates": rows}; out.unlink(missing_ok=True); rgba.unlink(missing_ok=True)
+                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (best {best[0] if best else 0:.2f}, needs {need_v}); the candidates are kept in bible/pending/{cid}/ as {out.stem}.cand<N>.png. A still falls back to the grey dummy for this person")
                 self.save_state()
+
+    def accept_bodies(self, cid, costumes=None, log=print):
+        """A person has approved the pending full-length pictures: they become masters (bible/masters/<CHAR>/body_*.png
+        and cut-outs). The bible lock must be renewed afterwards, like after any new master. -> what was accepted"""
+        st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); pend = self.D / "pending" / cid; done = []
+        for cos, views in list(st.get("bodies_pending", {}).items()):
+            if costumes and cos not in costumes: continue
+            for view, rec in list(views.items()):
+                name = f"body_{cos}{'_back' if view == 'back' else ''}.png"; src = pend / name; rg = src.with_suffix(".rgba.png")
+                if rec.get("failed") or not src.exists() or not rg.exists(): continue
+                shutil.move(str(src), str(self.M / cid / name)); shutil.move(str(rg), str(self.M / cid / rg.name))
+                st.setdefault("bodies", {}).setdefault(cos, {})[view] = rec; views.pop(view); done.append(f"{cos} {view}")
+            if not views: st["bodies_pending"].pop(cos, None)
+        self.save_state(); log(f"[bible] {cid}: accepted as masters: {done or 'nothing was waiting'}" + ("; now renew the lock: bible lock --by NAME" if done else "")); return done
 
     def build_keys(self, cid, log=print, force=False):
         st = self.state["chars"][cid]; g = None
@@ -432,6 +486,8 @@ class Bible:
             TW, TH = 384, 216; cols = 5; pad = 8
             body_row = [(f"full length: {n} {v_}", self.M / cid / f"body_{n}{'_back' if v_ == 'back' else ''}.png", f"{r_.get('score', 0):.2f}") for n, bd in st.get("bodies", {}).items() for v_, r_ in bd.items()
                         if not r_.get("failed") and (self.M / cid / f"body_{n}{'_back' if v_ == 'back' else ''}.png").exists()]
+            body_row += [(f"WAITING: {n} {v_}", self.D / "pending" / cid / f"body_{n}{'_back' if v_ == 'back' else ''}.png", f"{r_.get('score', 0):.2f}") for n, bd in st.get("bodies_pending", {}).items() for v_, r_ in bd.items()
+                         if not r_.get("failed") and (self.D / "pending" / cid / f"body_{n}{'_back' if v_ == 'back' else ''}.png").exists()]
             items = [faces_row, cos_row + prop_row, key_row, body_row]
             n_rows = sum((len(r) + cols - 1) // cols for r in items if r)
             W = cols * TW + (cols + 1) * pad; H = 96 + n_rows * (TH + pad) + pad + 70
@@ -483,11 +539,17 @@ def main(argv):
     if cmd == "build":
         b.build(only=[a for a in rest if not a.startswith("--")] or None, force="--force" in rest); b.sheets()
     elif cmd == "bodies":      # bodies [CHAR ...] [--costume day] [--force]: full-length front and back masters
-        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; skip = set(cos) | {"--costume", "--force"}
+        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; skip = set(cos) | {"--costume", "--force", "--no-facefix"}
         only = [a_ for a_ in rest if a_ not in skip and not a_.startswith("--")]
         for cid in b.chars:
             if only and cid not in only: continue
-            b.build_bodies(cid, force="--force" in rest, costumes=cos or None)
+            b.build_bodies(cid, force="--force" in rest, costumes=cos or None, facefix="--no-facefix" not in rest)
+        b.sheets()
+    elif cmd == "accept-bodies":      # accept-bodies [CHAR ...] [--costume day]: after a person approved the pending pictures
+        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; only = [a_ for a_ in rest if a_ not in set(cos) | {"--costume"} and not a_.startswith("--")]
+        for cid in b.chars:
+            if only and cid not in only: continue
+            b.accept_bodies(cid, cos or None)
         b.sheets()
     elif cmd == "sheets":
         b.sheets()

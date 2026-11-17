@@ -524,10 +524,19 @@ def blockout_still(film: str, scene: str, shot: str, frame: str = "0", variant: 
 
 @mcp.tool()
 def bible_bodies(film: str, characters: list[str] | None = None, costume: str = "", force: bool = False) -> dict:
-    """Full-length standing masters, front and back, per costume: what a whole person is placed from in a still (the
+    """Full-length standing pictures, front and back, per costume: what a whole person is placed from in a still (the
     other masters are head and shoulders). Each costume needs "legs" in bible.json (what is worn below the waist and on
-    the feet). New masters: show the character sheets to a person, then renew the bible lock. Background job (GPU)."""
+    the feet). The master face is swapped back onto each front candidate and judged by two networks. They are made in
+    bible/pending (the lock is not touched) and shown as WAITING on the character sheets; after a person approves:
+    accept_bodies, then renew the bible lock. Background job (GPU)."""
     return _job("bodies", ["-m", "consistency.bible", _film(film), "bodies", *(characters or []), *(["--costume", costume] if costume else []), *(["--force"] if force else [])], " ".join(characters or ["all"]))
+
+
+@mcp.tool()
+def accept_bodies(film: str, characters: list[str] | None = None, costume: str = "") -> dict:
+    """After a person approved the WAITING full-length pictures on the character sheets: make them masters. Until then
+    they sit in bible/pending and no still uses them. Afterwards renew the bible lock."""
+    return _run(["-m", "consistency.bible", _film(film), "accept-bodies", *(characters or []), *(["--costume", costume] if costume else [])], timeout=600)
 
 
 @mcp.tool()
