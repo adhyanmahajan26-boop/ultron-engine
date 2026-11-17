@@ -92,7 +92,9 @@ at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with thei
   prop is still as it was laid on and that the person's size did not change.
 - `frame`: `[x0, y0, x1, y1]` (shares of the plate): a closer framing from the same camera position. That part of the
   plate becomes the picture and the calibration is carried over; `at` then means the closer picture. Not below 0.45
-  of the plate's width (the room goes soft). A close-up of one face is the `compose` recipe.
+  of the plate's width (the room goes soft). A close-up of one face is the `compose` recipe. People are staged on
+  the whole plate, enlarged so that the frame comes out at the film size, and the frame is cut out afterwards. So
+  someone whose feet are below the frame but inside the plate is measured in full, like anyone else.
 - `doing` describes this one person only. Never name anyone else in it: "he looks at his mother" made the edit draw a
   mother behind the boy (the two-people check threw every try away). Say where they look: "looking toward the left".
 - `exposure`: 0.7 makes the figure darker by hand. Without it a figure more than three times as bright as the
@@ -222,7 +224,11 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 
 - People in bed: see above.
 - A person whose feet are hidden behind furniture is measured from where the figure ends, which is too short: stage
-  them where the feet show, or with the feet below the frame (then the head against the bottom edge is measured).
+  them where the feet show.
+- A person whose feet are below the plate's own bottom edge is measured by the head's height above that edge only.
+  The still says so in its flags; look at it, because the edit may squeeze the whole figure in. This was found on
+  18 Nov 2026: a woman drawn at 0.63 of her size was accepted as 0.94 when only the frame cut her feet off. That case
+  is fixed by staging on the whole plate. This one, with the feet below the plate itself, is not.
 - Two people who overlap in the picture are drawn one after the other; the nearer one is drawn second and may cover
   the first. Hugging or carrying cannot be staged (a second person named in `doing` is drawn unmeasured): shoot it
   closer with the `edit` recipe.

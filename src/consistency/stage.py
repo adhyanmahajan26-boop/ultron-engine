@@ -48,7 +48,7 @@ FACING = {"camera": "facing the camera", "left": "turned a little toward the lef
 def target(person, cal, plan_h, W, H):
     """Where a person's figure must be, from the calibration. -> {"top", "bottom" (rows, px), "cx", "span" (px),
     "width" (px), "top_m" (metres the figure rises above its base), "raise_m", "ipd_px" (eye distance the face must
-    have, frame px)}"""
+    have, px of the picture W x H)}"""
     h = float(person.get("height_m") or plan_h); posture = person.get("posture", "standing"); seat = float(person.get("seat_m", 0.45))
     raise_m, own = POSTURE[posture](h, seat); x, y = person["at"]; top = cal.top(own, y, raise_m) * H; bottom = cal.row(y, raise_m) * H; span = bottom - top
     wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95}.get(posture, 0.5)
@@ -58,9 +58,10 @@ def target(person, cal, plan_h, W, H):
 
 def _crop_for(t, W, H, scale=1.0):
     """The part of the plate the person is drawn in: cut so that the figure should fill it (head just under the top
-    edge, feet just above the bottom edge). scale: the correction factor from an earlier try."""
+    edge, feet just above the bottom edge). scale: the correction factor from an earlier try. W, H: the picture the
+    person is staged on (the plate at film size, or the whole plate enlarged for a closer "frame": see canvas())."""
     side = max(t["span"] / 0.86, t["width"] / 0.8) * scale; cy = (t["top"] + t["bottom"]) / 2
-    side = max(side, MIN_SIDE)      # never a cut so small that it is a blur when blown up: the edit paints a new room over a blur
+    side = max(side, MIN_SIDE * W / cfg.W)      # never a cut so small that it is a blur when blown up: the edit paints a new room over a blur (MIN_SIDE is px of a 1024-wide plate, so it grows with an enlarged plate)
     x0, y0, x1, y1 = t["cx"] - side / 2, cy - side / 2, t["cx"] + side / 2, cy + side / 2
     X0, Y0, X1, Y1 = int(max(0, x0)), int(max(0, y0)), int(min(W, x1)), int(min(H, y1))
     return [X0, Y0, X1, Y1], {"top": y0 < -2, "bottom": y1 > H + 2, "left": x0 < -2, "right": x1 > W + 2}
@@ -72,7 +73,8 @@ def _size(w, h, long=1024):
 
 
 def _cut_words(t, cal, H, pos):
-    """What the bottom edge of the frame cuts the figure at, in words (a foreground person whose feet are below the frame)."""
+    """What the bottom edge of the picture cuts the figure at, in words (a foreground person whose feet are below the
+    plate's own bottom edge)."""
     if t["bottom"] <= H + 2: return ""
     up = (t["bottom"] - H) / max(1e-6, t["span"]) * t["top_m"]      # metres above the base where the frame ends
     part = "ankles" if up < 0.25 else "knees" if up < 0.62 else "hips" if up < 0.95 else "waist" if up < 1.15 else "chest"
@@ -165,10 +167,11 @@ def _face_of(dets, fig_box, want_ipd):
 
 
 def _ratio(got, t, person, cal, box, k, clipped, H, eh):
-    """A drawn figure against the size the calibration demands. -> (ratio, figure box in the frame [x0, top, x1, bottom])"""
-    X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; top_f, bot_f = Y0 + gy0 / ky, Y0 + gy1 / ky; cut_bottom = clipped["bottom"] and gy1 >= eh - 4
+    """A drawn figure against the size the calibration demands. -> (ratio, figure box in the picture [x0, top, x1, bottom])"""
+    X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; top_f, bot_f = Y0 + gy0 / ky, Y0 + gy1 / ky
+    cut_bottom = clipped["bottom"] and gy1 >= eh - 4 and t["bottom"] > H      # only when the feet SHOULD be below the plate: a cut that merely runs out of plate below feet that are inside it (AT_WINDOW: 42 px) still measures the whole figure
     figbox = [round(X0 + gx0 / kx), round(top_f), round(X0 + gx1 / kx), round(bot_f)]
-    if cut_bottom:      # the feet are below the frame: the head's height above the frame's bottom edge is what can be compared
+    if cut_bottom:      # the feet are below the plate's own bottom edge: the head's height above that edge is all that can be compared (weak: the edit may squeeze the whole figure in)
         return float((H - top_f) / max(1.0, H - t["top"])), figbox
     # the size the calibration demands WHERE THE FEET ACTUALLY ARE (a figure drawn a little nearer must be a little larger)
     fy = bot_f / H if t["raise_m"] == 0 else person["at"][1]; want = (cal.row(fy, t["raise_m"]) - cal.top(t["top_m"], fy, t["raise_m"])) * H
@@ -176,8 +179,10 @@ def _ratio(got, t, person, cal, box, k, clipped, H, eh):
 
 
 def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None):
-    """One person drawn into the picture `base` (BGR, frame size). taken: uint8 frame-size mask of the people already
-    drawn. -> (new picture, record, the new person's mask at frame size). record["ok"] is False when no try came inside
+    """One person drawn into the picture `base` (BGR: the plate at film size, or for a closer "frame" the whole plate
+    enlarged so that the frame is film size, see canvas()). person["at"] and cal are the plate's (shares of base).
+    taken: uint8 mask of base's size of the people already drawn. -> (new picture, record, the new person's mask at
+    base's size); every pixel place in the record is in base's pixels. record["ok"] is False when no try came inside
     LIMIT (the picture is then returned unchanged)."""
     from . import imagegen, facefix as ff, faces, scale
     b = scene.bible; H, W = base.shape[:2]; cid = person["char"]; plan = scale.load_plan(scene.P) or {}; c = b.chars[cid]
@@ -187,6 +192,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     if not ref.exists(): ref = b.M / cid / f"body_{cos}.png"
     if not ref.exists(): ref = b.M / cid / f"costume_{cos}.png" if cos and (b.M / cid / f"costume_{cos}.png").exists() else b.seed(cid)
     rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span")}, "tries": [], "ok": False, "ref": ref.name}
+    if person["at"][1] > 1.0: rec["measured_by"] = "the head's height above the bottom edge"      # the feet are below the plate itself: nothing shows where they are (see _ratio)
     scale_k = 1.0; best = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8)
     for n in range(tries):
         box, clipped = _crop_for(t, W, H, scale_k); X0, Y0, X1, Y1 = box; cw, ch = X1 - X0, Y1 - Y0
@@ -209,7 +215,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             twice = [d for d in ff.detect_kps(after) if gx0 - mx_ <= (d["kps"][0][0] + d["kps"][1][0]) / 2 <= gx1 + mx_ and gy0 - my_ <= (d["kps"][0][1] + d["kps"][1][1]) / 2 <= gy1 + my_
                      and tk[int(min(eh - 1, max(0, (d["kps"][0][1] + d["kps"][1][1]) / 2))), int(min(ew - 1, max(0, (d["kps"][0][0] + d["kps"][1][0]) / 2)))] == 0 and ff.face_size(d) >= 0.45 * want_f]
         except Exception: twice = []
-        if t["posture"] == "standing" and (got["box"][2] - got["box"][0]) > 0.66 * (got["box"][3] - got["box"][1]) and not clipped["bottom"]:      # two boys from behind stood in one accepted try
+        if t["posture"] == "standing" and (got["box"][2] - got["box"][0]) > 0.66 * (got["box"][3] - got["box"][1]) and not (clipped["bottom"] and t["bottom"] > H):      # two boys from behind stood in one accepted try
             rec["tries"].append({"n": n, "crop": box, "too_wide": True}); log(f"[stage] {cid} try {n}: the figure is too wide for one standing person (two people, or something attached): thrown away"); scale_k *= 0.94; continue
         if len(twice) >= 2:
             rec["tries"].append({"n": n, "crop": box, "two_people": True}); log(f"[stage] {cid} try {n}: the edit drew two people where one was asked for: thrown away"); scale_k *= 0.94; continue
@@ -220,7 +226,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         if GATE[0] <= ratio <= GATE[1]: break
         scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))      # too large by x: a crop larger by x makes the same drawing that much smaller in the room
     if best is None or not LIMIT[0] <= best[0] <= LIMIT[1]:
-        small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE
+        small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE * W / cfg.W
         rec["problem"] = rec.get("problem") or ((f"{cid} could not be drawn at the right size in {len(rec['tries'])} tries (best x{best[0]:.2f})" if best else f"{cid} was not drawn by the edit in {len(rec['tries'])} tries")
                                                  + (f": at about {t['span']:.0f} px tall {c['subj']} is too small in this picture to be drawn in place. Stage {('her' if c['subj'] == 'she' else 'him')} nearer the camera or use a closer \"frame\"" if small else ""))
         return base, rec, None
@@ -335,16 +341,19 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     return np.clip(out, 0, 255).astype(np.uint8), rec, mask
 
 
-def sidecar(people, recs, cal, plan, W, H):
+def sidecar(people, recs, cal, plan, W, H, bottom=None):
     """The staged still as a layout record, in the form the size checks read (the same as a blockout's projection
     file): where each person's head, eyes and feet are and how large the face must be. The place is where the figure
-    was actually drawn; the SIZE is what the calibration demands there. No lens is known, so "cam" is empty."""
+    was actually drawn; the SIZE is what the calibration demands there. No lens is known, so "cam" is empty.
+    people, recs, cal: in the still's own picture (W x H). bottom: the row (px of the still) of the bottom edge of the
+    picture the people were drawn on (the plate's own bottom edge; below H for a closer "frame"); a figure that reaches
+    it has its feet cut off there."""
     from . import scale
     out = {"size": [W, H], "source": "stage", "calib": {"horizon_y": cal.yh, "cam_height_m": cal.hc}, "people": {}, "frames": {"0": {"cam": None, "people": {}}}}
     for p, r in zip(people, recs):
         if not r.get("ok"): continue
         cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; seat = float(p.get("seat_m", 0.45))
-        x0, top, x1, bot = r["figure"]; cut = bot >= H - 3
+        x0, top, x1, bot = r["figure"]; cut = bot >= (H if bottom is None else bottom) - 3
         fy = p["at"][1] if (t["raise_m"] or cut) else bot / H      # the floor row the person stands on
         top_y = cal.top(t["top_m"], fy, t["raise_m"]); k = cal.ppm(fy)
         out["people"][cid] = {"height_m": h}
@@ -366,17 +375,45 @@ def guide(plate, cal, people, plan, out):
     cv2.imwrite(str(out), im, [cv2.IMWRITE_JPEG_QUALITY, 90]); return out
 
 
-def room(scene, spec, name="still"):
-    """The room of a staged still with nobody in it: the plate at the frame size, cut to "frame" when the still is a
-    closer framing from the same camera (a part of the plate [x0, y0, x1, y1], shares, made the whole picture; "at"
-    then means that picture). -> (BGR picture, the frame as used or None)"""
+def canvas(scene, spec, name="still"):
+    """The picture the people of a staged still are drawn on. Without "frame": the plate at the film size. With a
+    "frame" (a closer framing from the same camera, a part of the plate [x0, y0, x1, y1], shares): the WHOLE plate,
+    enlarged so that the frame is exactly the film size; the frame is cut out of it at the end. Staged on the cut frame,
+    someone whose feet the frame cuts off was measured by the head's height above the frame's bottom edge only, and the
+    edit squeezed a woman into the frame at 0.63 of her size that was accepted as 0.94 (AT_WINDOW, 18 Nov 2026); her
+    feet were inside the plate. -> (BGR picture, the frame as used or None, (ox, oy): the frame's top left corner in
+    the picture, px)"""
     from .stills import resolve
-    base = cv2.resize(cv2.imread(str(resolve(scene, spec["plate"])[0])), (cfg.W, cfg.H), interpolation=cv2.INTER_AREA); H, W = base.shape[:2]
-    if not spec.get("frame"): return base, None
+    im = cv2.imread(str(resolve(scene, spec["plate"])[0]))
+    if not spec.get("frame"): return cv2.resize(im, (cfg.W, cfg.H), interpolation=cv2.INTER_AREA), None, (0, 0)
     x0, y0, x1, y1 = [float(v) for v in spec["frame"]]; y1 = min(1.0, y0 + (x1 - x0))      # the same shape as the plate (shares of width and height, so equal spans)
     if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1) or (x1 - x0) < 0.45:
         raise ValueError(f"still {name}: \"frame\" {spec['frame']} must lie inside the plate and be at least 0.45 of its width (closer than that the room goes soft; a close-up of one face is the compose recipe)")
-    return cv2.resize(base[int(round(y0 * H)):int(round(y1 * H)), int(round(x0 * W)):int(round(x1 * W))], (W, H), interpolation=cv2.INTER_LANCZOS4), [x0, y0, x1, y1]
+    fw = x1 - x0; Wc, Hc = int(round(cfg.W / fw)), int(round(cfg.H / fw)); big = cv2.resize(im, (Wc, Hc), interpolation=cv2.INTER_LANCZOS4)
+    ox, oy = min(max(0, int(round(x0 * Wc))), Wc - cfg.W), min(max(0, int(round(y0 * Hc))), Hc - cfg.H)
+    if abs(ox - x0 * Wc) > 1 or abs(oy - y0 * Hc) > 1:      # a frame that runs off the plate's bottom (y1 was cut to 1 above) is moved up to lie inside it, and the frame as used says so
+        x0, y0 = round(ox / Wc, 4), round(oy / Hc, 4); x1, y1 = round(x0 + fw, 4), round(y0 + fw, 4)
+    return big, [x0, y0, x1, y1], (ox, oy)
+
+
+def room(scene, spec, name="still"):
+    """The room of a staged still with nobody in it, at the film size: the plate, or for a closer "frame" that part of
+    it ("at" then means that picture), cut from the same enlarged plate the people are drawn on (canvas()).
+    -> (BGR picture, the frame as used or None)"""
+    big, fr, (ox, oy) = canvas(scene, spec, name)
+    return big[oy:oy + cfg.H, ox:ox + cfg.W].copy(), fr
+
+
+def _to_frame(rec, ox, oy):
+    """A person's record from the enlarged plate they were drawn on to the frame cut out of it: every pixel place moved
+    by the frame's corner (it may then lie outside the frame: feet below it, a cut that reaches past it)."""
+    box = lambda b: [b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy]
+    r = dict(rec, tries=[dict(q, **{k: box(q[k]) for k in ("figure", "crop") if k in q}) for q in rec.get("tries", [])])
+    tg = r["target"]; r["target"] = dict(tg, top=round(tg["top"] - oy, 1), bottom=round(tg["bottom"] - oy, 1), cx=round(tg["cx"] - ox, 1))
+    for k in ("figure", "crop"):
+        if k in r: r[k] = box(r[k])
+    if "head_x" in r: r["head_x"] = round(r["head_x"] - ox, 1)
+    return r
 
 
 IN_BED = ("lying", "sitting_up")
@@ -398,19 +435,26 @@ def build(scene, name, spec, out, log=print, dry=False):
     cal = calib_mod.load(scene.P, lid) if not spec.get("calib") else calib_mod.Calib(**spec["calib"])
     if cal is None:
         raise ValueError(f"the plate {spec['plate']} is not calibrated: python -m consistency.calib <film> solve {lid} --ref what:height_m:floor_y:top_y (two things of known height on its floor), see docs/STAGE.md")
-    base, fr_ = room(scene, spec, name); H, W = base.shape[:2]; plan = scale.load_plan(scene.P) or {}
-    if fr_: cal = calib_mod.Calib((cal.yh - fr_[1]) / (fr_[3] - fr_[1]), cal.hc, **dict(cal.info, frame=fr_))      # the calibration, carried over to the closer framing
-    cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.room.png"), base)      # the room of this still with nobody in it: what a take on it is held to (consistency.hold)
-    work = pathlib.Path(out).parent / "_work" / name; work.mkdir(parents=True, exist_ok=True); people = sorted(spec.get("people", []), key=lambda p: p["at"][1])      # far ones first
-    g = guide(base, cal, people, plan, work / "guide.jpg"); rep = {"name": name, "plate": str(plate_p), "plate_ref": prov, "calib": cal.as_dict(), "guide": str(g), "people": [], "problems": [], "flags": [], "chars": {}}
+    # People are staged on the whole plate (for a closer "frame" enlarged so that the frame is the film size) with the
+    # plate's own calibration, and the frame is cut out at the end: someone whose feet the frame cuts off but the plate
+    # shows is measured in full. Everything reported (records, layout record, guide) is in the frame's picture.
+    base, fr_, (ox, oy) = canvas(scene, spec, name); Hc, Wc = base.shape[:2]; H, W = cfg.H, cfg.W; plan = scale.load_plan(scene.P) or {}
+    cal_f = calib_mod.Calib((cal.yh - fr_[1]) / (fr_[3] - fr_[1]), cal.hc, **dict(cal.info, frame=fr_)) if fr_ else cal      # the calibration, carried over to the closer framing
+    win = lambda im: im[oy:oy + H, ox:ox + W].copy()      # the frame's part of the enlarged plate
+    cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.room.png"), win(base))      # the room of this still with nobody in it: what a take on it is held to (consistency.hold)
+    work = pathlib.Path(out).parent / "_work" / name; work.mkdir(parents=True, exist_ok=True); people_f = sorted(spec.get("people", []), key=lambda p: p["at"][1])      # far ones first
+    # "at" is given in the frame's shares (may be over 1); on the whole plate it is that point in the plate's shares (copies: the scene's spec is not changed)
+    people = [dict(p, at=[fr_[0] + p["at"][0] * (fr_[2] - fr_[0]), fr_[1] + p["at"][1] * (fr_[3] - fr_[1])]) if fr_ else dict(p) for p in people_f]
+    g = guide(win(base), cal_f, people_f, plan, work / "guide.jpg"); rep = {"name": name, "plate": str(plate_p), "plate_ref": prov, "calib": cal_f.as_dict(), "guide": str(g), "people": [], "problems": [], "flags": [], "chars": {}}
     if dry:
         rep["ok"] = True; return rep
     style = scene.bible.spec.get("style", ""); light = spec.get("light", "")
-    taken = np.zeros((H, W), np.uint8); T = scene.T
+    taken = np.zeros((Hc, Wc), np.uint8); T = scene.T
     for k, p in enumerate(people):
         base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken); rep["people"].append(rec)
         if mask is not None: taken |= mask
         if not rec["ok"] or rec.get("problem"): rep["problems"].append(rec.get("problem", f"{p['char']} failed"))
+        if rec.get("measured_by"): rep["flags"].append(f"{p['char']}: feet below the plate's own bottom edge, so the size was measured by the head's height only: look at the still")
         if rec.get("identity") is not None and rec.get("face_readable"):      # a face turned to us must be the master's: under the bar for takes it fails, under the bar for stills it is said
             if round(rec["identity"], 2) < T["id_medium"]: rep["problems"].append(f"{p['char']}: identity {rec['identity']:.2f} < {T['id_medium']:.2f} against the master, measured in the staged crop")
             elif round(rec["identity"], 2) < T["still_id"]: rep["flags"].append(f"{p['char']}: identity {rec['identity']:.2f} in the staged crop is under the still bar {T['still_id']:.2f} (night light, small face): look at the still")
@@ -418,12 +462,13 @@ def build(scene, name, spec, out, log=print, dry=False):
         if rec.get("identity") is not None and rec.get("face_readable"): pass
         elif rec.get("ok") and not p.get("facing", "camera").startswith("away"):
             rep["flags"].append(f"{p['char']}: face turned or lowered too far to measure in the staged crop" + (f" (reads {rec['identity']:.2f})" if rec.get("identity") is not None else "") + ": checked by eye")
-        ipd = 0.063 * cal.ppm(p["at"][1]) * H; front = not p.get("facing", "camera").startswith(("away", "profile")); big = ipd >= 20
+        ipd = 0.063 * cal.ppm(p["at"][1]) * Hc; front = not p.get("facing", "camera").startswith(("away", "profile")); big = ipd >= 20
         rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"),
                                    **({} if (big and front) else {"why": "turned away from the camera" if not front else f"small in this frame (about {ipd:.0f} px between the eyes): identity {rec.get('identity')} was measured in the staged crop"})}
-    side = sidecar(people, rep["people"], cal, plan, W, H); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
-    cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.people.png"), taken * 255)      # where the still has people: a take held on this still never has the room put back there
-    cv2.imwrite(str(out), base); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])
+    if fr_: rep["people"] = [_to_frame(r, ox, oy) for r in rep["people"]]      # from the enlarged plate to the frame's pixels, which is what other code reads
+    side = sidecar(people_f, rep["people"], cal_f, plan, W, H, bottom=Hc - oy); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
+    cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.people.png"), win(taken) * 255)      # where the still has people: a take held on this still never has the room put back there
+    cv2.imwrite(str(out), win(base)); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])
     (work / "stage.json").write_text(json.dumps(rep, indent=1)); return rep
 
 
