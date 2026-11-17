@@ -71,3 +71,11 @@ Refine + facefix needs re-measuring with the fixed detail setting; close-ups are
   x1.01 to x1.03 on a man with a beard, which reads as a bigger head once the face is also brighter).
 - `lights`: did a light of the take go dark. The look prompt put a phone torch out in every test; use the story
   prompt for shots with a practical light, or `--keep "the phone torch glows bright white"` with the look prompt.
+
+## Someone turns to face the camera: `"turn": true` on the shot (17 Nov 2026)
+The start picture is a back view, so the model invents the face and no take can pass identity. Put `"turn": true` on
+the shot (and take any lowered `id_min` off it). The master face then goes on BEFORE the take is judged; the raw
+render is kept in `clips/_raw/`; a second face network must agree. Read "A face that only appears during the shot"
+in `docs/FINISH.md`. Give the shot a layout clip when more than one person or a doll is in it, so the right face is
+chosen by place. Do not use it for shots whose start picture already shows the face: those are approved first and
+finished second.

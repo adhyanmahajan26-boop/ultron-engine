@@ -125,6 +125,7 @@ def guide() -> dict:
                         "prompt": "LTX prompt", "line": "spoken words", "use": [0.1, 4.2], "state_in": "pose/facing at the first frame", "state_out": "at the last frame",
                         "shot_size": "wide|medium|close...", "angle": 0, "contact": False, "must_see": ["things the reviewer must confirm"],
                         "control": "grey layout clip (Blender blockout, or footage with control_from: 'footage'): the take follows its camera and movement frame by frame; see docs/LAYOUT.md",
+                        "turn": "true on a shot where someone turns from a back view to the camera: the master face is put on each take BEFORE it is judged (raw kept in clips/_raw), a second face network must agree; see docs/FINISH.md",
                         "blocking": "who stands where in the room in metres, for blockout_shot: {room, camera: {view, from, look, moves}, people: [{char, at, posture, facing, moves}]}; see docs/SCALE.md",
                         "camera": "only when this shot must depart from the film camera: {lens_mm, height_m, why}"},
             "edit": {"order": ["T01", "T02", {"black": 1.0}], "match_cuts": ["A>B"], "morph": {"A>B": 4}, "grade": "ffmpeg filter", "music": {"file": "...", "gain": -19}, "sfx": [], "subs": True},

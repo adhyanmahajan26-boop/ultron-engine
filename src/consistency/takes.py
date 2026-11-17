@@ -39,6 +39,103 @@ def render(scene, shot, seed, out, log=print):
     return rc == 0 and out.exists(), time.time() - t
 
 
+def turn_spec(shot):
+    """The "turn" switch of a shot (also spelled "facefix_before_qc"): true, a list of characters, or
+    {"chars": [...], "model": "hyperswap", "detail": 0.8}. -> dict or None"""
+    v = shot.get("turn", shot.get("facefix_before_qc"))
+    if not v: return None
+    d = {"model": "hyperswap", "detail": 0.8, "chars": None}
+    if isinstance(v, dict): d.update(v)
+    elif isinstance(v, (list, tuple)): d["chars"] = list(v)
+    return d
+
+
+def _place(scene, shot):
+    """Where the layout puts each person's eyes, frame by frame, or None when the shot has no scaled layout."""
+    from . import scale
+    side = scale.sidecar(scene, shot)
+    if not side or not side.get("frames"): return None
+    ks = sorted(int(k) for k in side["frames"])
+    def at(i):
+        sn = side["frames"][str(min(ks, key=lambda k: abs(k - i)))]
+        return {c: (v["eye"][0], v["eye"][1], v.get("ipd_px")) for c, v in sn["people"].items() if v.get("in_front")}
+    return at
+
+
+def face_first(scene, shot, out, ts, log=print):
+    """A shot in which someone turns from a back view to the camera: the start picture has no face, so the video model
+    invents one (measured 0.13 against the master, Flat 1104 A05R, 17 Nov 2026) and no take can ever pass identity,
+    which also means the finish step never gets to run on it. Here the master face goes onto the rendered take BEFORE
+    it is judged. The raw render is kept in clips/_raw/ and the fixed clip takes its place, so everything after it
+    (checks, chaining, the edit) reads the fixed clip. -> record of what was done"""
+    from . import facefix as ff
+    chars = ts["chars"] or [c for c, v in scene.shot_chars(shot).items() if v.get("face", True)]
+    raw = out.parent / "_raw" / out.name; raw.parent.mkdir(exist_ok=True)
+    if raw.exists():      # already done on an earlier run
+        return {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "again": True}
+    tmp = out.with_suffix(".ffx.mp4")
+    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot))
+    out.replace(raw); tmp.replace(out)
+    log(f"[take] {shot['id']}: master face put on before the checks ({rep['faces_fixed']} faces over {rep['frames']} frames, {ts['model']}, detail {ts['detail']}); raw render kept as clips/_raw/{raw.name}")
+    return {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "frames": rep["frames"], "faces_fixed": rep["faces_fixed"]}
+
+
+def judge_face_first(scene, shot, out, r, done):
+    """What a face-first take must pass on top of the normal checks (which run on the fixed clip at their normal bars).
+    The swap is built on the same kind of network as the identity check, so that check alone would be marking its own
+    homework: a second, independent network (glintr100) must agree, on the frames where the face is turned to the
+    camera. And the fixed clip must still be the same performance as the raw one: faces where they were, the size they
+    were, and the speaker's mouth moving as it did. -> r with "face_first" added and any extra fails"""
+    import numpy as np, cv2
+    from . import facefix as ff
+    T = scene.T; g = scene.bible.gallery(); chars = done["chars"]; fails, flags = list(r["fails"]), list(r["flags"]); info = dict(done); normal = {}
+    for c in chars:      # the normal bar, whatever "id_min" the shot was given to get past the invented face: with the master face on, it has to hold
+        ids = (r.get("ids") or {}).get(c) or {}; normal[c] = T["id_close"] if (ids.get("w") or 0) >= T["close_px"] else T["id_medium"]
+        if ids.get("p20") is not None and ids["p20"] < normal[c] and not any(f.startswith(f"{c}: identity") for f in fails):
+            fails.append(f"{c}: identity {ids['p20']:.2f} < {normal[c]:.2f} against the master (a take with the master face put on is held to the normal bar: take \"id_min\" off the shot)")
+    try:
+        if (cfg.FACEFIX / "glintr100.onnx").exists():
+            means = {c: ff.glint_gallery(scene.bible.gallery_images(c)) for c in chars}; place = _place(scene, shot); cap = cv2.VideoCapture(str(out)); W, H = int(cap.get(3)), int(cap.get(4)); sims = {c: [] for c in chars}; prev = {}; i = 0
+            while True:
+                ok, fr = cap.read()
+                if not ok: break
+                if i % 3 == 0:
+                    dets = ff.detect_kps(fr); ex = place(i) if place else None
+                    got = ff.by_place(dets, {c: e for c, e in ex.items() if c in chars}, W, H) if ex else ff.track_assign(dets, g, chars, prev); prev = {c: v for c, v in got.items() if v is not None} or prev
+                    for c, f in got.items():
+                        if f is None: continue
+                        le, re_, nose = f["kps"][0], f["kps"][1], f["kps"][2]; ipd = float(np.linalg.norm(re_ - le))
+                        if ipd >= 22 and abs((nose[0] - (le[0] + re_[0]) / 2) / (ipd + 1e-6)) < 0.25: sims[c].append(float(ff._glint(fr, f["kps"]) @ means[c]))      # turned to the camera and large enough to read
+                i += 1
+            cap.release(); info["second_scorer"] = {}
+            for c in chars:
+                need = normal[c]
+                if len(sims[c]) < 4:
+                    flags.append(f"{c}: the second face scorer had only {len(sims[c])} frames with the face turned to the camera"); info["second_scorer"][c] = {"n": len(sims[c])}; continue
+                p20 = float(np.percentile(sims[c], 20)); info["second_scorer"][c] = {"p20": round(p20, 3), "mean": round(float(np.mean(sims[c])), 3), "n": len(sims[c]), "need": need}
+                if p20 < need: fails.append(f"{c}: the second face scorer does not agree after the face was put on ({p20:.2f} < {need:.2f})")
+                elif ((r.get("ids") or {}).get(c) or {}).get("p20") is None and len(sims[c]) >= 8:
+                    # The main check reads a face only from 90 px wide; a child across a room is 50 to 75 px. The second
+                    # network has read this face on a second or more of frontal frames and holds the normal bar, so the
+                    # take is not failed for being unreadable: it is flagged, and a person looks.
+                    for f in [f for f in fails if f.startswith(f"{c}: face visible in only")]:
+                        fails.remove(f); flags.append(f"{c}: too small for the main face check ({f.split('only ')[1]}); identity read by the second scorer instead ({p20:.2f} on {len(sims[c])} frames, needs {need:.2f}), checked by eye")
+        else:
+            flags.append("no second face scorer installed (glintr100): the swapped face is judged by the swap's own kind of network only")
+        raw = out.parent / "_raw" / out.name; dr = finish_mod.drift(finish_mod._frames(raw), finish_mod._frames(out), g, chars); info["drift"] = dr; talkers = finish_mod.speakers(shot, chars)
+        for c, d in dr.items():
+            if d is None: continue
+            if d["lost"] > T["drift_lost"]: fails.append(f"{c}: face lost or moved away in {d['lost'] * 100:.0f}% of frames after the face was put on")
+            if d["pos_p90"] is not None and d["pos_p90"] > T["drift_pos"]: fails.append(f"{c}: face moved {d['pos_p90'] * 100:.1f}% of the frame width from where the raw take has it")
+            if d["size"] is not None and not T["drift_size"][0] <= d["size"] <= T["drift_size"][1]: fails.append(f"{c}: face size x{d['size']:.2f} of the raw take")
+            if d["mouth"] is not None and d["mouth"] < T["drift_mouth"] and c in talkers: fails.append(f"{c}: mouth movement no longer follows the raw take (match {d['mouth']:.2f}): lip-sync at risk")
+    except Exception as e:
+        flags.append(f"face-first checks could not run ({type(e).__name__}: {e})")
+    out_r = dict(r, fails=fails, flags=flags, ok=not fails, face_first=info)
+    if fails and r.get("ok"): out_r["score"] = round(float(r.get("score", 0)) - 0.5 * (len(fails) - len(r["fails"])), 3)
+    return out_r
+
+
 def flag(scene, shot_id, why, takes):
     fp = scene.D / "qc" / "flags.json"
     fl = json.loads(fp.read_text()) if fp.exists() else {}
@@ -113,7 +210,13 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
             if not ok:
                 log(f"[take] {sid} seed {seed}: render failed"); results.append({"clip": out.name, "ok": False, "fails": ["render failed"], "flags": []}); k += 1; continue
             log(f"[take] {sid} seed {seed}: rendered in {dt:.0f}s")
-        r = qc_take(scene, shot, out); results.append(r)
+        ts = turn_spec(shot); done_ff = None
+        if ts:
+            try: done_ff = face_first(scene, shot, out, ts, log)
+            except Exception as e: log(f"[take] {sid}: the master face could not be put on ({type(e).__name__}: {e}); the take is judged as rendered")
+        r = qc_take(scene, shot, out)
+        if done_ff: r = judge_face_first(scene, shot, out, r, done_ff)
+        results.append(r)
         with open(scene.D / "qc" / "auto.jsonl", "a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
         log(f"[qc] {out.name}: {'PASS' if r['ok'] else 'FAIL'} score {r['score']:.2f} ids {r.get('ids')} motion {r.get('motion')} handoff {r.get('handoff')} layout {r.get('layout')} fails {r['fails']} flags {r['flags']}")
@@ -138,9 +241,12 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         take = scene.D / "clips" / best["clip"]; link.symlink_to(best["clip"])
         rec = {"id": sid, "status": "accepted", "take": best["clip"], "sha": sha(take), "qc": best, "takes": slim, "rejected": sorted(rejected)}
         unflag(scene, sid)
-        log(f"[take] {sid}: ACCEPTED {best['clip']} (flags for review: {best['flags']})")
-        if finish_mod.steps_for(scene, shot):      # the realism pass runs only on the approved take, and is scored on its own
-            fin = finish_mod.run(scene, shot, take, log=log)
+        if best.get("face_first"): rec["face_first"] = {k: best["face_first"].get(k) for k in ("raw", "raw_sha", "model", "detail", "chars", "second_scorer")}
+        log(f"[take] {sid}: ACCEPTED {best['clip']} (flags for review: {best['flags']})" + (" [master face put on before the checks]" if best.get("face_first") else ""))
+        steps = finish_mod.steps_for(scene, shot)
+        if best.get("face_first"): steps = [x for x in steps if x != "facefix"]      # the face is already the master's: no second swap on top
+        if steps:      # the realism pass runs only on the approved take, and is scored on its own
+            fin = finish_mod.run(scene, shot, take, steps=steps, log=log)
             if fin:
                 rec["finished"] = fin
                 if fin.get("ok"):

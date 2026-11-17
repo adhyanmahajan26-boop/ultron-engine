@@ -136,13 +136,38 @@ def glint_image(img, gmean):
     return float(_glint(img, max(dets, key=lambda q: q["box"][2] - q["box"][0])["kps"]) @ gmean) if dets else None
 
 
-def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0):
+def by_place(dets, expect, W, H, reach=0.15):
+    """Faces told apart by WHERE each person should be (the layout's eye points, normalised), not by what they look
+    like: a face the model invented looks like nobody, so a likeness match can hand it to the wrong character.
+    expect: {char: (x, y) or (x, y, eye distance in px)}. -> {char: face or None}; each face goes to at most one
+    character, best fit first."""
+    pairs = []
+    for i, d in enumerate(dets):
+        ex_, ey_ = (d["kps"][0][0] + d["kps"][1][0]) / 2 / W, (d["kps"][0][1] + d["kps"][1][1]) / 2 / H; ipd = float(np.linalg.norm(d["kps"][1] - d["kps"][0]))
+        for c, e in expect.items():
+            dist = float(np.hypot(ex_ - e[0], (ey_ - e[1]) * H / W)); size = 0.0
+            if len(e) > 2 and e[2]:      # the layout also says how large the face should be: a doll's face or a face far too big is not this person
+                ratio = ipd / float(e[2])
+                if not 0.5 <= ratio <= 2.0: continue
+                size = 0.1 * abs(float(np.log2(ratio)))
+            if dist <= reach: pairs.append((dist + size, c, i))
+    got = {c: None for c in expect}; used = set()
+    for _, c, i in sorted(pairs):
+        if got[c] is not None or i in used: continue
+        got[c] = dets[i]; used.add(i)
+    return got
+
+
+def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None):
+    """place(frame index) -> {char: (x, y)} or None: where each character's eyes should be on that frame (from the
+    layout). When given, faces are matched to characters by place first and by likeness only where the layout says
+    nothing."""
     from .heavy import heavy
     with heavy("cpu", log):      # every core for half a minute: it queues behind renders, never beside them
-        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale)
+        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale, place)
 
 
-def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0):
+def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None):
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     srcs = {c: source_vec(gallery, c, model) for c in chars if c in gallery.mean}
@@ -154,7 +179,15 @@ def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print
         ok, fr = cap.read()
         if not ok:
             break
-        got = track_assign(detect_kps(fr), gallery, chars, prev); prev = {c: v for c, v in got.items() if v is not None} or prev
+        dets = detect_kps(fr); ex = place(n) if place else None
+        if ex:      # by place where the layout knows, by likeness (and by the last frame's box) for the rest
+            got = by_place(dets, {c: e for c, e in ex.items() if c in chars}, W, H); rest = [c for c in chars if got.get(c) is None and c not in ex]
+            if rest:
+                taken = {id(v) for v in got.values() if v is not None}; got.update(track_assign([d for d in dets if id(d) not in taken], gallery, rest, prev))
+            for c in chars: got.setdefault(c, None)
+        else:
+            got = track_assign(dets, gallery, chars, prev)
+        prev = {c: v for c, v in got.items() if v is not None} or prev
         hit += sum(v is not None for v in got.values()); n += 1
         ff.stdin.write(fix_frame(fr, got, srcs, model, detail, detail_scale).tobytes())
     cap.release(); ff.stdin.close(); ff.wait()

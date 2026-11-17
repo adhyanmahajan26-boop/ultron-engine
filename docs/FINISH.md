@@ -56,3 +56,32 @@ Measured on Flat 1104 E03 (Kabir holds a phone torch): the look prompt puts the 
 only texture, so the model is free to redraw a light as a dark object. Two ways out: the story prompt, or the new
 `keep` option (`--keep "the phone torch glows bright white"`, or `"finish_opts": {"keep": "..."}` on the shot), which
 adds those words to the look prompt. `keep` is untested on a render as of this note.
+
+## A face that only appears during the shot: "turn" (added 17 Nov 2026)
+
+"Approve first, finish second" cannot work for a shot in which someone turns from a back view to the camera. The
+start picture has no face, so the video model invents one (0.13 against the master on Flat 1104 A05R), no take ever
+passes identity, and the finish step never gets to run. For these shots only, the order is turned round:
+
+```json
+{"id": "A05R", "turn": true, "...": "..."}        also: "turn": ["ISHAAN"], or {"chars": [...], "detail": 0.8}
+```
+(`"facefix_before_qc": true` means the same.) After a candidate renders, the master face is swapped onto it
+(hyperswap, detail 0.8), the raw render moves to `clips/_raw/<take>.mp4`, and the fixed clip takes the take's place, so
+the checks, a shot chained to it and the edit all read the fixed clip. Then it must pass:
+- every normal take check, at the NORMAL identity bar (take `id_min` off the shot: a lowered bar is ignored here);
+- a second, independent face network (glintr100) on the frames where the face is turned to the camera, at the same
+  bar. The swap is built on the same kind of network as the main identity check, which alone would be marking its
+  own homework;
+- the same performance as the raw take: faces where they were, the size they were, and the speaker's mouth moving
+  as it did.
+A face the main check cannot read because it is small (under 90 px: a child across a room is 50 to 75 px) no longer
+fails a turn take when the second network has read it on eight or more frontal frames at the normal bar; the take is
+flagged "identity read by the second scorer" for a person to look at.
+With a layout clip on the shot, faces are matched to characters by WHERE the layout puts each person and how large
+the face should be, not by likeness: an invented face looks like nobody, and a doll's face is a face too. On the
+first test the swap went onto a doll with a human-looking face in a take whose boy was drawn twice the size; that
+take failed anyway, and the size test now passes such a face over.
+The finish step skips its own face swap on a take that was fixed this way. Measured on the four A05R takes that
+existed: two wild renders still fail (as they should), one good take goes from failing to passing (main check 0.01
+to 0.34 before, 0.51 to 0.67 after on frames it can read; second network 0.61 against a bar of 0.50).
