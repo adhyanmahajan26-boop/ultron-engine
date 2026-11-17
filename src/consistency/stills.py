@@ -155,7 +155,7 @@ def build_still(scene, name, force=False, log=print):
         prov.append({"ref": f"blocking:{spec['shot']}:{blk['frame']}", "file": blk["base"], "sha": sha(blk["base"]), "plate": blk["plate"], "view": f"{blk['room']}/{blk['view']}"})
         extra_meta["blocking"] = {k: blk[k] for k in ("frame", "room", "view", "plate", "people", "doors", "sidecar")}; extra_meta["chars_auto"] = blk["chars"]
         log(f"[still] {name}: from the blocking of {spec['shot']} frame {blk['frame']} on {blk['room']}/{blk['view']}: " + ", ".join(f"{q['char']} {q['mode']}" for q in blk["people"]) + (f"; doors {[q['id'] for q in blk['doors']]}" if blk["doors"] else ""))
-    if blk is not None and not blk["edit"]:      # nobody in view and no door moved: the still is the plate itself
+    if blk is not None and (not blk["edit"] or spec.get("paste_only")):      # nobody in view and no door moved: the still is the plate itself; "paste_only": the pasted full-length masters with no edit (Opus, 17 Nov: the edit re-scales standing people)
         tmp = out.with_name(f"{name}.asis.cand0.png"); import shutil as _sh; _sh.copy(blk["base"], tmp)
         res = check_still(scene, tmp, spec); best = (res, tmp, None, "plate"); rows.append({"step": "plate", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
         log(f"[still] {name} plate as it is: {'PASS' if res['ok'] else 'FAIL'} {res['fails'] or ''}")
