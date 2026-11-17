@@ -52,6 +52,7 @@ Untested: refine with the rendering-only ("look") prompt, which is what the add-
 - A finished clip changes the take the reviewer approved, so the scene review must be recorded again for that shot.
 - The refine step is a GPU render and takes the heavy lock. One at a time. Post each result with a picture as it lands.
 - Licences: the swap and scorer models (inswapper_128, hyperswap, glintr100, from FaceFusion / InsightFace) are
-  published for research and non-commercial use. Check before using them in anything that is sold.
+  published for research and non-commercial use. This studio is private and nothing is sold (Addy, 17 Nov 2026), so
+  that is fine here; raise it again only if something is to be sold.
 - The proper Refine Details workflow (upscale first, overlapping 1024x576 tiles, a face reference on a grey canvas) is
   not in the MLX runner. What runs here is a single-tile approximation.
