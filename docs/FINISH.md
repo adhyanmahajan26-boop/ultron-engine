@@ -36,3 +36,12 @@ the finished clip (with `raw_take` / `raw_sha` kept), so the review gate, `assem
 checks all use it. With `--variant NAME` nothing is recorded: the clip is written beside the take for comparison.
 
 Usage, findings so far and rules: `skills/studio-finish/SKILL.md`.
+
+## Was the picture or the face resized? (added 17 Nov 2026)
+Two more numbers in every finish report, because a redraw can change size without moving the face box:
+- `frame`: the whole finished picture matched against the take. `scale` must stay within 0.985 to 1.015 and `shift`
+  under 1.2% of the frame width, otherwise the finish zoomed or moved the shot (it would jump in the edit).
+- `drift.<CHAR>.face_x`: how large the face itself is redrawn (eye distance and eye-to-mouth length against the take;
+  `face_x_far` is the worst stretch). Fails outside 0.95 to 1.05; beyond 2.5% it is a note to compare the head by eye.
+Measured on Flat 1104 E03: the refine does not zoom the picture (x0.997) but redraws Kabir's face about 1.5% larger,
+up to 3% in places; with a brighter face and a wider beard that reads as a bigger head.

@@ -120,7 +120,7 @@ def drift(raw, fin, gallery, chars, step=3):
     """Finished clip against the unfinished one, frame by frame. -> per character: position, size, shape, mouth, lost."""
     from . import facefix as ff
     n = min(len(raw), len(fin)); H, W = raw[0].shape[:2]; prev = {}
-    rows = {c: {"pos": [], "size": [], "shape": [], "mr": [], "mf": [], "seen": 0, "lost": 0} for c in chars}; last = {}
+    rows = {c: {"pos": [], "size": [], "shape": [], "eyes": [], "length": [], "mr": [], "mf": [], "seen": 0, "lost": 0} for c in chars}; last = {}
     for i in range(0, n, step):
         a = raw[i]; b = fin[i] if fin[i].shape[:2] == (H, W) else cv2.resize(fin[i], (W, H))
         got = ff.track_assign(ff.detect_kps(a), gallery, chars, prev); prev = {c: v for c, v in got.items() if v is not None} or prev
@@ -136,6 +136,10 @@ def drift(raw, fin, gallery, chars, step=3):
             r["pos"].append(float(np.hypot((ax0 + ax1 - bx0 - bx1) / 2, (ay0 + ay1 - by0 - by1) / 2)) / W); r["size"].append((bx1 - bx0) / max(1.0, wa))
             ka = (fa["kps"] - [ax0, ay0]) / [wa, ha]; kb = (fb["kps"] - [bx0, by0]) / [max(1.0, bx1 - bx0), max(1.0, by1 - by0)]
             r["shape"].append(float(np.abs(ka - kb).mean()))
+            # the face itself drawn larger or smaller (a redraw can widen the eyes and lengthen the face while the box stays put)
+            ea, eb = float(np.linalg.norm(fa["kps"][1] - fa["kps"][0])), float(np.linalg.norm(fb["kps"][1] - fb["kps"][0]))
+            la = float(np.linalg.norm((fa["kps"][3] + fa["kps"][4]) / 2 - (fa["kps"][0] + fa["kps"][1]) / 2)); lb = float(np.linalg.norm((fb["kps"][3] + fb["kps"][4]) / 2 - (fb["kps"][0] + fb["kps"][1]) / 2))
+            if ea > 8 and la > 8: r["eyes"].append(eb / ea); r["length"].append(lb / la)
             # mouth: the patch around the mouth corners, compared frame to frame, in both clips at the same place
             mx0, mx1 = int(min(fa["kps"][3][0], fa["kps"][4][0]) - 0.12 * wa), int(max(fa["kps"][3][0], fa["kps"][4][0]) + 0.12 * wa)
             my = int((fa["kps"][3][1] + fa["kps"][4][1]) / 2); my0, my1 = int(my - 0.16 * ha), int(my + 0.2 * ha)
@@ -156,7 +160,26 @@ def drift(raw, fin, gallery, chars, step=3):
         out[c] = {"frames": r["seen"], "lost": round(r["lost"] / r["seen"], 3), "pos_p90": round(float(np.percentile(r["pos"], 90)), 4) if r["pos"] else None,
                   "size": round(float(np.median(r["size"])), 3) if r["size"] else None, "shape_p90": round(float(np.percentile(r["shape"], 90)), 4) if r["shape"] else None,
                   "mouth": None if mouth is None else round(mouth, 2)}
+        if r["eyes"]:      # median over the clip, and the worst stretch (90th percentile of how far from 1)
+            fx = np.sqrt(np.array(r["eyes"]) * np.array(r["length"])); out[c].update(eyes_x=round(float(np.median(r["eyes"])), 3), length_x=round(float(np.median(r["length"])), 3),
+                                                                                    face_x=round(float(np.median(fx)), 3), face_x_far=round(float(fx[np.argsort(np.abs(fx - 1))[int(0.9 * (len(fx) - 1))]]), 3))
     return out
+
+
+def reframed(raw, fin, n=6):
+    """Was the whole picture zoomed or shifted by the finish? Matches the take's frames to the finished ones.
+    -> {"scale": median, "shift": share of the frame width, "frames": measured} or None when nothing could be matched."""
+    H, W = raw[0].shape[:2]; m = min(len(raw), len(fin)); sift = cv2.SIFT_create(nfeatures=3000, contrastThreshold=0.02); sc_, sh = [], []
+    for i in np.linspace(2, m - 3, n).astype(int):
+        a = cv2.cvtColor(raw[i], cv2.COLOR_BGR2GRAY); b = fin[i] if fin[i].shape[:2] == (H, W) else cv2.resize(fin[i], (W, H)); b = cv2.cvtColor(b, cv2.COLOR_BGR2GRAY)
+        ka, da = sift.detectAndCompute(a, None); kb, db = sift.detectAndCompute(b, None)
+        if da is None or db is None or len(ka) < 12 or len(kb) < 12: continue
+        g = [x for x, y in (p for p in cv2.BFMatcher(cv2.NORM_L2).knnMatch(da, db, k=2) if len(p) == 2) if x.distance < 0.75 * y.distance]
+        if len(g) < 12: continue
+        M, inl = cv2.estimateAffinePartial2D(np.float32([ka[x.queryIdx].pt for x in g]), np.float32([kb[x.trainIdx].pt for x in g]), method=cv2.RANSAC, ransacReprojThreshold=3.0)
+        if M is None or inl is None or int(inl.sum()) < 12: continue
+        c = M @ np.array([W / 2, H / 2, 1.0]); sc_.append(float(np.hypot(M[0, 0], M[1, 0]))); sh.append(float(np.hypot(c[0] - W / 2, c[1] - H / 2)) / W)      # where the centre of the picture went
+    return {"scale": round(float(np.median(sc_)), 4), "shift": round(float(np.median(sh)), 4), "frames": len(sc_)} if len(sc_) >= 2 else None
 
 
 def face_detail(frames, gallery, chars):
@@ -210,10 +233,19 @@ def _check(scene, shot, raw, fin, steps=()):
         if d["lost"] > T["drift_lost"]: probs.append(f"{c}: face lost or moved away in {d['lost'] * 100:.0f}% of frames")
         if d["pos_p90"] is not None and d["pos_p90"] > T["drift_pos"]: probs.append(f"{c}: face moved {d['pos_p90'] * 100:.1f}% of the frame width from where the take has it (allowed {T['drift_pos'] * 100:.0f}%)")
         if d["size"] is not None and not T["drift_size"][0] <= d["size"] <= T["drift_size"][1]: probs.append(f"{c}: face size x{d['size']:.2f} of the take")
+        if d.get("face_x") is not None:
+            lo, hi = T["drift_face"]; far = d["face_x_far"] if abs(d["face_x_far"] - 1) > abs(d["face_x"] - 1) else d["face_x"]
+            if not lo <= d["face_x"] <= hi: probs.append(f"{c}: the face is redrawn x{d['face_x']:.2f} the size it has in the take (eyes x{d['eyes_x']:.2f}, length x{d['length_x']:.2f}; allowed {lo}-{hi})")
+            elif abs(far - 1) > T["drift_face_note"]: notes.append(f"{c}: the face is redrawn up to x{far:.2f} the size it has in the take (eyes x{d['eyes_x']:.2f}, length x{d['length_x']:.2f}): compare the head by eye")
         if d["shape_p90"] is not None and d["shape_p90"] > T["drift_shape"]: probs.append(f"{c}: face shape or expression changed (landmarks off by {d['shape_p90']:.3f}, allowed {T['drift_shape']})")
         if d["mouth"] is not None and d["mouth"] < T["drift_mouth"]:
             if c in talkers: probs.append(f"{c}: mouth movement no longer follows the take (match {d['mouth']:.2f} < {T['drift_mouth']}): lip-sync at risk")
             else: notes.append(f"{c} (not speaking in this shot): mouth moves differently from the take (match {d['mouth']:.2f}): look at the expression")
+    rf = reframed(fr, ff_)
+    if rf:
+        lo, hi = T["drift_frame"]
+        if not lo <= rf["scale"] <= hi: probs.append(f"the whole picture is x{rf['scale']:.3f} the size of the take (allowed {lo}-{hi}): the finish zoomed it")
+        if rf["shift"] > T["drift_frame_shift"]: probs.append(f"the whole picture moved {rf['shift'] * 100:.1f}% of the frame width against the take (allowed {T['drift_frame_shift'] * 100:.1f}%)")
     det = {"take": face_detail(fr, g, chars), "finished": face_detail(ff_, g, chars)}
     for c in chars:
         a, b = det["take"].get(c), det["finished"].get(c)
@@ -228,7 +260,7 @@ def _check(scene, shot, raw, fin, steps=()):
                     probs.append(f"{c}: the second face scorer fell from {a[c]:.2f} to {b[c]:.2f}")
     except Exception as e:      # the second scorer is an extra opinion, not a reason to stop
         notes.append(f"second scorer not run ({type(e).__name__}: {e})")
-    return {"ok": not probs, "problems": probs, "notes": notes, "identity": ident, "second_scorer": sec, "drift": dr, "face_detail": det,
+    return {"ok": not probs, "problems": probs, "notes": notes, "identity": ident, "second_scorer": sec, "drift": dr, "frame": rf, "face_detail": det,
             "words": q_fin.get("words"), "flags": q_fin.get("flags", [])}
 
 
@@ -288,7 +320,7 @@ if __name__ == "__main__":
         from . import faces as _f
         with heavy("cpu"):      # scoring uses every core: it waits for a running render instead of running beside it
             raw, fin = _frames(a[1]), _frames(a[2]); b = Bible(a[3]); chars = a[4].split(",")
-            rep = {"drift": drift(raw, fin, b.gallery(), chars), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
+            rep = {"drift": drift(raw, fin, b.gallery(), chars), "frame": reframed(raw, fin), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
                    "second_scorer": second_scores(b, [a[1], a[2]], chars)}
         print("JSON:" + json.dumps(rep, ensure_ascii=False)); sys.exit(0)
     sc = Scene(a[0], a[1]); flags = {"--steps", "--mode", "--prompt", "--strength", "--model", "--detail", "--detail-scale", "--variant"}
