@@ -1,0 +1,55 @@
+---
+name: studio-scale
+description: Keep people, rooms and furniture in true proportion in an Ultron Engine film (measured plan, real-scale 3D blockout, one camera per film, room plates remade from the blockout, scale checks on stills and takes). Use when people look too big or too small for a room, door or bed, when a child is the wrong height next to an adult, when a room seems to change size between shots, or before shooting any new set.
+---
+
+# Scale: true proportions, for any film
+
+Read `docs/SCALE.md` first. The rule of the whole feature: **sizes come from a measured plan, never from a prompt.**
+
+## When to use
+- People are out of proportion with the room, a door, a bed or each other.
+- A room looks a different size in different shots (mixed lenses and camera heights).
+- A new film or a new set: do this before any plate or still is made.
+
+## Order of work (from `ultron-engine/src`, avatar venv python)
+```
+PY=~/jstest/work/local-avatar/.venv/bin/python
+$PY -m consistency.watch scale <film>                    # 0. where the film stands; follow its next_actions
+# 1. write <film>/bible/plan.json: rooms in metres, doors, furniture, each character's height, ONE camera
+$PY -m consistency.blockout <film> build                 # 2. the set at true size; fix the plan until ok is true
+$PY -m consistency.blockout <film> plate <ROOM> <view>   # 3. grey still per room view (1 second each); LOOK at it
+$PY -m consistency.blockout <film> replate <ROOM> <view> # 4. photo plate from the grey still (GPU image edit)
+#    open blockouts/scaled/<LOC>__master.overlay.jpg: doors, walls and furniture must sit on the bright lines
+$PY -m consistency.blockout <film> adopt <ROOM> <view>   # 5. only after a person approves; then re-lock the bible,
+#    rebuild the stills on that plate (stills --force) and re-shoot their shots
+# 6. per shot: add "blocking" (who is where, in metres), try it dry, then render the grey clip and set "control"
+$PY -m consistency.blockout <film> shot <SCENE> <SHOT> --dry
+$PY -m consistency.blockout <film> shot <SCENE> <SHOT>
+# 7. render takes as usual: the scale checks run with the other take checks
+```
+MCP: `watch_scale`, `blockout_build`, `blockout_plate`, `blockout_shot`, `replate_room`, `adopt_plate`.
+
+## Rules
+- **One camera per film** (`plan.camera`). A shot departs from it only with `"camera": {..., "why": "..."}`.
+- **A face is only large when the camera is close.** For a close-up move the camera in the blocking. Never scale a
+  person up, and never put `scale` above 1 on a composed still to "fix" a small person: fix where the camera stands.
+- Real sizes to remember: door 0.9 x 2.1 m, ceiling 2.8 m, table top 0.75 m, chair seat 0.45 m, bed 0.5 m high,
+  kitchen counter 0.9 m. An adult's eyes are at 0.94 of their height; seated, at seat height + 0.46 of their height.
+- A person next to a door: the top of an adult's head is 30 to 45 cm under the top of the frame of the door.
+- Use `--dry` to frame: it prints where each face lands and how wide it is. Under about 14 px between the eyes the
+  face checks cannot measure, which is fine for a wide shot and wrong for a shot about a face.
+- Adopting a plate is a person's decision. Show them the overlay first.
+
+## Reading the results
+Take and still records get a `scale` block:
+- `people`: `"KABIR>NAINA": {eyes_apart_m, plan_m, error_m}`. Fails beyond 15 cm.
+- `layout`: per person `size_x` (1.0 = the size the scaled layout gives) and `off_by`. Fails outside 0.78 to 1.28.
+- `room`: per person `comes_out_m` against the plan height. Fails beyond 20 cm at the eyes.
+A failure means the picture is wrong, not the bar. Fix in this order: the still (is the person composed at the right
+size on a plate from the blockout?), the blocking (is the dummy where the story needs it?), the control strength
+(raise it if the model wandered from the layout), then the prompt (name the door or furniture the person is next to).
+
+## What it cannot do
+Hand props have no ruler, old plates with an unknown camera only get the people check, and a camera that really
+travels through a room needs a layout (the plate match only covers a still camera, a crop or a slow push-in).

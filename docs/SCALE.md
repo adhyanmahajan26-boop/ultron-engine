@@ -1,0 +1,114 @@
+# Scale: people, rooms and furniture in true proportion
+
+The video model has no idea how big anything is. A man comes out the height of a door handle, a bed fills a room, a
+child is as tall as her mother. Nothing in a prompt fixes that. What fixes it is giving the film real measurements and
+making every picture start from them:
+
+1. **A measured plan** (`<film>/bible/plan.json`): every room in metres, doors and windows, furniture, each character's
+   height, and ONE camera for the whole film.
+2. **A 3D blockout** built from the plan at true size (Blender, grey boxes, seconds, no AI model).
+3. **Shots laid out in the blockout**: a dummy of each character's real height stands or sits where the shot says, the
+   film camera looks at it, and the grey clip becomes the shot's `control` (the layout model follows it frame by frame).
+4. **Room plates remade from the blockout**, so the photo of the room has the blockout's geometry and camera.
+5. **Checks on every still and take** that measure people against each other, against the layout and against the room.
+
+Code: `src/consistency/scale.py` (plan, camera rule, checks), `src/consistency/blockout.py` (build, plate, shot,
+replate, adopt), `src/layout3d/blender_build.py` (the Blender side). Works for any film that has a plan.
+
+## The plan
+
+```json
+{
+ "camera": {"lens_mm": 28, "sensor_mm": 36, "height_m": 1.5, "why": "small rooms; standing eye height"},
+ "people": {"KABIR": {"height_m": 1.78}, "NAINA": {"height_m": 1.65}, "ISHAAN": {"height_m": 1.22}},
+ "sets": {"FLAT1104": {"ceiling_m": 2.8, "rooms": {
+   "BEDROOM": {"at": [-5.15, 3.65], "rot": 0, "size": [4.2, 5.0],
+     "openings": [{"id": "DOOR", "wall": "front", "from": 1.65, "width": 0.9, "height": 2.1, "kind": "door", "to": "HALLWAY"},
+                  {"id": "WINDOW", "wall": "left", "from": 2.4, "width": 1.4, "height": 1.3, "sill": 0.9, "kind": "window"}],
+     "furniture": [{"id": "BED", "type": "bed_double", "at": [2.1, 3.92], "rot": 0}, {"id": "NIGHTSTAND", "type": "nightstand", "at": [3.2, 4.75]}],
+     "views": {"front": {"cam": [2.1, 0.3], "look": [2.1, 5.0, 0.8]},
+               "reverse": {"cam": [2.1, 4.2], "look": [2.1, 0.0, 1.2], "height_m": 1.3, "why": "from the headboard end"}}}}}}
+}
+```
+
+- A room is a rectangle: `size` = [width, depth] in metres. Inside a room, `x` runs from its left wall and `y` from the
+  wall behind the front camera (the "front" wall) to the wall it looks at (the "back" wall).
+- `at` and `rot` place the room in the flat, so doors line up and a camera can look from one room into the next.
+- `openings`: `wall` front | back | left | right, `from` = distance along that wall, `width`, `height`, `sill` for windows.
+- `furniture`: a `type` from the standard list gives the real size (bed_double 1.6 x 2.0 x 0.5, table_dining 0.75 high,
+  chair seat 0.45, counter 0.9, wardrobe 2.2 ...; see `STD` in `scale.py`), or give `size` [across, deep, high] yourself.
+- `views` are the camera positions the room's plates are filmed from. Room IDs and view names should match
+  `bible/sets.json` (docs/SETS.md), which says which bible location is the plate of which view.
+- Defaults when a film says nothing: 35 mm lens, 1.55 m high, 2.8 m ceilings, 0.9 x 2.1 m doors.
+
+## One camera per film
+
+`plan.camera` is the film's lens and camera height. Every plate and every layout uses it. A view or a shot may depart
+from it only by saying so: a `height_m` / `lens_mm` on the view, or `"camera": {"lens_mm": 50, "why": "..."}` on the
+shot. `watch scale` lists every shot that departs and complains when one gives no reason.
+
+Why it matters: mixing lenses and heights between shots of the same room is what makes the room seem to change size.
+And with real scale **a face is only large when the camera is close**. To get a close-up, move the camera in the
+blocking (or use a longer lens with a reason). Never enlarge a person.
+
+## Commands (from `ultron-engine/src`, avatar venv python)
+
+```
+PY=~/jstest/work/local-avatar/.venv/bin/python
+$PY -m consistency.watch scale <film>                      # where the film stands, what to do next
+$PY -m consistency.blockout <film> build                   # the set at true size, measured back against the plan
+$PY -m consistency.blockout <film> plate <ROOM> [view]     # grey still of a room view through the film camera
+$PY -m consistency.blockout <film> replate <ROOM> [view] [--variant night] [--tries 2]   # photo plate from the grey still
+$PY -m consistency.blockout <film> adopt <ROOM> [view] [--variant night]                 # after a person has looked
+$PY -m consistency.blockout <film> shot <SCENE> <SHOT> [--dry]    # grey layout clip from the shot's "blocking"
+$PY -m consistency.blockout <film> layout <NAME> <blocking.json> [--frames 121] [--dry]  # the same, from a file
+```
+`--dry` writes only the numbers (where each face lands, how many pixels wide it is), so framing can be judged before
+anything is rendered. MCP: `watch_scale`, `blockout_build`, `blockout_plate`, `blockout_shot`, `replate_room`,
+`adopt_plate`.
+
+## Blocking a shot
+
+```json
+"blocking": {"room": "BEDROOM",
+  "camera": {"from": [2.1, 0.3], "look": [1.65, 4.3, 1.1],
+             "moves": [{"frame": 121, "from": [1.85, 2.5], "look": [1.65, 4.3, 1.05], "height_m": 1.3}]},
+  "people": [{"char": "NAINA", "at": [1.65, 4.3], "posture": "sitting", "seat_m": 0.5, "facing": 180,
+              "moves": [{"frame": 95, "at": [1.2, 3.0], "facing": 150}]}]},
+"control": "blockouts/scaled/S5_NIGHT3_E03.mp4"
+```
+`camera.view` starts from a room view instead of `from` / `look`. `facing` 180 looks at the front camera. The report of
+`blockout shot` gives the `control` path and, for the first and last frame, where each person's eyes land and how wide
+the face is. A face under about 14 pixels between the eyes (further than about 3.5 m on a 28 mm lens at 1024 wide) is
+too small for the face checks: that is a wide shot, judge it by eye.
+
+## Remaking plates
+
+`replate` gives the image model two pictures: the grey still (geometry, camera) and the old plate (materials, light,
+mood). It writes `blockouts/scaled/<LOC>__<variant>.png` and `.overlay.jpg`, the blockout's edges drawn over the new
+plate, with a rough 0 to 1 `geometry_match`. A person looks at the overlay. If the doors, walls and furniture sit on
+the lines, `adopt` makes it the location master (the old one is kept in `blockouts/scaled/replaced/`), records which
+blockout view it came from, and then: renew the bible lock, rebuild the stills on that plate, re-shoot their shots.
+Variants (night, etc.) made from an adopted master afterwards inherit its camera.
+
+## The checks
+
+They run inside the normal checks whenever the film has a plan: all three on takes, `people` and `room` on stills
+(a still has no layout clip). Each is skipped when it has nothing to measure. A face is the ruler: the distance between the eyes is about 63 mm in an adult and 56 mm in a
+young child, so a face tells how many pixels a metre is at that person's depth.
+
+| check | needs | what it measures | fails at |
+|---|---|---|---|
+| people | two standing people at about the same depth | the difference between their eye lines in metres, against the difference of their heights in the plan | 15 cm (flag 9 cm) |
+| layout | a shot on a scaled layout (`control` from the blockout) | each face's size and place against where the dummy projects | size outside x0.78 to x1.28 |
+| room | a scaled layout, or a location plate adopted from the blockout | each person's eye height above the floor from the camera's own geometry: "Kabir comes out 1.52 m tall, the plan says 1.78 m" | 20 cm (flag 12 cm) |
+
+The room check on a plate first matches the frame to the plate, so a crop or a slow push-in still measures; a shot
+whose camera really travels needs a layout instead. Sitting people are only measured on a layout (the dummy knows the
+seat height). Thresholds are in `cfg.py` (`scale_*`).
+
+## What it does not do
+- It does not judge props a person holds (a phone, a cup). Those have no face to measure against.
+- Old plates that were not remade from the blockout have an unknown camera: only the people check can run on them.
+- A model can still ignore a layout. The layout check and the room check then fail the take; change the direction or
+  the control strength, do not loosen the thresholds.

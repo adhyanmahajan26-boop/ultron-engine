@@ -83,11 +83,18 @@ def check_still(scene, img_path, spec, log=None):
         loc = continuity.background_dist(continuity.background_sig(im, [f["box"] for f in fs]), ref_sig)
         if loc is not None and loc > T["location_dist"]:
             flags.append(f"location differs from the {spec['location']} master (distance {loc:.2f})")
+    scale_rep = None      # proportions between the people in the picture (only when the film has a measured plan)
+    try:
+        from . import scale
+        scale_rep = scale.check_still(scene, spec, im)
+        if scale_rep: fails += scale_rep["problems"]; flags += scale_rep["flags"]
+    except Exception as e:
+        flags.append(f"scale check could not run ({type(e).__name__}: {e})")
     sims = [v["sim"] for v in ids.values() if v]
     score = (min(sims) if sims else 0.6) - 0.05 * len(flags) - 0.5 * len(fails) - (0.5 * loc if loc is not None else 0)
     torso = {c: continuity.torso_sig(im, got[c]["box"]) for c in facing if got.get(c)}
     return {"ok": not fails, "score": round(float(score), 3), "fails": fails, "flags": flags, "ids": ids,
-            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs)}
+            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs), "scale": ({k: scale_rep[k] for k in ("pairs", "room") if scale_rep.get(k)} if scale_rep else None)}
 
 
 def _candidates(scene, name, refs, prompt, spec, tries, log, tag):

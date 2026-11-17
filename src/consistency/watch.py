@@ -13,6 +13,7 @@ usage: python -m consistency.watch bible  <film>
        python -m consistency.watch sets   <film>                                the house: rooms, IDs, map, items per room
        python -m consistency.watch room   <film> <image-or-clip> <SET/ROOM> [view] [variant]   is this that room, is everything in place
        python -m consistency.watch final  <film> <SCENE> <tag>                  every join of a finished edit, measured on the file
+       python -m consistency.watch scale  <film>                                true sizes: plan, film camera, blockout, which shots depart from the camera
 """
 import json, pathlib, sys
 import numpy as np
@@ -159,6 +160,37 @@ def sets(film):
             "problems": probs, "next_actions": nxt, "look_at": [str(p) for p in (Bible(film).D / "sheets").glob("SET_*.jpg")], **st}
 
 
+def scale(film):
+    """True proportions: the measured plan, the film's one camera, what the blockout has made, and every shot that
+    departs from the film camera or still runs without a scaled layout or a plate from the blockout."""
+    from . import blockout, scale as sc_
+    from .scene import Scene
+    st = blockout.status(film)
+    if not st["ok"]:
+        return {"what": "scale", **st}
+    plan = sc_.load_plan(film); probs = []; nxt = []; shots = {}; ad = sc_.adopted(film)
+    if not st["built"]: nxt.append(f"python -m consistency.blockout {film} build   (the set at true size; seconds)")
+    for r, rv in st["rooms"].items():
+        missing = [v for v in rv["views"] if f"{r}__{v}.png" not in rv["grey_plates"]]
+        if missing: nxt.append(f"{r}: no grey plate yet for view(s) {', '.join(missing)}: python -m consistency.blockout {film} plate {r} <view>")
+    for sp in sorted((pathlib.Path(film) / "scenes").glob("*.json")):
+        try: scn = Scene(film, sp.stem)
+        except Exception: continue
+        for sh in scn.shots:
+            cam = sc_.camera_for(plan, sh); how = "scaled layout" if sc_.sidecar(scn, sh) else ("plate from the blockout" if sc_.plate_view(scn, sh) else None)
+            if cam["overridden"]:
+                shots[f"{scn.id}/{sh['id']}"] = {"camera": {k: cam[k] for k in ("lens_mm", "height_m")}, "why": cam["why"]}
+                if not cam["why"]: probs.append(f"{scn.id}/{sh['id']} sets its own camera without a \"why\": the film camera is {plan['camera']['lens_mm']:.0f} mm at {plan['camera']['height_m']} m")
+            if how is None: shots.setdefault(f"{scn.id}/{sh['id']}", {})["unscaled"] = True
+            else: shots.setdefault(f"{scn.id}/{sh['id']}", {})["scaled_by"] = how
+    un = [k for k, v in shots.items() if v.get("unscaled")]
+    if un: nxt.append(f"{len(un)} shot(s) are not tied to the scaled set yet (only the people-against-each-other check can run on them): give them a \"blocking\" and a \"control\", or remake and adopt their location plate")
+    return {"what": "scale", "ok": not probs, "summary": st["summary"] + f"; {len(ad)} plate(s) adopted from the blockout; {len(shots) - len(un)}/{len(shots)} shots tied to the scaled set",
+            "camera": st["camera"], "people_m": st["people_m"], "rooms": st["rooms"], "adopted_plates": sorted(ad), "layout_clips": st["layout_clips"], "plate_candidates": st["plate_candidates"],
+            "shots_own_camera": {k: v for k, v in shots.items() if "camera" in v}, "shots_unscaled": un, "problems": probs, "next_actions": nxt,
+            "look_at": [str(p) for p in sorted((pathlib.Path(film) / "blockouts" / "scaled").glob("*.overlay.jpg"))]}
+
+
 def room(film, path, rid, view="front", variant=None):
     """Is this picture (or clip) the room it should be, and is everything where the room master has it?"""
     import cv2
@@ -202,7 +234,7 @@ if __name__ == "__main__":
     try:
         r = {"bible": lambda: bible(a[1]), "scene": lambda: scene(a[1], a[2]), "shot": lambda: shot(a[1], a[2], a[3]), "joins": lambda: joins(a[1], a[2]),
              "frame": lambda: frame(a[1], a[2], a[3:]), "films": lambda: films(a[1]), "sets": lambda: sets(a[1]), "room": lambda: room(a[1], a[2], *a[3:6]),
-             "final": lambda: final(a[1], a[2], a[3])}[a[0]]()
+             "final": lambda: final(a[1], a[2], a[3]), "scale": lambda: scale(a[1])}[a[0]]()
     except Exception as e:
         r = {"what": a[0], "ok": False, "summary": f"{type(e).__name__}: {e}", "problems": [str(e)], "next_actions": []}
     _j(r)

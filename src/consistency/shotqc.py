@@ -68,6 +68,13 @@ def _tail(scene, shot_id, k=4):
 
 
 def qc_take(scene, shot, clip, log=None):
+    """The take checks, as one heavy CPU job (they queue behind renders instead of running beside them)."""
+    from .heavy import heavy
+    with heavy("cpu", lambda *_: None):
+        return _qc_take(scene, shot, clip, log)
+
+
+def _qc_take(scene, shot, clip, log=None):
     T = scene.T; g = scene.bible.gallery(); kind = shot.get("kind", "beat")
     frames = read_frames(clip); very_last = frames[-1] if frames else None
     if shot.get("use"):      # only the part of the take that the edit will show is judged (and only that part is cut in)
@@ -180,6 +187,14 @@ def qc_take(scene, shot, clip, log=None):
             elif mm is not None and mm < T["layout_match_flag"]: flags.append(f"the take follows its layout only loosely (movement match {mm}): compare it with the layout clip")
         except ValueError as e:
             fails.append(f"layout: {e}")
+    # ---- proportions: people against each other and against the scaled layout (only when the film has a measured plan)
+    try:
+        from . import scale
+        sc_ = scale.check_take(scene, shot, frames)
+        if sc_ is not None:
+            res["scale"] = {k: sc_[k] for k in ("people", "layout", "room", "camera") if k in sc_}; fails += sc_["problems"]; flags += sc_["flags"]
+    except Exception as e:      # a broken plan file must not take the other checks down with it
+        flags.append(f"scale check could not run ({type(e).__name__}: {e})")
     if kind == "bridge":      # a slow move must not contain a hard jump of its own
         loc = np.array([np.median(d[max(0, k - 6):k + 7]) for k in range(len(d))]) + 1e-6
         hard = [int(k) for k, x in enumerate(d) if 2 <= k < len(d) - 2 and x > max(4.0 * loc[k], 6.0)]

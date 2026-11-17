@@ -111,6 +111,7 @@ def guide() -> dict:
             "For a long unbroken shot chain takes: each shot's still is frame:<previous shot>:last. Each take is at most 10 s (241 frames). The runner tunes each start frame so detail carries across, the edit levels brightness and eases a jerky start in; after assemble run watch_final.",
             "Exact movement or camera: put a grey layout clip on the shot (\"control\"). A Blender blockout gives the true room and camera path; footage with control_from 'footage' copies a performance onto another character. QC checks the take follows it.",
             "Realism and weak faces: approve the take first, then finish it (finish_takes: facefix, or refine + facefix). The finish is scored on its own against the unfinished take; never lower the identity bar to let a finished clip through.",
+            "True proportions: a film with bible/plan.json (rooms in metres, each character's height, ONE camera lens and height) gets a 3D blockout at real scale. Lay shots out in it (shot \"blocking\" -> blockout_shot -> \"control\"), remake room plates from it (blockout_plate, replate_room, a person looks, adopt_plate), and takes are then checked for people against each other, against the layout and against the room. A face is only large when the camera is close: frame by moving the camera in the blocking, never by enlarging a person. Read skills/studio-scale/SKILL.md.",
             "Places: a house is a set with rooms (SET/ROOM), exits and items (bible/sets.json). Shoot a room only from its locked views; watch_room tells you whether a frame is that room and what is out of place.",
             "One heavy job at a time is enforced for you. Launch long runs through these tools (they run in the background).",
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
@@ -122,7 +123,9 @@ def guide() -> dict:
             "shots[]": {"id": "T01", "kind": "talk | beat | action | bridge | scare | insert", "still": "NAME", "end_still": "NAME (bridge / scare)", "frames": "8k+1, 24 fps",
                         "prompt": "LTX prompt", "line": "spoken words", "use": [0.1, 4.2], "state_in": "pose/facing at the first frame", "state_out": "at the last frame",
                         "shot_size": "wide|medium|close...", "angle": 0, "contact": False, "must_see": ["things the reviewer must confirm"],
-                        "control": "grey layout clip (Blender blockout, or footage with control_from: 'footage'): the take follows its camera and movement frame by frame; see docs/LAYOUT.md"},
+                        "control": "grey layout clip (Blender blockout, or footage with control_from: 'footage'): the take follows its camera and movement frame by frame; see docs/LAYOUT.md",
+                        "blocking": "who stands where in the room in metres, for blockout_shot: {room, camera: {view, from, look, moves}, people: [{char, at, posture, facing, moves}]}; see docs/SCALE.md",
+                        "camera": "only when this shot must depart from the film camera: {lens_mm, height_m, why}"},
             "edit": {"order": ["T01", "T02", {"black": 1.0}], "match_cuts": ["A>B"], "morph": {"A>B": 4}, "grade": "ffmpeg filter", "music": {"file": "...", "gain": -19}, "sfx": [], "subs": True},
         },
         "tools_by_purpose": {
@@ -134,6 +137,7 @@ def guide() -> dict:
             "creator": ["beat_reel", "add_captions", "thumbnail", "carousel", "ad_variations", "dub_transcribe", "dub_render", "enhance", "restyle", "motion_transfer"],
             "sets": ["watch_set", "watch_room", "add_room_view"],
             "finish": ["finish_takes", "finish_check"],
+            "scale": ["watch_scale", "blockout_build", "blockout_plate", "blockout_shot", "replate_room", "adopt_plate"],
         },
         "also_available": "The content-studio MCP has the raw generators (generate_image, edit_image, generate_video, generate_music, generate_speech, lipsync, transcribe) and the Studio web UI runs on port 8790.",
     }
@@ -473,6 +477,52 @@ def finish_check(film: str, unfinished: str, finished: str, characters: str) -> 
     match, the fine detail inside the face before and after, and identity on a second, independent face network.
     characters: comma-separated bible ids, e.g. "NAINA,KABIR"."""
     return _run(["-m", "consistency.finish", "check", str(Path(unfinished).expanduser()), str(Path(finished).expanduser()), _film(film), characters], timeout=600)
+
+
+# ── scale: true proportions ─────────────────────────────────────────────────
+@mcp.tool()
+def watch_scale(film: str) -> dict:
+    """True proportions for a film: its measured plan (rooms in metres, each character's height), the ONE film camera
+    (lens and height), what the 3D blockout has made, which location plates came from it, and every shot that departs
+    from the film camera or is not tied to the scaled set yet. Read skills/studio-scale/SKILL.md first."""
+    return _run(["-m", "consistency.watch", "scale", _film(film)])
+
+
+@mcp.tool()
+def blockout_build(film: str) -> dict:
+    """Build the film's set at true size in Blender from bible/plan.json (2.1 m doors, 2.8 m ceilings, furniture, every
+    room where it really is) and compare what was built with the plan. Seconds, no AI model."""
+    return _run(["-m", "consistency.blockout", _film(film), "build"], timeout=300)
+
+
+@mcp.tool()
+def blockout_plate(film: str, room: str, view: str = "front", dry: bool = False) -> dict:
+    """A grey still of one room view through the film camera, with where every door and table lands in the frame. This
+    is what `replate_room` turns into the photo plate. dry=True only writes the projection."""
+    return _run(["-m", "consistency.blockout", _film(film), "plate", room, view, *(["--dry"] if dry else [])], timeout=300)
+
+
+@mcp.tool()
+def blockout_shot(film: str, scene: str, shot: str, dry: bool = False) -> dict:
+    """The grey layout clip for a shot from its "blocking" (who stands or sits where in the room in metres, who moves
+    when, any camera move), with a dummy of each character's real height. Returns the "control" path to put on the shot
+    and where each face should land; dry=True writes only those numbers so the framing can be judged before rendering."""
+    return _run(["-m", "consistency.blockout", _film(film), "shot", scene, shot, *(["--dry"] if dry else [])], timeout=900)
+
+
+@mcp.tool()
+def replate_room(film: str, room: str, view: str = "front", variant: str = "master", tries: int = 2) -> dict:
+    """Remake a room's photo plate FROM the scaled blockout (an image edit: geometry from the grey still, materials and
+    light from the old plate). Writes a candidate and an overlay with the blockout's edges drawn on it; nothing in the
+    bible changes. Look at the overlay, then `adopt_plate`. Background job (GPU image edit)."""
+    return _job("replate", ["-m", "consistency.blockout", _film(film), "replate", room, view, "--variant", variant, "--tries", str(tries)], f"{room}/{view} {variant}")
+
+
+@mcp.tool()
+def adopt_plate(film: str, room: str, view: str = "front", variant: str = "master") -> dict:
+    """Make an approved replate candidate the location master (the old plate is kept in blockouts/scaled/replaced).
+    Only after a person has looked at the overlay. The bible lock must then be renewed and the stills on that plate rebuilt."""
+    return _run(["-m", "consistency.blockout", _film(film), "adopt", room, view, "--variant", variant])
 
 
 # ── sets: the house ──────────────────────────────────────────────────────────
