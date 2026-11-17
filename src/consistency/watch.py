@@ -57,7 +57,7 @@ def shot(film, scene_id, shot_id, scene=None):
             stills[key] = {"name": sh[key], "ok": ok, "why": why, "identity": m.get("ids"), "flags": m.get("flags"), "file": str(sc.still_path(sh[key]))}
             if not ok:
                 probs.append(f"{key} {sh[key]}: {why or 'not built'}; " + "; ".join(m.get("fails", [])))
-                acts.append(f"python -m consistency.stills <film> {sc.id} {sh[key]}  (if it keeps failing, change the recipe: use compose for faces, or lower the ask)")
+                acts.append(f"python -m consistency.stills <film> {sc.id} {sh[key]}  (if it keeps failing, change the recipe: compose for a close-up of one face, stage for whole people in a room, or lower the ask)")
     status = (rec or {}).get("status", "not rendered"); qc = (rec or {}).get("qc", {})
     if status == "blocked":
         probs.append(f"blocked: {rec.get('why')}"); fails = sorted({f for t in rec.get("takes", []) for f in (t.get("fails") or [])})
@@ -178,14 +178,14 @@ def scale(film):
         try: scn = Scene(film, sp.stem)
         except Exception: continue
         for sh in scn.shots:
-            cam = sc_.camera_for(plan, sh); sd_ = sc_.sidecar(scn, sh, make=False); how = ("scaled layout (made from an OLDER blocking: render it again)" if sd_.get("_stale") else "blocking only, no layout clip" if sd_.get("_no_control") else "scaled layout") if sd_ else ("plate from the blockout" if sc_.plate_view(scn, sh) else None)
+            cam = sc_.camera_for(plan, sh); sd_ = sc_.sidecar(scn, sh, make=False); how = ("scaled layout (made from an OLDER blocking: render it again)" if sd_.get("_stale") else "staged still on a calibrated photo plate" if sd_.get("source") == "stage" else "blocking only, no layout clip" if sd_.get("_no_control") else "scaled layout") if sd_ else ("plate from the blockout" if sc_.plate_view(scn, sh) else None)
             if cam["overridden"]:
                 shots[f"{scn.id}/{sh['id']}"] = {"camera": {k: cam[k] for k in ("lens_mm", "height_m")}, "why": cam["why"]}
                 if not cam["why"]: probs.append(f"{scn.id}/{sh['id']} sets its own camera without a \"why\": the film camera is {plan['camera']['lens_mm']:.0f} mm at {plan['camera']['height_m']} m")
             if how is None: shots.setdefault(f"{scn.id}/{sh['id']}", {})["unscaled"] = True
             else: shots.setdefault(f"{scn.id}/{sh['id']}", {})["scaled_by"] = how
     un = [k for k, v in shots.items() if v.get("unscaled")]
-    if un: nxt.append(f"{len(un)} shot(s) are not tied to the scaled set yet (only the people-against-each-other check can run on them): give them a \"blocking\" and a \"control\", or remake and adopt their location plate")
+    if un: nxt.append(f"{len(un)} shot(s) are not tied to the scaled set yet (only the people-against-each-other check can run on them): make their start still with recipe \"stage\" on a calibrated photo plate (docs/STAGE.md: the way for people who stay where they are), or give them a \"blocking\" and a \"control\" (a layout clip, for shots where the camera or the people travel)")
     return {"what": "scale", "ok": not probs, "summary": st["summary"] + f"; {len(ad)} plate(s) adopted from the blockout; {len(shots) - len(un)}/{len(shots)} shots tied to the scaled set",
             "camera": st["camera"], "people_m": st["people_m"], "rooms": st["rooms"], "adopted_plates": sorted(ad), "layout_clips": st["layout_clips"], "plate_candidates": st["plate_candidates"],
             "shots_own_camera": {k: v for k, v in shots.items() if "camera" in v}, "shots_unscaled": un, "problems": probs, "next_actions": nxt,

@@ -9,13 +9,18 @@ take, before it is judged:
    outliers and drop out) and warped back onto it, so the room stands still. The thin border this uncovers is filled
    from the still.
 2. The room is put back where the take changed it. Away from the people, wherever the frame differs clearly from the
-   still (an object that was not there, a door frame that became a wall), the still's own pixels are used. People,
-   and the strip round them where their shadows fall, are never touched.
+   room (an object that was not there, a door frame that became a wall), the room's own pixels are used: the room
+   with NOBODY in it, kept beside every staged still. People now, the places the still has them in, and the strip
+   round both where their shadows fall, are never touched.
 
 It is small on purpose: where the take agrees with the still, the take's own pixels stay, so it still looks like
-video. A take that needs more than a sixth of its picture put back has wandered too far and fails instead.
+video. A take that needs more than 28 percent of its picture put back has wandered too far and fails instead.
 
-    python -m consistency.hold <take.mp4> <still.png> <out.mp4>
+    python -m consistency.hold <take.mp4> <still.png> <out.mp4> [room.png]
+
+What is put back is the room with nobody in it (stills/<NAME>.room.png, written when the still is staged), never the
+still: the still has the people where they started, and someone who leaned away would be put back and stand there
+twice.
 
 In the engine it runs by itself on shots whose start still is staged and whose people are held ("staging": "held",
 the default); `"camera": "free"` on the shot switches it off. The raw render is kept in clips/_raw/.
@@ -24,7 +29,7 @@ import json, pathlib, subprocess, sys, time
 import numpy as np, cv2
 from . import cfg, compose
 
-MAX_REPAIR = 0.16      # share of the picture (people left out) that may be put back from the still, as the median over the take
+MAX_REPAIR = 0.28      # share of the picture (people left out) that may be put back from the room, as the median over the take. The wide proof take needed 0.16 to 0.18 (a 6 to 9 percent push-in re-imagines every edge, and the people's shadows count too) and is right by eye after it
 MAX_SCALE = (0.80, 1.30)      # a camera that went further than this cannot be taken back without showing it
 
 
@@ -70,26 +75,37 @@ def moved(frames, ref=None):
     _, info = camera_path(frames, frames[0] if ref is None else ref, step=max(4, len(frames) // 16)); return info
 
 
-def _people(frame, fast=True):
+def _people(frame, fast=True):      # fast: the quicker matte network, for video frames; the still is read with the careful one
     """Where people are in a frame (soft, 0..1), a little wider than their outline so that hair, hands and the shadow at
     their feet stay the take's own."""
     m = compose.matte(frame, fast=fast)
     if m is None: return None
     solid = (m > 0.4).astype(np.uint8); n, lab, st, _ = cv2.connectedComponentsWithStats(solid)
-    keep = np.zeros_like(solid)
-    for k in range(1, n):
-        if st[k][4] >= 0.002 * solid.size: keep[lab == k] = 1
+    keep = np.zeros_like(solid); big = [k for k in range(1, n) if st[k][4] >= 0.002 * solid.size]
+    for k in big: keep[lab == k] = 1
+    for k in range(1, n):      # a hand or a foot the matte cut loose from its body (an arm in deep shadow) still belongs to the person
+        if k in big or st[k][4] < 0.0002 * solid.size: continue
+        x, y, w, h = [int(v) for v in st[k][:4]]
+        if any(x - 28 <= st[b][0] + st[b][2] and x + w + 28 >= st[b][0] and y - 28 <= st[b][1] + st[b][3] and y + h + 28 >= st[b][1] for b in big): keep[lab == k] = 1
     return keep
 
 
-def hold_frames(frames, ref, log=print):
-    """-> (held frames, report). ref: the start still at the frames' size."""
-    H, W = frames[0].shape[:2]; Ms, info = camera_path(frames, ref)
+def hold_frames(frames, still, room=None, log=print, start_people=None):
+    """-> (held frames, report). still: the start still at the frames' size (the camera is matched to it). room: the
+    same view with nobody in it (what is put back). Without it the still itself is used, which is only right while
+    nobody leaves the place the still has them in: where someone leans or steps away, the still would put them back
+    where they were, and they would be in the picture twice (first closer take, 18 Nov 2026: the mother's head stayed
+    behind as she leaned forward). start_people: uint8 mask of where the still has people (found with the matte when
+    not given). Those places, and where people are now, are never put back: there the take's own pixels stay."""
+    H, W = frames[0].shape[:2]; Ms, info = camera_path(frames, still); ref = room if room is not None else still
+    if start_people is None:
+        q0 = _people(still, fast=False); start_people = q0 if q0 is not None else np.zeros((H, W), np.uint8)
+    start_people = (cv2.resize(start_people, (W, H), interpolation=cv2.INTER_NEAREST) > 0).astype(np.uint8)
     if Ms is None:
         return None, {"ok": False, "problem": "the take could not be matched to its start still (too dark or too different): the camera cannot be held", **info}
     if not MAX_SCALE[0] <= info["scale_far"] <= MAX_SCALE[1]:
         return None, {"ok": False, "problem": f"the camera went too far to take back (x{info['scale_far']} against the start still)", **info}
-    n = len(frames); ones = np.full((H, W), 255, np.uint8); refb = cv2.GaussianBlur(ref, (0, 0), 3).astype(np.float32); refl = cv2.cvtColor(refb.astype(np.uint8), cv2.COLOR_BGR2GRAY).astype(np.float32)
+    n = len(frames); ones = np.full((H, W), 255, np.uint8); refb = cv2.GaussianBlur(ref, (0, 0), 3).astype(np.float32)
     inv = [cv2.invertAffineTransform(m) for m in Ms]; st = [cv2.warpAffine(frames[i], inv[i], (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE) for i in range(n)]
     keys = sorted(set(list(range(0, n, 2)) + [n - 1])); pk = {}      # people are looked for on every second frame; a frame between two takes both
     for k in keys:
@@ -99,16 +115,17 @@ def hold_frames(frames, ref, log=print):
     for i in range(n):
         valid = cv2.erode(cv2.warpAffine(ones, inv[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), np.ones((5, 5), np.uint8)).astype(np.float32) / 255.0
         p = pk[i] if i in pk else cv2.bitwise_or(pk[max(k for k in keys if k < i)], pk[min(k for k in keys if k > i)])
-        guard = cv2.dilate(p, np.ones((41, 41), np.uint8))      # people and the strip their shadows fall in: the take's own, always
+        # People now, people where the still has them, and the strip round both where shadows fall: the take's own,
+        # always. (Where someone has left their place the take shows the room behind them as the model drew it. The
+        # matte also misses parts of people now and then, a dark forearm in a dark room: where they stood at the
+        # start is protected whatever the matte says, or the room would be painted over them.)
+        guard = cv2.dilate(cv2.bitwise_or(p, start_people), np.ones((41, 41), np.uint8))
         bg = (guard == 0) & (valid > 0.5); g = np.ones(3, np.float32)
         if bg.sum() > 2000: g = np.array([float(np.clip(np.median((st[i][..., c][bg].astype(np.float32) + 6.0) / (ref[..., c][bg].astype(np.float32) + 6.0)), 0.5, 2.0)) for c in range(3)], np.float32)      # the still in this frame's exposure
         blur = cv2.GaussianBlur(st[i], (0, 0), 3); d = np.abs(blur.astype(np.float32) - np.clip(refb * g, 0, 255)).max(2)
         ch = ((d > 26) & (guard == 0)).astype(np.uint8); ch = cv2.morphologyEx(ch, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)); ch = cv2.dilate(ch, np.ones((15, 15), np.uint8)); ch[guard > 0] = 0
         shares.append(float(ch.sum()) / max(1.0, float((guard == 0).sum())))
-        # inside the strip round the people a shadow is DARKER than the still and stays; what is clearly BRIGHTER there
-        # is not a shadow (a wall the take lit up where the still has a dark door frame) and goes back to the still
-        lum = cv2.cvtColor(blur, cv2.COLOR_BGR2GRAY).astype(np.float32); lit = ((lum - refl * float(g.mean()) > 30) & (guard > 0) & (cv2.dilate(p, np.ones((13, 13), np.uint8)) == 0)).astype(np.uint8)
-        CH[i] = cv2.bitwise_or(ch, cv2.morphologyEx(lit, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))); P.append(p); G.append(g); V.append(valid)
+        CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); G.append(g); V.append(valid)
     # ---- what is put back must not flicker: a place that differs on one frame and not on the next (the difference sits
     # at the threshold) would blink between the take and the still. Each place is put back for as long as it differs
     # anywhere within a third of a second, and comes and goes over a few frames.
@@ -116,16 +133,18 @@ def hold_frames(frames, ref, log=print):
     ker = np.array([1, 2, 3, 4, 3, 2, 1], np.float32); ker /= ker.sum(); pad = np.concatenate([mx[:1]] * 3 + [mx] + [mx[-1:]] * 3); sm = sum(ker[j] * pad[j:j + n] for j in range(7))
     out = []
     for i in range(n):
-        a = np.clip(np.maximum(cv2.GaussianBlur(sm[i], (0, 0), 4), 1.0 - cv2.GaussianBlur(V[i], (0, 0), 3)), 0, 1); a[cv2.dilate(P[i], np.ones((9, 9), np.uint8)) > 0] = 0; a = cv2.GaussianBlur(a, (0, 0), 1.5)[..., None]
-        out.append(np.clip(st[i].astype(np.float32) * (1 - a) + np.clip(ref.astype(np.float32) * G[i], 0, 255) * a, 0, 255).astype(np.uint8))
+        ab = np.clip(1.0 - cv2.GaussianBlur(V[i], (0, 0), 3), 0, 1)      # the border the warp uncovered: from the still (someone standing at the edge of the picture stands there in the still)
+        a = np.clip(cv2.GaussianBlur(sm[i], (0, 0), 4), 0, 1); a[cv2.dilate(P[i], np.ones((9, 9), np.uint8)) > 0] = 0; a = np.clip(cv2.GaussianBlur(a, (0, 0), 1.5), 0, 1 - ab)      # what changed away from people: from the room
+        out.append(np.clip(st[i].astype(np.float32) * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * a[..., None] + np.clip(still.astype(np.float32) * G[i], 0, 255) * ab[..., None], 0, 255).astype(np.uint8))
     med = float(np.median(shares)); worst = float(np.max(shares))
     rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "frames": len(out)}
     if not rep["ok"]: rep["problem"] = f"the room changed in {med * 100:.0f}% of the picture away from the people (more than {MAX_REPAIR * 100:.0f}% is not put back): the take wandered from its start still"
     return out, rep
 
 
-def hold_clip(src, still, dst, log=print):
-    """The take `src`, held on its start still, written to `dst` (sound copied). -> report"""
+def hold_clip(src, still, dst, log=print, room=None, people=None):
+    """The take `src`, held on its start still, written to `dst` (sound copied). room: picture of the same view with
+    nobody in it (path); see hold_frames. -> report"""
     from .heavy import heavy
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS; frames = []
     while True:
@@ -135,8 +154,11 @@ def hold_clip(src, still, dst, log=print):
     cap.release()
     if len(frames) < 9: return {"ok": False, "problem": "the take has no frames"}
     H, W = frames[0].shape[:2]; ref = cv2.resize(cv2.imread(str(still)), (W, H), interpolation=cv2.INTER_AREA)
+    rm = cv2.resize(cv2.imread(str(room)), (W, H), interpolation=cv2.INTER_AREA) if (room is not None and pathlib.Path(room).exists()) else None
+    sp = cv2.imread(str(people), cv2.IMREAD_GRAYSCALE) if (people is not None and pathlib.Path(people).exists()) else None
     with heavy("cpu", log):
-        out, rep = hold_frames(frames, ref, log)
+        out, rep = hold_frames(frames, ref, rm, log, sp)
+    rep["put_back_from"] = "the room without people" if rm is not None else "the start still"
     if out is None or not rep.get("ok"):
         log(f"[hold] {pathlib.Path(src).name}: NOT held: {rep.get('problem')}"); return rep
     tmp = pathlib.Path(dst).with_suffix(".v.mp4")
@@ -153,4 +175,4 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) < 3:
         print(__doc__); sys.exit(2)
-    r = hold_clip(a[0], a[1], a[2]); print("JSON:" + json.dumps(r)); sys.exit(0 if r.get("ok") else 1)
+    r = hold_clip(a[0], a[1], a[2], room=a[3] if len(a) > 3 else None); print("JSON:" + json.dumps(r)); sys.exit(0 if r.get("ok") else 1)

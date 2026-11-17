@@ -73,7 +73,7 @@ def check_still(scene, img_path, spec, log=None):
     if len(big_extras) > allowed and not spec.get("crowd"):
         fails.append(f"{len(big_extras)} extra face(s) in frame that are not in the shot's cast")
     hs = spec.get("hands", {})
-    hmax = hs.get("max", 2 * max(1, len(chars)))
+    hmax = hs.get("max", 2 * max(1, len(chars)) + 2 * scene.bible.prop_faces(spec["props"] if spec.get("props") is not None else scene.spec.get("props")))      # a doll has two hands of its own
     hres = hands.detect([img_path]).get(str(img_path)) or []
     hf, hfl, hstat = hands.judge([hres], hmax, hs.get("expected", False), hs.get("count"))
     fails += hf; flags += hfl

@@ -366,6 +366,19 @@ def guide(plate, cal, people, plan, out):
     cv2.imwrite(str(out), im, [cv2.IMWRITE_JPEG_QUALITY, 90]); return out
 
 
+def room(scene, spec, name="still"):
+    """The room of a staged still with nobody in it: the plate at the frame size, cut to "frame" when the still is a
+    closer framing from the same camera (a part of the plate [x0, y0, x1, y1], shares, made the whole picture; "at"
+    then means that picture). -> (BGR picture, the frame as used or None)"""
+    from .stills import resolve
+    base = cv2.resize(cv2.imread(str(resolve(scene, spec["plate"])[0])), (cfg.W, cfg.H), interpolation=cv2.INTER_AREA); H, W = base.shape[:2]
+    if not spec.get("frame"): return base, None
+    x0, y0, x1, y1 = [float(v) for v in spec["frame"]]; y1 = min(1.0, y0 + (x1 - x0))      # the same shape as the plate (shares of width and height, so equal spans)
+    if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1) or (x1 - x0) < 0.45:
+        raise ValueError(f"still {name}: \"frame\" {spec['frame']} must lie inside the plate and be at least 0.45 of its width (closer than that the room goes soft; a close-up of one face is the compose recipe)")
+    return cv2.resize(base[int(round(y0 * H)):int(round(y1 * H)), int(round(x0 * W)):int(round(x1 * W))], (W, H), interpolation=cv2.INTER_LANCZOS4), [x0, y0, x1, y1]
+
+
 IN_BED = ("lying", "sitting_up")
 NOT_IN_BED = ("{who} is \"{posture}\": someone in bed cannot be staged into a wide room picture. Tried three ways on 18 Nov 2026 (a cut filled by the body, a cut "
               "showing the bed, the whole picture): where the bed is small the picture model paints a new room, draws the person twice or as large as the bed, and "
@@ -385,13 +398,9 @@ def build(scene, name, spec, out, log=print, dry=False):
     cal = calib_mod.load(scene.P, lid) if not spec.get("calib") else calib_mod.Calib(**spec["calib"])
     if cal is None:
         raise ValueError(f"the plate {spec['plate']} is not calibrated: python -m consistency.calib <film> solve {lid} --ref what:height_m:floor_y:top_y (two things of known height on its floor), see docs/STAGE.md")
-    base = cv2.resize(cv2.imread(str(plate_p)), (cfg.W, cfg.H), interpolation=cv2.INTER_AREA); H, W = base.shape[:2]; plan = scale.load_plan(scene.P) or {}
-    if spec.get("frame"):      # a closer framing from the same camera: a part of the plate [x0, y0, x1, y1] (shares), made the whole picture. "at" then means this picture.
-        x0, y0, x1, y1 = [float(v) for v in spec["frame"]]; y1 = min(1.0, y0 + (x1 - x0))      # the same shape as the plate (shares of width and height, so equal spans)
-        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1) or (x1 - x0) < 0.45:
-            raise ValueError(f"still {name}: \"frame\" {spec['frame']} must lie inside the plate and be at least 0.45 of its width (closer than that the room goes soft; a close-up of one face is the compose recipe)")
-        base = cv2.resize(base[int(round(y0 * H)):int(round(y1 * H)), int(round(x0 * W)):int(round(x1 * W))], (W, H), interpolation=cv2.INTER_LANCZOS4)
-        cal = calib_mod.Calib((cal.yh - y0) / (y1 - y0), cal.hc, **dict(cal.info, frame=[x0, y0, x1, y1]))
+    base, fr_ = room(scene, spec, name); H, W = base.shape[:2]; plan = scale.load_plan(scene.P) or {}
+    if fr_: cal = calib_mod.Calib((cal.yh - fr_[1]) / (fr_[3] - fr_[1]), cal.hc, **dict(cal.info, frame=fr_))      # the calibration, carried over to the closer framing
+    cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.room.png"), base)      # the room of this still with nobody in it: what a take on it is held to (consistency.hold)
     work = pathlib.Path(out).parent / "_work" / name; work.mkdir(parents=True, exist_ok=True); people = sorted(spec.get("people", []), key=lambda p: p["at"][1])      # far ones first
     g = guide(base, cal, people, plan, work / "guide.jpg"); rep = {"name": name, "plate": str(plate_p), "plate_ref": prov, "calib": cal.as_dict(), "guide": str(g), "people": [], "problems": [], "flags": [], "chars": {}}
     if dry:
@@ -413,6 +422,7 @@ def build(scene, name, spec, out, log=print, dry=False):
         rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"),
                                    **({} if (big and front) else {"why": "turned away from the camera" if not front else f"small in this frame (about {ipd:.0f} px between the eyes): identity {rec.get('identity')} was measured in the staged crop"})}
     side = sidecar(people, rep["people"], cal, plan, W, H); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
+    cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.people.png"), taken * 255)      # where the still has people: a take held on this still never has the room put back there
     cv2.imwrite(str(out), base); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])
     (work / "stage.json").write_text(json.dumps(rep, indent=1)); return rep
 

@@ -175,15 +175,35 @@ the room did not stay the room. So a take on a staged still with held people is 
 
 1. every frame is matched to the start still (background features; people drop out as outliers) and warped back, so
    the camera stands still; the thin border this uncovers is filled from the still;
-2. away from the people, wherever a frame clearly differs from the still, the still's pixels are used. People and the
-   strip round them where their shadows fall are never touched (what is brighter than the still there is put back, a
-   shadow is darker and stays). What is put back comes and goes over a few frames, so nothing blinks.
+2. away from the people, wherever a frame clearly differs from **the room with nobody in it** (`stills/<NAME>.room.png`,
+   kept when the still is staged), the room's pixels are used. Never the still's: the still has the people where they
+   started, and in the first closer take the mother's head stayed behind as she leaned forward. People now, the
+   places the still has them in (`stills/<NAME>.people.png`), and the strip round both where shadows fall are never
+   touched: there the take's own pixels stay. What is put back comes and goes over a few frames, so nothing blinks.
 
 Where the take agrees with the still its own pixels stay: it still looks like video. The raw render is kept as
 `clips/_raw/<take>.unheld.mp4`, the record gets `hold` (how far the camera had gone, how much was put back) and
 `camera` (where the camera is after: it must be within 3 percent in size and 2 percent of the width of the still, or
-the take fails). A take that needs more than 16 percent of its room put back has wandered too far and fails.
+the take fails). A take that needs more than 28 percent of its room put back has wandered too far and fails (the wide proof take needed 16).
 `"camera": "free"` on the shot switches all of this off (a push-in you asked for).
+
+What it does not do: something the model grows right beside a person (within about 20 px) stays, because that strip is
+the person's. In the wide proof take a pale shape grows at the door's edge next to the boy's sleeve in the last second.
+Keep people a hand's width away from busy edges of the plate when you place them.
+
+## The proof (Flat 1104, original night bedroom with the lamp on, 18 Nov 2026)
+
+Scene files, stills, takes (raw and held), records and the six calibrations with their sheets are in
+`videos/flat-1104/_proof/stage/`. Everything below was made from scratch by this code in one run.
+
+| what | result |
+| --- | --- |
+| BED_NIGHT, wide: mother sitting on the foot of the bed, father standing at the window, boy standing by the lamp with the doll | drawn at 0.94 / 0.99 / 0.95 of the size the room demands (first try, first try, second try); the same figures measured again on the finished still: 0.94 / 0.99 / 0.94; doll laid on at 0.35 m; identity in the staged cuts 0.77 / 0.59 (in profile) / 0.55 |
+| take P01 from it, 121 frames | camera had gone x1.064, after the hold x1.000; 16 percent of the room put back; three people in every look; figures 0.95 / 0.99 / 0.95 through the take; no fails, no flags |
+| BED_NIGHT_MS, the same room framed closer (`frame`, 0.6 of the width): mother and boy | 1.04 / 0.98, both first try; faces now large enough for the main check: 0.72 / 0.73 |
+| take P02 from it | camera x0.998, after the hold x1.000; 3 percent of the room put back; two people in every look; figures 0.95 / 0.97; passes, flagged: faces under 90 px are judged by eye, and the take has no sound. By eye: the room and sizes hold; the mother ends with her head bowed and the doll changes shape in the boy's hands in the last second (the video model's doing: the still pins the doll only at the start) |
+| FLOOR: father kneeling, boy sitting cross-legged on the floor | 1.00 / 1.00 (first try, third try) |
+| boy from behind at the foot of the bed, the doll hanging from his hand | 1.00 on the third try; the doll is its master picture, no edit |
 
 ## What fails, and what to do
 

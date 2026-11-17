@@ -78,7 +78,12 @@ def hold_take(scene, shot, out, log=print):
     from . import hold
     rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True); raw = rawd / (out.stem + ".unheld.mp4"); rp = rawd / (out.stem + ".hold.json")
     if raw.exists() and rp.exists(): return dict(json.loads(rp.read_text()), again=True)
-    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(out, scene.still_path(shot["still"]), tmp, log=lambda *_: None)
+    sp = scene.still_path(shot["still"]); rm = sp.with_name(f"{shot['still']}.room.png")
+    if not rm.exists():      # a still staged before the room picture was kept: it is the plate (cut to the still's frame), nothing is generated
+        from . import stage
+        import cv2
+        cv2.imwrite(str(rm), stage.room(scene, scene.spec["stills"][shot["still"]], shot["still"])[0])
+    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(out, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"))
     if rep.get("ok") and tmp.exists():
         out.replace(raw); tmp.replace(out); rep["raw"] = f"_raw/{raw.name}"
         log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}, {rep['put_back_median'] * 100:.0f}% of the room put back); raw render kept as clips/_raw/{raw.name}")

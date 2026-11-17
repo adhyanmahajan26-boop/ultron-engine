@@ -270,7 +270,7 @@ def _qc_take(scene, shot, clip, log=None):
         if jd is not None and jd > T["scene_jump"]: fails.append(f"the place changes during the take (background distance {jd:.2f})")
     # ---- hands
     hs = dict(scene.spec["stills"].get(shot.get("still", ""), {}).get("hands", {}), **shot.get("hands", {}))
-    hmax = hs.get("max", 2 * max(1, len(chars)))
+    hmax = hs.get("max", 2 * max(1, len(chars)) + 2 * prop_faces)      # a doll in the picture has two hands of its own (18 Nov 2026: "6 visible, at most 4 allowed" on a boy holding the doll)
     with tempfile.TemporaryDirectory() as td:
         pick = [int(x) for x in np.linspace(1, n - 2, 8)]
         paths = []
