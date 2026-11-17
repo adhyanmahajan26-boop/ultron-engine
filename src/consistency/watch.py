@@ -173,6 +173,7 @@ def scale(film):
     for r, rv in st["rooms"].items():
         missing = [v for v in rv["views"] if f"{r}__{v}.png" not in rv["grey_plates"]]
         if missing: nxt.append(f"{r}: no grey plate yet for view(s) {', '.join(missing)}: python -m consistency.blockout {film} plate {r} <view>")
+        for vw, t in rv.get("tilted_views", {}).items(): probs.append(f"{r}/{vw} tilts {abs(t)} degrees: walls lean and the plate model will straighten them, moving the furniture. Keep room views under 5 degrees (raise the look height in the plan)")
     for sp in sorted((pathlib.Path(film) / "scenes").glob("*.json")):
         try: scn = Scene(film, sp.stem)
         except Exception: continue

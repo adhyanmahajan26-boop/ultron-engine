@@ -96,7 +96,22 @@ def plate(film, room, view="front", dry=False, log=print, doors=None):
     _run(film, {"do": "plate", "room": room, "view": view, "dry": dry, "doors": doors or {}}, log)
     p = _dir(film) / f"{room}__{view}.png"
     if not dry: _grey(p)
-    log(f"[blockout] {room}/{view}: {'projection only' if dry else p}"); return p
+    log(f"[blockout] {room}/{view}: {'projection only' if dry else p}")
+    t = tilt(film, room, view)
+    if t is not None and abs(t) > TILT_MAX:
+        log(f"[blockout] WARNING {room}/{view} tilts {abs(t):.1f} degrees {'down' if t > 0 else 'up'}: walls lean in the grey picture and the picture model straightens them, which moves every door, window and wardrobe. "
+            f"For a room plate keep the tilt under {TILT_MAX:.0f} degrees: raise the view's look height toward the camera height, or lower the camera.")
+    return p
+
+
+TILT_MAX = 5.0
+
+
+def tilt(film, room, view):
+    """How far a room view's camera tilts, in degrees (down is positive), from the projection the blockout wrote."""
+    sp = _dir(film) / f"{room}__{view}.scale.json"
+    try: return float(json.loads(sp.read_text())["frame"]["cam"]["pitch_deg"])
+    except Exception: return None
 
 
 def shot(film, scene_id, shot_id, dry=False, log=print):
@@ -352,7 +367,9 @@ def status(film):
     plan = scale.load_plan(film); d = _dir(film)
     if plan is None:
         return {"ok": False, "summary": "no measured plan for this film", "problems": [f"{scale.plan_path(film)} is missing"], "next_actions": ["write bible/plan.json (docs/SCALE.md), then: blockout build"]}
-    rooms = {r: {"size_m": v.get("size"), "views": list(v.get("views", {"front": {}})), "grey_plates": sorted(p.name for p in d.glob(f"{r}__*.png"))} for sv in plan["sets"].values() for r, v in sv["rooms"].items() if v.get("size")}
+    rooms = {r: {"size_m": v.get("size"), "views": list(v.get("views", {"front": {}})), "grey_plates": sorted(p.name for p in d.glob(f"{r}__*.png")),
+                 "tilted_views": {vw: round(tilt(film, r, vw), 1) for vw in v.get("views", {"front": {}}) if tilt(film, r, vw) is not None and abs(tilt(film, r, vw)) > TILT_MAX}}
+             for sv in plan["sets"].values() for r, v in sv["rooms"].items() if v.get("size")}
     return {"ok": True, "camera": plan["camera"], "people_m": {c: (v["height_m"] if isinstance(v, dict) else v) for c, v in plan.get("people", {}).items()}, "rooms": rooms,
             "built": [p.name for p in d.glob("*.blend")], "adopted_plates": sorted(scale.adopted(film)), "layout_clips": sorted(p.name for p in d.glob("*.mp4")), "plate_candidates": sorted(p.name for p in d.glob("*__*.png") if not any(p.name.startswith(r + "__") for r in rooms)),
             "summary": f"film camera {plan['camera']['lens_mm']:.0f} mm at {plan['camera']['height_m']} m; {len(rooms)} rooms in the plan"}
