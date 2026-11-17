@@ -513,7 +513,7 @@ def blockout_shot(film: str, scene: str, shot: str, dry: bool = False) -> dict:
 
 
 @mcp.tool()
-def replate_room(film: str, room: str, view: str = "front", variant: str = "master", tries: int = 2, look: str = "text", style_from: str = "") -> dict:
+def replate_room(film: str, room: str, view: str = "front", variant: str = "master", tries: int = 2, look: str = "text", style_from: str = "", seed: int = -1) -> dict:
     """Remake a room's photo plate FROM the scaled blockout. look "text" (default): the grey still is the only picture
     and materials and light come in words from the plan's "look" fields, so nothing from an old plate can be copied in.
     look "plate" adds the old plate (or style_from "loc:ID") as a second picture: only for comparison, it copies
@@ -522,17 +522,18 @@ def replate_room(film: str, room: str, view: str = "front", variant: str = "mast
     `adopt_plate`. Background job (GPU image edit)."""
     args = ["-m", "consistency.blockout", _film(film), "replate", room, view, "--variant", variant, "--tries", str(tries), "--look", look]
     if style_from: args += ["--style-from", style_from]
+    if seed >= 0: args += ["--seed", str(seed)]      # every run makes NEW attempts by itself; a seed picks where to start
     return _job("replate", args, f"{room}/{view} {variant}")
 
 
 @mcp.tool()
-def adopt_plate(film: str, room: str, view: str = "front", variant: str = "master", force: bool = False, variants: bool = True) -> dict:
+def adopt_plate(film: str, room: str, view: str = "front", variant: str = "master", force: bool = False, variants: bool = True, attempt: int = -1) -> dict:
     """Make an approved replate candidate the location master (the old plate is kept in blockouts/scaled/replaced). A
     view the bible does not have yet becomes a new location (bible.json, refs, the room's view in sets.json). With
     `variants` the location's other versions (night ...) are remade from the new master (GPU image edits), so day and
     night share one geometry. Only after a person has looked at the overlay. The bible lock (and the set lock for a
     new view) must then be renewed and the stills on that plate rebuilt. Background job."""
-    return _job("adopt", ["-m", "consistency.blockout", _film(film), "adopt", room, view, "--variant", variant, *(["--force"] if force else []), *([] if variants else ["--no-variants"])], f"{room}/{view} {variant}")
+    return _job("adopt", ["-m", "consistency.blockout", _film(film), "adopt", room, view, "--variant", variant, *(["--force"] if force else []), *([] if variants else ["--no-variants"]), *(["--attempt", str(attempt)] if attempt >= 0 else [])], f"{room}/{view} {variant}")
 
 
 # ── sets: the house ──────────────────────────────────────────────────────────

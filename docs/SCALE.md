@@ -167,3 +167,18 @@ same room ... change only <the light>": the old variant prompts list things the 
 door) and would paint them back. Old masters and variants are kept in `blockouts/scaled/replaced/`.
 After any adopt the bible lock no longer matches (and the set lock, for a new view): nothing renders on the film
 until `bible lock --by NAME` is run again. That lock is provisional; a person's approval is recorded separately.
+
+## Lessons from the first real plates (17 Nov 2026)
+- **A retry must be a different attempt.** The edit model returns the same picture for the same words and size. Each
+  `replate` run now walks on through a pool of wording x size pairs (15 for the text look), remembers where it
+  stopped, and keeps every attempt (`<LOC>__master.a<N>.png` and its overlay). `--seed N` picks the starting pair.
+  `adopt --attempt N` takes the one a person chose, whatever the score said.
+- **The geometry number is not a judge.** It passed a plate with doubled doors (0.73) and failed a clean one (0.59).
+  It only orders the attempts and flags anything under 0.50. `adopt` no longer refuses on it.
+- **Say how a door is seen.** In a corridor the side doors are edge-on. Told "a white door with a lever handle", the
+  model turned one to face the camera and gave it two handles. The blockout now records how squarely the camera sees
+  each opening (`turn_deg`), and `in_view` writes "in the left wall: a white panelled door, seen edge-on ... a narrow
+  upright strip" and counts only the doors that face the camera for handles.
+- **Look text names surfaces, not things.** "Daylight through the windows" made two windows appear in a view without
+  one; "white light switches" made fifteen switch boards. Write "daylight from out of view"; leave out anything that
+  is not in every view of the room. Things belong in the plan as openings or furniture with their own `look`.

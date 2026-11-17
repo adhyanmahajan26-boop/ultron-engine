@@ -151,7 +151,7 @@ def wall(room, side, size, openings):
             elif side == "left": box(f"{room}_{o['id']}_{tag}", room, 0.01, u, z, 0.06, wu, hz, tone="frame")
             else: box(f"{room}_{o['id']}_{tag}", room, w - 0.01, u, z, 0.06, wu, hz, tone="frame")
         at(a - fr / 2, sill, fr, o["height"], "jambL"); at(b + fr / 2, sill, fr, o["height"], "jambR"); at(mid, head, o["width"] + 2 * fr, fr, "head")
-        kind = o.get("kind", "door"); KINDS[o["id"]] = kind
+        kind = o.get("kind", "door"); KINDS[(room, o["id"])] = kind
         if kind == "window":
             at(mid, sill + o["height"] / 2 - 0.02, o["width"], 0.04, "bar")
         elif kind == "glass":      # a glazed sliding door: two tall panes with an upright between them, never a rail across
@@ -163,7 +163,7 @@ def wall(room, side, size, openings):
 
 def furniture(room, f):
     t = STD["furniture"].get(f.get("type", ""), {}); w, d, h = f.get("size", t.get("size", [0.5, 0.5, 0.5])); z = f.get("z", t.get("z", 0.0)); x, y = f["at"]
-    KINDS[f["id"]] = f.get("type", "box")
+    KINDS[(room, f["id"])] = f.get("type", "box")
     soft = t.get("soft", False); o = box(f"{room}_{f['id']}", room, x, y, z, w, d, h, f.get("rot", 0), tone=f.get("tone", t.get("tone", "furniture")))
     if soft: soften(o)
     for extra in t.get("extra", []):      # e.g. a headboard behind a bed, pillows, the back of a sofa
@@ -264,7 +264,7 @@ def project(p):
     v = world_to_camera_view(sc, sc.camera, Vector(p)); return [round(v.x, 4), round(1 - v.y, 4), round(v.z, 3)]      # x, y from the top-left, distance
 
 
-def snapshot(people, refs):
+def snapshot(people, refs, room=None):
     """Where every dummy's head and every reference lands in the frame right now."""
     bpy.context.view_layer.update(); W = sc.render.resolution_x; out = {"people": {}, "refs": {}}
     cam = sc.camera; f_px = cam.data.lens / cam.data.sensor_width * W
@@ -273,12 +273,17 @@ def snapshot(people, refs):
     for cid, root in people.items():
         p = root.matrix_world.translation; eye = project((p.x, p.y, root["eye_m"])); top = project((p.x, p.y, root["top_m"])); feet = project((p.x, p.y, 0.0))
         out["people"][cid] = {"eye": eye[:2], "top_y": top[1], "feet_y": feet[1], "dist_m": eye[2], "ipd_px": round(f_px * root["ipd_m"] / max(eye[2], 0.05), 2), "in_front": eye[2] > 0, "eye_m": round(float(root["eye_m"]), 3)}
-    for rid, (pts, size) in refs.items():
+    cpos = cam.matrix_world.translation
+    for rid, ref in refs.items():
+        pts, size = ref[0], ref[1]; normal = ref[2] if len(ref) > 2 else None
         pr = [project(q) for q in pts]
         if min(q[2] for q in pr) < 0.15: continue      # behind or at the camera: not in this view
         bx = [min(q[0] for q in pr), min(q[1] for q in pr), max(q[0] for q in pr), max(q[1] for q in pr)]
         if bx[2] < 0 or bx[0] > 1 or bx[3] < 0 or bx[1] > 1: continue      # outside the frame
-        out["refs"][rid] = {"box": [round(v, 4) for v in bx], "dist_m": round(sum(q[2] for q in pr) / len(pr), 3), "height_m": size, "kind": KINDS.get(rid, "")}
+        out["refs"][rid] = {"box": [round(v, 4) for v in bx], "dist_m": round(sum(q[2] for q in pr) / len(pr), 3), "height_m": size, "kind": KINDS.get((room, rid), "")}
+        if normal is not None:      # 0 = the opening faces the camera squarely, 90 = seen edge-on along its wall
+            cx, cy = sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts); vx, vy = cpos.x - cx, cpos.y - cy; n = math.hypot(vx, vy) or 1.0
+            out["refs"][rid]["turn_deg"] = round(math.degrees(math.acos(min(1.0, abs(vx * normal[0] + vy * normal[1]) / n))), 1)
     return out
 
 
@@ -288,7 +293,7 @@ def refs_for(room):
     for o in r.get("openings", []):
         a, b = o["from"], o["from"] + o["width"]; z0, z1 = o.get("sill", 0.0), o.get("sill", 0.0) + o["height"]
         xy = {"back": [(a, d), (b, d)], "front": [(a, 0), (b, 0)], "left": [(0, a), (0, b)], "right": [(w, a), (w, b)]}[o["wall"]]
-        out[o["id"]] = ([(*to_world(room, *q), z) for q in xy for z in (z0, z1)], o["height"])
+        out[o["id"]] = ([(*to_world(room, *q), z) for q in xy for z in (z0, z1)], o["height"], rot2((0, 1) if o["wall"] in ("back", "front") else (1, 0), r.get("rot", 0)))
     for f in r.get("furniture", []):
         if f.get("prop") and not (PROPS is True or f["id"] in (PROPS or [])): continue
         t = STD["furniture"].get(f.get("type", ""), {}); fw, fd, fh = f.get("size", t.get("size", [0.5, 0.5, 0.5])); z = f.get("z", t.get("z", 0.0)); x, y = f["at"]
@@ -326,7 +331,7 @@ if do == "plate":
     room = job["room"]; v = dict(SET["rooms"][room].get("views", {}).get(job.get("view", "front"), {})); w, d = SET["rooms"][room]["size"]
     frm = v.get("cam", [w / 2, 0.35]); look = v.get("look", [w / 2, d]); hgt = v.get("height_m", CAM["height_m"]); lens = v.get("lens_mm", CAM["lens_mm"])
     camera(room, frm, look, hgt, lens); sc.frame_start = sc.frame_end = 1; set_doors(job.get("doors"), room)
-    name = f"{room}__{job.get('view', 'front')}"; snap = snapshot({}, refs_for(room))
+    name = f"{room}__{job.get('view', 'front')}"; snap = snapshot({}, refs_for(room), room)
     json.dump({"room": room, "view": job.get("view", "front"), "camera": {"lens_mm": lens, "height_m": hgt, "from": frm, "look": look}, "frame": snap, "size": list(job.get("size", [1024, 576]))}, open(os.path.join(out, name + ".scale.json"), "w"), indent=1)
     if not job.get("dry"):
         sc.render.filepath = os.path.join(out, name + ".png"); bpy.ops.render.render(write_still=True)
@@ -351,7 +356,7 @@ elif do == "shot":
     set_doors(b.get("doors"), room, animate=True)
     refs = refs_for(room); frames = {}
     for f in sorted(set(list(range(1, n + 1, 4)) + [n])):
-        sc.frame_set(f); frames[str(f - 1)] = snapshot(people, refs)
+        sc.frame_set(f); frames[str(f - 1)] = snapshot(people, refs, room)
     json.dump({"room": room, "frames_total": n, "size": list(job.get("size", [1024, 576])), "camera": {"lens_mm": lens, "height_m": hgt}, "frames": frames,
                "people": {c: {"height_m": r["height_m"], "ipd_m": r["ipd_m"]} for c, r in people.items()}}, open(os.path.join(out, job["name"] + ".scale.json"), "w"), indent=1)
     if not job.get("dry"):
