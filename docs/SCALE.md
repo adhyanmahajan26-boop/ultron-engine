@@ -112,3 +112,30 @@ seat height). Thresholds are in `cfg.py` (`scale_*`).
 - Old plates that were not remade from the blockout have an unknown camera: only the people check can run on them.
 - A model can still ignore a layout. The layout check and the room check then fail the take; change the direction or
   the control strength, do not loosen the thresholds.
+
+## What the grey set must get right (fixed 17 Nov 2026, after the first plates came out with doubled doors and stray handles)
+
+The picture models copy whatever the grey picture shows, and invent whatever it leaves open. So:
+- **Neighbouring rooms stand exactly one wall (0.1 m) apart** in the plan. Both rooms then describe the same wall and
+  it is built once. Rooms that touch put each room's wall inside the other room: doubled walls, doubled door frames.
+  `blockout build` reports this, and a doorway whose two rooms disagree about where it is, as problems.
+- **Every door is a real door: closed, hung on hinges, with exactly one lever handle per face at 1.0 m.** An empty
+  hole gets filled with an open door at some angle, a view into a room, and handles wherever. In the plan an opening
+  of `kind` "door" may say `"hinge": "left" | "right"` (which end of the opening along its wall; the handle sits at
+  the other end) and `"swing": "out"`. A plate opens a door with `--open FRONT_DOOR=85`; a shot with
+  `"doors": {"FRONT_DOOR": {"open": 0, "moves": [{"frame": 30, "open": 85}]}}` in its blocking (positive degrees
+  swing into the room that declares the door). "arch" is an open archway, "glass" a glazed door with two panes and
+  an upright between them, "window" a window with a bar.
+- **Loose props are not architecture.** Furniture marked `"prop": true` (moving boxes, a rolled carpet) is left out
+  of plates and layouts, or it becomes a fixed pillar in every picture. A shot that needs one names it:
+  `"props": ["BOXES"]` in its blocking.
+- **Furniture must read as what it is.** A bed is a base, a mattress, pillows and a headboard (one plain block came
+  out as a bench at the foot of the bed). Soft furniture has rounded edges.
+- **Each kind of thing has its own grey and a dark outline** (floor, wall, ceiling, frame, door, handle, furniture,
+  person), under an even light: with the default light every wall on one side was near black and read as a hole.
+  All walls are one object, so no seam is drawn where two pieces of a wall meet.
+- **The plate prompt names exactly what is in view** (`in_view` in the replate report: "a closed door (centre), a
+  window (far left) ... exactly 1 door, one lever handle, nothing else"), taken from the blockout's own projection,
+  and tells the model to take only materials and light from the old plate, never its doors or layout.
+- `replate` marks a candidate that follows under 70% of the blockout's lines as a problem, and `adopt` refuses one
+  under 60% unless `--force`. The number is rough: always count doors and handles against the grey picture by eye.

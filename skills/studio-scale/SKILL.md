@@ -53,3 +53,14 @@ size on a plate from the blockout?), the blocking (is the dummy where the story 
 ## What it cannot do
 Hand props have no ruler, old plates with an unknown camera only get the people check, and a camera that really
 travels through a room needs a layout (the plate match only covers a still camera, a crop or a slow push-in).
+
+## Before any plate is remade: look at the grey picture (17 Nov 2026)
+The picture model copies the grey picture and invents what it leaves open. Reject the grey picture, not the plate, when:
+- a doorway is an empty hole (doors must be closed leaves with ONE handle; open one only where the shot needs it:
+  plate `--open FRONT_DOOR=85`, blocking `"doors": {...}`),
+- two frames or two walls sit a few centimetres apart (neighbouring rooms must be one wall, 0.1 m, apart in the plan;
+  `blockout build` lists this under problems),
+- a loose prop stands in the room (mark it `"prop": true` in the plan; name it in a shot's `"props"` when needed),
+- a piece of furniture does not read as what it is.
+Then, on every remade plate, count doors, handles and furniture against the grey picture and the report's `in_view`
+line. One extra door, handle, bench or window is a reject: run `replate` again, do not adopt.

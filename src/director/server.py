@@ -497,10 +497,11 @@ def blockout_build(film: str) -> dict:
 
 
 @mcp.tool()
-def blockout_plate(film: str, room: str, view: str = "front", dry: bool = False) -> dict:
+def blockout_plate(film: str, room: str, view: str = "front", dry: bool = False, open: str = "") -> dict:
     """A grey still of one room view through the film camera, with where every door and table lands in the frame. This
-    is what `replate_room` turns into the photo plate. dry=True only writes the projection."""
-    return _run(["-m", "consistency.blockout", _film(film), "plate", room, view, *(["--dry"] if dry else [])], timeout=300)
+    is what `replate_room` turns into the photo plate. Doors are closed with one handle each unless opened here:
+    open="FRONT_DOOR=85" (degrees, comma separated). Loose props are left out. dry=True only writes the projection."""
+    return _run(["-m", "consistency.blockout", _film(film), "plate", room, view, *(["--dry"] if dry else []), *(["--open", open] if open else [])], timeout=300)
 
 
 @mcp.tool()

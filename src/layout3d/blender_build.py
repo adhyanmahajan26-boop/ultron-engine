@@ -20,7 +20,10 @@ job = json.loads(sys.argv[sys.argv.index("--") + 1]); plan = json.load(open(job[
 SET = plan["sets"][job["set"]]; CEIL = float(SET.get("ceiling_m", STD["ceiling_m"])); WALL = 0.1
 sc = bpy.context.scene
 for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)
-measure = {"set": job["set"], "ceiling_m": CEIL, "rooms": {}, "people": {}}
+measure = {"set": job["set"], "ceiling_m": CEIL, "rooms": {}, "people": {}, "problems": []}
+PROPS = job.get("props", [])      # loose props (furniture with "prop": true) are left out unless named here, or True for all
+DOORS = []      # one hung door per doorway, however many rooms declare it
+KINDS = {}      # reference id -> what it is, for the plate prompt
 
 
 def rot2(v, deg):
@@ -31,11 +34,100 @@ def to_world(room, x, y):
     r = SET["rooms"][room]; ax, ay = r.get("at", [0, 0]); dx, dy = rot2((x, y), r.get("rot", 0)); return ax + dx, ay + dy
 
 
-def box(name, room, x, y, z, w, d, h, rot=0.0):
+TONE = {"floor": 0.46, "ceiling": 0.76, "wall": 0.66, "frame": 0.84, "leaf": 0.56, "handle": 0.16, "furniture": 0.5, "person": 0.36}      # one grey per kind of thing, so a headboard does not melt into its wall
+
+
+def paint(o, tone):
+    o.color = (tone, tone, tone, 1.0); return o
+
+
+def box(name, room, x, y, z, w, d, h, rot=0.0, tone="furniture"):
     """A box whose centre is at room coordinates (x, y), base at height z; w along the room's x, d along its y."""
     wx, wy = to_world(room, x, y)
     bpy.ops.mesh.primitive_cube_add(size=1, location=(wx, wy, z + h / 2)); o = bpy.context.object; o.name = name
-    o.scale = (max(w, 0.005), max(d, 0.005), max(h, 0.005)); o.rotation_euler[2] = math.radians(SET["rooms"][room].get("rot", 0) + rot); return o
+    o.scale = (max(w, 0.005), max(d, 0.005), max(h, 0.005)); o.rotation_euler[2] = math.radians(SET["rooms"][room].get("rot", 0) + rot)
+    return paint(o, TONE[tone] if isinstance(tone, str) else float(tone))
+
+
+def soften(o, width=0.035):
+    """Rounded edges, so a bed or a sofa reads as something soft and not as a crate or a bench."""
+    m = o.modifiers.new("soft", "BEVEL"); m.width = width; m.segments = 3; m.limit_method = "ANGLE"; return o
+
+
+SWING = {("front", "left"): 1, ("front", "right"): -1, ("back", "left"): -1, ("back", "right"): 1, ("left", "left"): -1, ("left", "right"): 1, ("right", "left"): 1, ("right", "right"): -1}
+
+
+def door_leaf(room, o, side, size):
+    """A CLOSED door in a doorway, with exactly one lever handle on each face, 1.0 m up on the latch side. Built once
+    per doorway (the room on the other side declares the same opening). It hangs on a hinge pivot, so a plate or a
+    shot can open it: positive degrees swing it into the room that declares it ("swing": "out" turns that round)."""
+    w, d = size; a, b = o["from"], o["from"] + o["width"]; mid = (a + b) / 2; t = 0.04
+    u, v = {"back": (mid, d + WALL / 2), "front": (mid, -WALL / 2), "left": (-WALL / 2, mid), "right": (w + WALL / 2, mid)}[side]
+    wx, wy = to_world(room, u, v)
+    for dr in DOORS:
+        if math.hypot(wx - dr["at"][0], wy - dr["at"][1]) < 0.3:      # the room on the other side already hung this door
+            dr["names"] += [o["id"], f"{room}/{o['id']}"]; return
+    along_x = side in ("back", "front"); hinge = o.get("hinge", "left"); gap = 0.004; toward = -1 if hinge == "left" else 1      # the lever points from the latch toward the hinges
+    leaf = box(f"{room}_{o['id']}_leaf", room, u, v, 0.005, (o["width"] - 2 * gap) if along_x else t, t if along_x else (o["width"] - 2 * gap), o["height"] - 0.01, tone="leaf")
+    hu = (b - 0.09) if hinge == "left" else (a + 0.09); parts = [leaf]
+    for face in (-1, 1):
+        if along_x:
+            parts.append(box(f"{room}_{o['id']}_lever{face}", room, hu + toward * 0.05, v + face * (t / 2 + 0.03), 1.0, 0.13, 0.02, 0.022, tone="handle"))
+            parts.append(box(f"{room}_{o['id']}_rose{face}", room, hu, v + face * (t / 2 + 0.008), 0.975, 0.05, 0.016, 0.07, tone="handle"))
+        else:
+            parts.append(box(f"{room}_{o['id']}_lever{face}", room, u + face * (t / 2 + 0.03), hu + toward * 0.05, 1.0, 0.02, 0.13, 0.022, tone="handle"))
+            parts.append(box(f"{room}_{o['id']}_rose{face}", room, u + face * (t / 2 + 0.008), hu, 0.975, 0.016, 0.05, 0.07, tone="handle"))
+    he = a if hinge == "left" else b; px, py = to_world(room, *((he, v) if along_x else (u, he)))
+    piv = bpy.data.objects.new(f"{room}_{o['id']}_hinge", None); sc.collection.objects.link(piv); piv.location = (px, py, 0); bpy.context.view_layer.update()
+    for q in parts:
+        mw = q.matrix_world.copy(); q.parent = piv; q.matrix_parent_inverse = piv.matrix_world.inverted(); q.matrix_world = mw
+    sign = SWING[(side, hinge)] * (-1 if o.get("swing") == "out" else 1)
+    DOORS.append({"at": (wx, wy), "names": [o["id"], f"{room}/{o['id']}"], "pivot": piv, "sign": sign, "open": float(o.get("open", 0.0))})
+    piv.rotation_euler[2] = math.radians(sign * float(o.get("open", 0.0)))
+
+
+def door(name, room=None):
+    """The hung door a plate or a blocking means by "DOOR", "FRONT_DOOR" or "KIDROOM/DOOR" (the shot's own room first)."""
+    for key in ([f"{room}/{name}"] if room and "/" not in name else []) + [name]:
+        for dr in DOORS:
+            if key in dr["names"]: return dr
+    raise SystemExit(f"BLOCKOUT_FAIL no door called {name} (doors: {sorted(n for dr in DOORS for n in dr['names'] if '/' in n)})")
+
+
+def set_doors(spec, room=None, animate=False):
+    """spec: {"FRONT_DOOR": 85} or {"FRONT_DOOR": {"open": 0, "moves": [{"frame": 40, "open": 85}]}} (degrees)."""
+    for name, v in (spec or {}).items():
+        dr = door(name, room); v = v if isinstance(v, dict) else {"open": v}; piv = dr["pivot"]
+        piv.rotation_euler[2] = math.radians(dr["sign"] * float(v.get("open", 0.0)))
+        if animate:
+            piv.keyframe_insert("rotation_euler", frame=1)
+            for mv in v.get("moves", []):
+                if "hold" in mv: piv.keyframe_insert("rotation_euler", frame=int(mv["hold"]))      # stays as it is until this frame, then moves
+                piv.rotation_euler[2] = math.radians(dr["sign"] * float(mv["open"])); piv.keyframe_insert("rotation_euler", frame=int(mv["frame"]))
+
+
+WALLS = []; WALL_OBJS = []      # wall slabs already standing in the flat (thin axis, line, from, to, z0, z1), and their objects
+
+
+def wall_slab(name, room, x, y, z, w, d, h, across):
+    """A piece of wall, minus whatever a neighbouring room has already built on the same line: two rooms share ONE wall.
+    (Two slabs in the same place flicker against each other in the render and read as a broken surface.)"""
+    wx, wy = to_world(room, x, y); quarter = int(round(SET["rooms"][room].get("rot", 0) / 90)) % 2
+    thin = across if not quarter else ("x" if across == "y" else "y")      # which axis of the flat the slab is thin across
+    length = w if across == "y" else d; line = wy if thin == "y" else wx; c = wx if thin == "y" else wy; spans = [(c - length / 2, c + length / 2)]
+    for (t2, l2, lo, hi, a0, a1) in WALLS:
+        if t2 != thin or abs(l2 - line) > 0.011 or a0 > z + 0.011 or a1 < z + h - 0.011: continue
+        nxt = []
+        for (p, q) in spans:
+            if hi <= p + 1e-4 or lo >= q - 1e-4: nxt.append((p, q)); continue
+            if lo > p + 0.01: nxt.append((p, lo))
+            if hi < q - 0.01: nxt.append((hi, q))
+        spans = nxt
+    for k, (p, q) in enumerate(spans):
+        if q - p < 0.01: continue
+        WALLS.append((thin, line, p, q, z, z + h)); mid = (p + q) / 2
+        bpy.ops.mesh.primitive_cube_add(size=1, location=((mid, wy, z + h / 2) if thin == "y" else (wx, mid, z + h / 2))); o = bpy.context.object; o.name = f"{name}_{k}"
+        o.scale = ((q - p), WALL, h) if thin == "y" else (WALL, (q - p), h); WALL_OBJS.append(paint(o, TONE["wall"]))
 
 
 def wall(room, side, size, openings):
@@ -44,42 +136,89 @@ def wall(room, side, size, openings):
     def piece(a, b, z0, z1, tag):
         if b - a < 0.01 or z1 - z0 < 0.01: return
         mid = (a + b) / 2
-        if side == "back": box(f"{room}_wall_{side}_{tag}", room, mid, d + WALL / 2, z0, b - a, WALL, z1 - z0)
-        elif side == "front": box(f"{room}_wall_{side}_{tag}", room, mid, -WALL / 2, z0, b - a, WALL, z1 - z0)
-        elif side == "left": box(f"{room}_wall_{side}_{tag}", room, -WALL / 2, mid, z0, WALL, b - a, z1 - z0)
-        else: box(f"{room}_wall_{side}_{tag}", room, w + WALL / 2, mid, z0, WALL, b - a, z1 - z0)
+        if side == "back": wall_slab(f"{room}_wall_{side}_{tag}", room, mid, d + WALL / 2, z0, b - a, WALL, z1 - z0, "y")
+        elif side == "front": wall_slab(f"{room}_wall_{side}_{tag}", room, mid, -WALL / 2, z0, b - a, WALL, z1 - z0, "y")
+        elif side == "left": wall_slab(f"{room}_wall_{side}_{tag}", room, -WALL / 2, mid, z0, WALL, b - a, z1 - z0, "x")
+        else: wall_slab(f"{room}_wall_{side}_{tag}", room, w + WALL / 2, mid, z0, WALL, b - a, z1 - z0, "x")
     for k, o in enumerate(ops):
         a, b = o["from"], o["from"] + o["width"]; sill = o.get("sill", 0.0); head = sill + o["height"]
         piece(pos, a, 0, CEIL, f"s{k}"); piece(a, b, head, CEIL, f"lintel{k}"); piece(a, b, 0, sill, f"sill{k}"); pos = b
         # the frame: the measured reference a person is compared with
         fr = STD["frame_m"]; mid = (a + b) / 2
         def at(u, z, wu, hz, tag):
-            if side == "back": box(f"{room}_{o['id']}_{tag}", room, u, d - 0.01, z, wu, 0.06, hz)
-            elif side == "front": box(f"{room}_{o['id']}_{tag}", room, u, 0.01, z, wu, 0.06, hz)
-            elif side == "left": box(f"{room}_{o['id']}_{tag}", room, 0.01, u, z, 0.06, wu, hz)
-            else: box(f"{room}_{o['id']}_{tag}", room, w - 0.01, u, z, 0.06, wu, hz)
+            if side == "back": box(f"{room}_{o['id']}_{tag}", room, u, d - 0.01, z, wu, 0.06, hz, tone="frame")
+            elif side == "front": box(f"{room}_{o['id']}_{tag}", room, u, 0.01, z, wu, 0.06, hz, tone="frame")
+            elif side == "left": box(f"{room}_{o['id']}_{tag}", room, 0.01, u, z, 0.06, wu, hz, tone="frame")
+            else: box(f"{room}_{o['id']}_{tag}", room, w - 0.01, u, z, 0.06, wu, hz, tone="frame")
         at(a - fr / 2, sill, fr, o["height"], "jambL"); at(b + fr / 2, sill, fr, o["height"], "jambR"); at(mid, head, o["width"] + 2 * fr, fr, "head")
-        if o.get("kind") in ("glass", "window"):
+        kind = o.get("kind", "door"); KINDS[o["id"]] = kind
+        if kind == "window":
             at(mid, sill + o["height"] / 2 - 0.02, o["width"], 0.04, "bar")
+        elif kind == "glass":      # a glazed sliding door: two tall panes with an upright between them, never a rail across
+            at(mid, sill, 0.06, o["height"], "mullion")
+        elif kind == "door":
+            door_leaf(room, o, side, size)
     piece(pos, length, 0, CEIL, "end")
 
 
 def furniture(room, f):
     t = STD["furniture"].get(f.get("type", ""), {}); w, d, h = f.get("size", t.get("size", [0.5, 0.5, 0.5])); z = f.get("z", t.get("z", 0.0)); x, y = f["at"]
-    box(f"{room}_{f['id']}", room, x, y, z, w, d, h, f.get("rot", 0))
-    for extra in t.get("extra", []):      # e.g. a headboard behind a bed, the back of a sofa
+    KINDS[f["id"]] = f.get("type", "box")
+    soft = t.get("soft", False); o = box(f"{room}_{f['id']}", room, x, y, z, w, d, h, f.get("rot", 0), tone=f.get("tone", t.get("tone", "furniture")))
+    if soft: soften(o)
+    for extra in t.get("extra", []):      # e.g. a headboard behind a bed, pillows, the back of a sofa
         ex, ey = rot2((extra["dx"], extra["dy"]), f.get("rot", 0)); ew, ed, eh = extra["size"]
-        box(f"{room}_{f['id']}_{extra['id']}", room, x + ex, y + ey, extra.get("z", 0.0), ew, ed, eh, f.get("rot", 0))
+        e = box(f"{room}_{f['id']}_{extra['id']}", room, x + ex, y + ey, extra.get("z", 0.0), ew, ed, eh, f.get("rot", 0), tone=extra.get("tone", "furniture"))
+        if soft or extra.get("soft"): soften(e, 0.03 if extra.get("soft") else 0.035)
     return {"id": f["id"], "type": f.get("type"), "size_m": [w, d, h], "top_m": round(z + h, 3)}
 
 
 def build_room(room):
     r = SET["rooms"][room]; w, d = r["size"]; ops = r.get("openings", [])
-    box(f"{room}_floor", room, w / 2, d / 2, -0.02, w + 2 * WALL, d + 2 * WALL, 0.02)
+    k = list(SET["rooms"]).index(room) * 0.0005      # neighbours' floors overlap under the shared wall: half a millimetre apart, so they do not flicker
+    box(f"{room}_floor", room, w / 2, d / 2, -0.02 - k, w + 2 * WALL, d + 2 * WALL, 0.02, tone="floor")
+    box(f"{room}_ceiling", room, w / 2, d / 2, CEIL + k, w + 2 * WALL, d + 2 * WALL, 0.02, tone="ceiling")      # without it the top of every frame is a black void
     for side in ("back", "left", "right", "front"): wall(room, side, (w, d), ops)
     m = {"size_m": [w, d], "height_m": CEIL, "openings": {o["id"]: {"kind": o.get("kind", "door"), "width_m": o["width"], "height_m": o["height"], "sill_m": o.get("sill", 0.0)} for o in ops},
-         "furniture": [furniture(room, f) for f in r.get("furniture", [])]}
+         "furniture": [furniture(room, f) for f in r.get("furniture", []) if not f.get("prop") or PROPS is True or f["id"] in (PROPS or [])],
+         "props_left_out": [f["id"] for f in r.get("furniture", []) if f.get("prop") and not (PROPS is True or f["id"] in (PROPS or []))]}
     measure["rooms"][room] = m
+
+
+def footprint(room, grow=0.0):
+    """A room's floor in the flat: (x0, y0, x1, y1), optionally grown by its wall."""
+    w, d = SET["rooms"][room]["size"]; pts = [to_world(room, x, y) for x in (-grow, w + grow) for y in (-grow, d + grow)]
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def check_plan():
+    """Walls and doorways that cannot be right, found before anything is filmed."""
+    rooms = [r for r in SET["rooms"] if SET["rooms"][r].get("size")]
+    for i, a in enumerate(rooms):
+        for b in rooms[i + 1:]:
+            fa, fb = footprint(a), footprint(b); ox = min(fa[2], fb[2]) - max(fa[0], fb[0]); oy = min(fa[3], fb[3]) - max(fa[1], fb[1])
+            if ox > 0.01 and oy > 0.01:
+                measure["problems"].append(f"{a} and {b} overlap by {min(ox, oy):.2f} m: two rooms cannot share floor"); continue
+            # side by side (they share a stretch of wall): the gap between the floors must be exactly one wall
+            for gap, share in ((-ox, oy), (-oy, ox)):
+                if share > 0.3 and -0.01 <= gap < 0.5 and abs(gap - WALL) > 0.011:
+                    measure["problems"].append(f"{a} and {b} stand {gap:.2f} m apart: neighbours must be one wall apart ({WALL} m), or each room's wall stands inside the other room (doubled walls and door frames). Move one room's \"at\" by {WALL - gap:+.2f} m")
+    seen = {}
+    for r in rooms:      # a doorway declared by both rooms must be the same hole
+        w, d = SET["rooms"][r]["size"]
+        for o in SET["rooms"][r].get("openings", []):
+            if not o.get("to") or o["to"] not in SET["rooms"]: continue
+            a, b = o["from"], o["from"] + o["width"]
+            ends = {"back": [(a, d), (b, d)], "front": [(a, 0), (b, 0)], "left": [(0, a), (0, b)], "right": [(w, a), (w, b)]}[o["wall"]]
+            seen[(r, o["to"])] = (o["id"], sorted(to_world(r, *q) for q in ends), o["height"])
+    for (r, t), (oid, ends, hgt) in seen.items():
+        other = seen.get((t, r))
+        if other is None:
+            measure["problems"].append(f"{r}/{oid} leads to {t}, but {t} has no opening back to {r}: its wall would close the doorway"); continue
+        if r < t:
+            off = max(math.hypot(p[0] - q[0], p[1] - q[1]) for p, q in zip(ends, other[1]))
+            if off > WALL + 0.03 or abs(hgt - other[2]) > 0.02:
+                measure["problems"].append(f"{r}/{oid} and {t}/{other[0]} are the same doorway but sit {off:.2f} m apart: the door would be doubled")
 
 
 def eye_z(h, posture="standing", seat=0.45):
@@ -94,7 +233,7 @@ def dummy(name, room, x, y, h, posture="standing", facing=180.0, seat=0.45):
         if kind == "sphere": bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5, location=loc)
         elif kind == "cyl": bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=1, location=loc)
         else: bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
-        o = bpy.context.object; o.scale = scale; o.rotation_euler = rot; o.parent = root; o.name = f"{name}_{kind}"; return o
+        o = bpy.context.object; o.scale = scale; o.rotation_euler = rot; o.parent = root; o.name = f"{name}_{kind}"; return paint(o, TONE["person"])
     r = h / 15.0      # head radius: the head is 1/7.5 of the height
     if posture == "standing":
         leg = 0.47 * h; part("cyl", (0, 0.045 * h, leg / 2), (0.085 * h, 0.085 * h, leg)); part("cyl", (0, -0.045 * h, leg / 2), (0.085 * h, 0.085 * h, leg))
@@ -139,7 +278,7 @@ def snapshot(people, refs):
         if min(q[2] for q in pr) < 0.15: continue      # behind or at the camera: not in this view
         bx = [min(q[0] for q in pr), min(q[1] for q in pr), max(q[0] for q in pr), max(q[1] for q in pr)]
         if bx[2] < 0 or bx[0] > 1 or bx[3] < 0 or bx[1] > 1: continue      # outside the frame
-        out["refs"][rid] = {"box": [round(v, 4) for v in bx], "dist_m": round(sum(q[2] for q in pr) / len(pr), 3), "height_m": size}
+        out["refs"][rid] = {"box": [round(v, 4) for v in bx], "dist_m": round(sum(q[2] for q in pr) / len(pr), 3), "height_m": size, "kind": KINDS.get(rid, "")}
     return out
 
 
@@ -151,6 +290,7 @@ def refs_for(room):
         xy = {"back": [(a, d), (b, d)], "front": [(a, 0), (b, 0)], "left": [(0, a), (0, b)], "right": [(w, a), (w, b)]}[o["wall"]]
         out[o["id"]] = ([(*to_world(room, *q), z) for q in xy for z in (z0, z1)], o["height"])
     for f in r.get("furniture", []):
+        if f.get("prop") and not (PROPS is True or f["id"] in (PROPS or [])): continue
         t = STD["furniture"].get(f.get("type", ""), {}); fw, fd, fh = f.get("size", t.get("size", [0.5, 0.5, 0.5])); z = f.get("z", t.get("z", 0.0)); x, y = f["at"]
         cs = [rot2((sx * fw / 2, sy * fd / 2), f.get("rot", 0)) for sx in (-1, 1) for sy in (-1, 1)]
         out[f["id"]] = ([(*to_world(room, x + cx, y + cy), zz) for cx, cy in cs for zz in (z, z + fh)], fh)
@@ -160,8 +300,23 @@ def refs_for(room):
 # ---------------------------------------------------------------- build
 for room in SET["rooms"]:
     if SET["rooms"][room].get("size"): build_room(room)
+check_plan(); measure["doors"] = sorted(dr["names"][1] for dr in DOORS)
+if WALL_OBJS:      # all walls as ONE object: no outline is drawn where two pieces of the same wall meet (a seam reads as a panel joint or a column)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in WALL_OBJS: o.select_set(True)
+    bpy.context.view_layer.objects.active = WALL_OBJS[0]; bpy.ops.object.join(); bpy.context.object.name = "walls"
 sc.render.engine = "BLENDER_WORKBENCH"; sh = sc.display.shading
-sh.light = "STUDIO"; sh.color_type = "SINGLE"; sh.single_color = (0.62, 0.62, 0.62); sh.show_shadows = False; sh.show_cavity = True      # no cast shadows: a hard shadow edge reads as a wall line and ends up painted into the plate
+sh.light = "STUDIO"; sh.color_type = "OBJECT"
+sh.show_object_outline = True; sh.object_outline_color = (0.08, 0.08, 0.08)      # a dark line round every object: edges are what the picture models follow
+sh.cavity_type = "BOTH"; sh.cavity_ridge_factor = 1.2; sh.cavity_valley_factor = 1.6; sh.curvature_ridge_factor = 1.0; sh.curvature_valley_factor = 1.2
+try: sc.view_settings.view_transform = "Standard"
+except Exception: pass
+light = job.get("light", "paint.sl")      # an even light: with the default one every wall on one side comes out near black and reads as a hole or a dark slab
+try:
+    if light.startswith("matcap:"): sh.light = "MATCAP"; sh.studio_light = light[7:]
+    else: sh.studio_light = light
+except Exception:
+    pass      # an older Blender without this light keeps its default; sh.single_color = (0.62, 0.62, 0.62); sh.show_shadows = False; sh.show_cavity = True      # no cast shadows: a hard shadow edge reads as a wall line and ends up painted into the plate
 sc.render.resolution_x, sc.render.resolution_y = job.get("size", [1024, 576]); sc.render.resolution_percentage = 100
 sc.render.fps = 24; sc.render.image_settings.file_format = "PNG"; sc.render.film_transparent = False
 out = job["out"]; os.makedirs(out, exist_ok=True); CAM = plan["camera"]; do = job["do"]
@@ -170,7 +325,7 @@ for cid, v in plan.get("people", {}).items(): measure["people"][cid] = v
 if do == "plate":
     room = job["room"]; v = dict(SET["rooms"][room].get("views", {}).get(job.get("view", "front"), {})); w, d = SET["rooms"][room]["size"]
     frm = v.get("cam", [w / 2, 0.35]); look = v.get("look", [w / 2, d]); hgt = v.get("height_m", CAM["height_m"]); lens = v.get("lens_mm", CAM["lens_mm"])
-    camera(room, frm, look, hgt, lens); sc.frame_start = sc.frame_end = 1
+    camera(room, frm, look, hgt, lens); sc.frame_start = sc.frame_end = 1; set_doors(job.get("doors"), room)
     name = f"{room}__{job.get('view', 'front')}"; snap = snapshot({}, refs_for(room))
     json.dump({"room": room, "view": job.get("view", "front"), "camera": {"lens_mm": lens, "height_m": hgt, "from": frm, "look": look}, "frame": snap, "size": list(job.get("size", [1024, 576]))}, open(os.path.join(out, name + ".scale.json"), "w"), indent=1)
     if not job.get("dry"):
@@ -193,6 +348,7 @@ elif do == "shot":
             f = int(mv["frame"]); wx, wy = to_world(room, *mv.get("at", p["at"])); key(root, f, (wx, wy, 0))
             if "facing" in mv:
                 root.rotation_euler[2] = math.radians(SET["rooms"][room].get("rot", 0) + mv["facing"] + 90); root.keyframe_insert("rotation_euler", frame=f)
+    set_doors(b.get("doors"), room, animate=True)
     refs = refs_for(room); frames = {}
     for f in sorted(set(list(range(1, n + 1, 4)) + [n])):
         sc.frame_set(f); frames[str(f - 1)] = snapshot(people, refs)

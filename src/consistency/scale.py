@@ -28,10 +28,16 @@ STD = {
     "camera": {"lens_mm": 35.0, "sensor_mm": 36.0, "height_m": 1.55},
     # size = [across, deep, high] in metres; z = height of its base; extra = further boxes (dx, dy from the centre)
     "furniture": {
-        "sofa": {"size": [2.0, 0.9, 0.45], "extra": [{"id": "back", "dx": 0.0, "dy": 0.38, "size": [2.0, 0.14, 0.85]}]},
-        "bed_double": {"size": [1.6, 2.0, 0.5], "extra": [{"id": "headboard", "dx": 0.0, "dy": 1.03, "size": [1.7, 0.08, 1.1]}]},
-        "bed_single": {"size": [0.9, 1.9, 0.45], "extra": [{"id": "headboard", "dx": 0.0, "dy": 0.98, "size": [0.9, 0.06, 0.9]}]},
-        "nightstand": {"size": [0.45, 0.4, 0.55]}, "lamp": {"size": [0.22, 0.22, 0.4], "z": 0.55}, "side_table": {"size": [0.4, 0.4, 0.5]},
+        "sofa": {"size": [2.0, 0.9, 0.45], "soft": True, "extra": [{"id": "back", "dx": 0.0, "dy": 0.38, "size": [2.0, 0.14, 0.85]},
+                                                                  {"id": "armL", "dx": -0.93, "dy": 0.0, "size": [0.14, 0.9, 0.62]}, {"id": "armR", "dx": 0.93, "dy": 0.0, "size": [0.14, 0.9, 0.62]}]},
+        # a bed is a low base, a mattress a little smaller on top, two pillows at the head and a headboard: one plain block reads as a bench or a crate
+        "bed_double": {"size": [1.6, 2.0, 0.28], "soft": True, "extra": [{"id": "mattress", "dx": 0.0, "dy": 0.0, "z": 0.28, "size": [1.56, 1.96, 0.22], "tone": 0.62},
+                                                                        {"id": "pillowL", "dx": -0.38, "dy": 0.72, "z": 0.5, "size": [0.62, 0.4, 0.13], "soft": True, "tone": 0.8}, {"id": "pillowR", "dx": 0.38, "dy": 0.72, "z": 0.5, "size": [0.62, 0.4, 0.13], "soft": True, "tone": 0.8},
+                                                                        {"id": "headboard", "dx": 0.0, "dy": 1.03, "size": [1.7, 0.08, 1.1], "tone": 0.4}]},
+        "bed_single": {"size": [0.9, 1.9, 0.26], "soft": True, "extra": [{"id": "mattress", "dx": 0.0, "dy": 0.0, "z": 0.26, "size": [0.87, 1.87, 0.19], "tone": 0.62},
+                                                                        {"id": "pillow", "dx": 0.0, "dy": 0.7, "z": 0.45, "size": [0.6, 0.38, 0.12], "soft": True, "tone": 0.8},
+                                                                        {"id": "headboard", "dx": 0.0, "dy": 0.98, "size": [0.9, 0.06, 0.9], "tone": 0.4}]},
+        "nightstand": {"size": [0.45, 0.4, 0.55]}, "lamp": {"size": [0.22, 0.22, 0.4], "z": 0.55, "tone": 0.82}, "side_table": {"size": [0.4, 0.4, 0.5]},
         "wardrobe": {"size": [1.8, 0.6, 2.2]}, "table_dining": {"size": [1.5, 0.9, 0.75]}, "desk": {"size": [1.2, 0.6, 0.75]},
         "chair": {"size": [0.45, 0.45, 0.45], "extra": [{"id": "back", "dx": 0.0, "dy": 0.2, "size": [0.45, 0.05, 0.9]}]},
         "counter": {"size": [1.8, 0.6, 0.9]}, "tv_unit": {"size": [1.6, 0.4, 0.5]}, "box": {"size": [0.5, 0.4, 0.4]},
