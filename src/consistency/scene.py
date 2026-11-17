@@ -43,8 +43,10 @@ class Scene:
         for st in self.spec.get("stills", {}).values():
             r = (st.get("refs") or [""])[0]
             if st.get("use_ref_as_is") and r.startswith("frame:"): chained_on.add(r.split(":")[1])
+        # 17 Nov 2026: the snap also fails the glitch check on shots nobody is chained to (spikes at frames 117 and 119 of a
+        # 121-frame take), so the rule holds for EVERY end-pinned shot: its usable part stops before the last latent frame.
         for sh in self.shots:
-            if sh.get("end_still") and sh["id"] in chained_on and not sh.get("use") and sh.get("snap", True):      # "snap": false = checked, this take ends cleanly
+            if sh.get("end_still") and not sh.get("use") and sh.get("snap", True):      # "snap": false = checked, this take ends cleanly
                 sh["use"] = [0, round((sh["frames"] - 9) / 24.0 + 1e-4, 4)]; sh["use_auto"] = True
 
     def shot(self, shot_id):

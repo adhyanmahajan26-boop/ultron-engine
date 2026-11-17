@@ -402,6 +402,9 @@ elif do in ("shot", "still"):
         if not job.get("dry"):
             sc.render.filepath = os.path.join(out, name + ".grey.png"); bpy.ops.render.render(write_still=True)
             meshes = [o for o in sc.objects if o.type == "MESH"]; mine = {c: set(PARTS.get(c, [])) for c in people}; everyone = set().union(*mine.values()) if mine else set()
+            for o in everyone: o.hide_render = True      # the same grey picture with nobody in it: where a door is laid onto the plate, no dummy may come with it
+            sc.render.filepath = os.path.join(out, name + ".grey_room.png"); bpy.ops.render.render(write_still=True)
+            for o in everyone: o.hide_render = False
             sh.light = "FLAT"; sh.show_object_outline = False; sh.show_cavity = False; sh.color_type = "OBJECT"
             if sc.world is None: sc.world = bpy.data.worlds.new("w")
             sc.world.color = (0.0, 0.0, 0.0); clip0 = cam.data.clip_end

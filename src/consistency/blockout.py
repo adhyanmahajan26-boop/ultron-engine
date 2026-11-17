@@ -20,7 +20,7 @@ usage: python -m consistency.blockout <film> build
        python -m consistency.blockout <film> still <SCENE> <SHOT> [--frame 0|last|N] [--variant night]
                                              the base of a still: the room's plate with everyone laid on where the blocking has them
        python -m consistency.blockout <film> replate <ROOM> [view] [--tries 2] [--seed N] [--look text|plate] [--style-from loc:ID]
-       python -m consistency.blockout <film> adopt <ROOM> [view] [--attempt N] [--no-variants]
+       python -m consistency.blockout <film> adopt <ROOM> [view] [--attempt N] [--no-variants] [--edit-variants]
        python -m consistency.blockout <film> status
 A shot's blocking, in the scene file (metres in the room: x from its left wall, y from the wall behind the front camera):
   "blocking": {"room": "BEDROOM",
@@ -292,17 +292,29 @@ def replate(film, room, view="front", variant="master", tries=2, log=print, look
 KEEP_SAME = "Keep the exact same room: every wall, door, door frame, door handle, window and piece of furniture in exactly the same places, same camera angle. Add nothing. "
 
 
+def _variant_spec(name, vs, edit=False):
+    """How a location's other version is made from an adopted master. A night (or dusk, dim) version is a GRADE of the
+    master: an edit repainted the room (sun patches on the floor, a window drawn into a door). Anything else, or
+    everything with edit=True, stays an edit with the prompt cut down to what changes."""
+    from . import grade as grade_
+    if vs.get("grade"): return {k: v for k, v in vs.items() if k != "prompt_before_blockout"}
+    g = next((k for k in grade_.PRESETS if k in name.lower()), None)
+    if g and not edit: return {"grade": g, "prompt_was": vs.get("prompt_before_blockout") or vs.get("prompt", "")}
+    return {"prompt": vs["prompt"] if "Keep the exact same room: every wall" in vs.get("prompt", "") else _variant_prompt(vs.get("prompt", "")), **({"prompt_before_blockout": vs["prompt"]} if "Keep the exact same room: every wall" not in vs.get("prompt", "") else {})}
+
+
 def _variant_prompt(prompt):
     """A variant made from a blockout plate keeps the room as it is: the old prompts list things the old plate had
     (boxes, a half-open door), which would be painted back in. Only the part that says what changes is kept."""
     k = prompt.find("Change only"); return (KEEP_SAME + prompt[k:]) if k >= 0 else (KEEP_SAME + prompt)
 
 
-def adopt(film, room, view="front", variant="master", log=print, force=False, variants=True, attempt=None):
+def adopt(film, room, view="front", variant="master", log=print, force=False, variants=True, attempt=None, edit_variants=False):
     """Make an approved candidate the location master. For a location the bible has, the old plate is kept in
     blockouts/scaled/replaced/. For a new view the location is created in the bible (bible.json, refs/, the room's
-    view in sets.json). With `variants` (default) the location's other versions (night ...) are then remade FROM the
-    new master by the bible's own variant edits, so day and night share one geometry. The bible and set locks must
+    view in sets.json). With `variants` (default) the location's other versions are then remade FROM the new master:
+    night, dusk and dim versions as a GRADE (plain image maths, nothing can move), anything else as an edit
+    (edit_variants=True forces edits for all). Day and night share one geometry. The bible and set locks must
     then be renewed by a person (`bible lock --by NAME`, `sets lock --by NAME`) and the stills on the plate rebuilt."""
     import time
     from .bible import Bible, sha
@@ -323,7 +335,7 @@ def adopt(film, room, view="front", variant="master", log=print, force=False, va
             raise ValueError(f"{lid} is not in the bible yet: adopt its master first")
         src = spec["locations"].get(_room_loc(film, room) or "", {}); seed = P / "refs" / f"{lid}.png"; seed.parent.mkdir(exist_ok=True); shutil.copy(cand, seed)
         spec.setdefault("locations", {})[lid] = {"desc": rr.get("desc") or f"{room.lower()}, {view} view", "seed": f"refs/{lid}.png", "from_blockout": {"room": room, "view": view},
-                                                 "variants": {v: {"prompt": _variant_prompt(vs["prompt"])} for v, vs in src.get("variants", {}).items()} if variants else {}}
+                                                 "variants": {v: _variant_spec(v, vs, edit_variants) for v, vs in src.get("variants", {}).items()} if variants else {}}
         bj.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
         sp = P / "bible" / "sets.json"
         if sp.exists():      # the room gets the new view, so the set knows which plate shows it
@@ -344,9 +356,7 @@ def adopt(film, room, view="front", variant="master", log=print, force=False, va
                     k = keep / f"{lid}__{v}.png"
                     if k.exists(): k = keep / f"{lid}__{v}.{int(os.path.getmtime(vp))}.png"
                     shutil.move(str(vp), str(k)); kept.append(str(k))
-                st.get("locs", {}).get(lid, {}).pop(v, None)
-                if "Keep the exact same room: every wall" not in vs["prompt"]:
-                    vs["prompt_before_blockout"] = vs["prompt"]; vs["prompt"] = _variant_prompt(vs["prompt"])
+                st.get("locs", {}).get(lid, {}).pop(v, None); spec["locations"][lid]["variants"][v] = _variant_spec(v, vs, edit_variants)
             (P / "bible" / "state.json").write_text(json.dumps(st)); bj.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
     made = []
     if variant == "master":
@@ -394,12 +404,56 @@ def _plate_cam(film, room, view, lid, variant):
     return cam, rec.get("doors", {})
 
 
+def lay_people(img, pastes):
+    """The pasted people of a blocking still laid onto a picture (the plate, or the picture an edit made of it), far
+    ones first, each at exactly the size and place the blocking gave. No model touches them, so nothing can re-scale
+    them (an edit enlarged standing people by 1.4 to 1.7, Flat 1104, 17 Nov 2026). They are fitted to the picture by
+    plain image maths instead: brightness and colour cast taken from what surrounds them, a soft shadow where the feet
+    stand, a slightly soft edge. img: BGR uint8 at the frame size -> BGR uint8."""
+    out = img.astype(np.float32); H, W = out.shape[:2]
+    def mask(p):
+        m = cv2.imread(str(p), 0) if p and pathlib.Path(p).exists() else None
+        return None if m is None else cv2.resize(m, (W, H)).astype(np.float32) / 255.0
+    for q in sorted(pastes, key=lambda q: -q["dist_m"]):
+        fg = cv2.imread(str(q["cut"]), cv2.IMREAD_UNCHANGED)
+        if fg is None: continue
+        ys, xs = np.where(fg[..., 3] > 40); fg = fg[ys.min():ys.max() + 1, xs.min():xs.max() + 1]; th, tw, left, top = q["height_px"], q["width_px"], q["left"], q["top"]
+        fg = cv2.resize(fg, (tw, th), interpolation=cv2.INTER_AREA if th < fg.shape[0] else cv2.INTER_LANCZOS4)
+        X0, Y0, X1, Y1 = max(0, left), max(0, top), min(W, left + tw), min(H, top + th)
+        if X1 <= X0 or Y1 <= Y0: continue
+        sub = fg[Y0 - top:Y1 - top, X0 - left:X1 - left].astype(np.float32); al = cv2.GaussianBlur(cv2.erode(sub[..., 3], np.ones((3, 3), np.uint8)), (0, 0), 0.9) / 255.0
+        hide = np.zeros((H, W), np.float32)
+        for mp in [q.get("occ")] + list(q.get("behind", [])):      # the bed, the door frame, a nearer person: they stay in front
+            m_ = mask(mp)
+            if m_ is not None: hide = np.maximum(hide, m_)
+        al = al * (1 - hide[Y0:Y1, X0:X1])
+        if float(al.sum()) < 20: continue
+        # the light around the figure: a band of the picture round its box, the figure's own area left out
+        gx, gy = int(0.6 * tw) + 8, int(0.12 * th) + 8; RX0, RY0, RX1, RY1 = max(0, X0 - gx), max(0, Y0 - gy), min(W, X1 + gx), min(H, Y1 + gy)
+        ring = np.ones((RY1 - RY0, RX1 - RX0), bool); ring[Y0 - RY0:Y1 - RY0, X0 - RX0:X1 - RX0] = al < 0.05
+        lab_bg = cv2.cvtColor(np.clip(out[RY0:RY1, RX0:RX1], 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)[ring]
+        lab = cv2.cvtColor(np.clip(sub[..., :3], 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32); w_ = al / max(1e-6, float(al.sum()))
+        Lf = float((lab[..., 0] * w_).sum()); Lb = float(np.median(lab_bg[:, 0])); ab = np.median(lab_bg[:, 1:], 0)
+        g = float(np.clip((Lb * 0.9 + 14.0) / max(12.0, Lf), 0.12, 1.2))      # a person is lit like the room round them: in a dark room they go dark with it
+        lab[..., 0] = np.clip(lab[..., 0] * g, 0, 255); keep = 0.55 + 0.45 * min(1.0, g)      # darker light carries less of a person's own colour
+        for k in (1, 2): lab[..., k] = 128 + (lab[..., k] - 128) * keep + (ab[k - 1] - 128) * 0.55
+        rgb = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
+        if top + th <= H - 2:      # the feet are in the picture: a soft shadow where they touch the floor
+            row = al[max(0, al.shape[0] - max(3, th // 12)):, :].max(0); cols = np.where(row > 0.3)[0]
+            if len(cols) > 2 and float(hide[min(H - 1, top + th - 2), min(W - 1, max(0, left + tw // 2))]) < 0.5:
+                cx = X0 + int((cols[0] + cols[-1]) / 2); rx = max(6, int((cols[-1] - cols[0]) * 0.7)); ry = max(3, int(th * 0.035)); sh_ = np.zeros((H, W), np.float32)
+                cv2.ellipse(sh_, (cx, top + th - ry // 2), (rx, ry), 0, 0, 360, 1.0, -1); sh_ = cv2.GaussianBlur(sh_, (0, 0), max(2.0, th * 0.02)) * (1 - hide); out *= (1 - 0.42 * sh_)[..., None]
+        out[Y0:Y1, X0:X1] = out[Y0:Y1, X0:X1] * (1 - al[..., None]) + rgb * al[..., None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def still(film, scene_id, shot_id, frame="0", variant=None, log=print):
     """One frame of a shot's blocking as the base of a still: the room's adopted photo plate for that camera, with every
     person laid on at the dummy's place and size. A standing person whose full-length master exists is pasted from it
     (front or back as they stand to the camera), behind whatever furniture or door frame is in front of them; everyone
     else, and any door that stands differently from the plate, is laid on in grey for the still's one edit to turn
-    into the real thing. Positions and heights are exact by construction.
+    into the real thing. Pasted people are laid on AFTER that edit (lay_people), so nothing can re-scale them; a still
+    with no grey thing in it needs no edit at all. Positions and heights are exact by construction.
     frame: "0" | "last" | N. -> report {"base", "sidecar", "prompt", "refs", "chars", "people", "doors", "edit", ...}"""
     from .scene import Scene
     from .bible import Bible
@@ -429,19 +483,21 @@ def still(film, scene_id, shot_id, frame="0", variant=None, log=print):
     _run(film, {"do": "still", "blocking": bl, "frames": n, "frame": fi, "name": name, "out": str(d), "plate_doors": pdoors}, log)
     side = json.loads((d / f"{name}.scale.json").read_text()); sn = side["frames"]["0"]
     grey = cv2.imread(str(d / f"{name}.grey.png")); grey = cv2.cvtColor(cv2.cvtColor(grey, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32); base = plate.astype(np.float32)
-    amb = float(cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY).mean()); mean_bgr = plate.reshape(-1, 3).mean(0)
+    amb = float(cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY).mean())
+    grey = grey * float(np.clip((amb + 25.0) / 165.0, 0.18, 1.0))      # grey things sit in the room's own light level: a bright mannequin in a night plate makes the edit light the room
     def lay(mask_path):
         if not pathlib.Path(mask_path).exists(): return None
         m = cv2.imread(str(mask_path), 0)
         return None if m is None else (m.astype(np.float32) / 255.0)[..., None]
     doors = []; md = lay(d / f"{name}.mask_doors.png")
     if md is not None and float(md.mean()) > 0.0005:
-        base[:] = base * (1 - md) + grey * md; _, rr = _plan_room(film, room)
+        gr = cv2.imread(str(d / f"{name}.grey_room.png")); gr = grey if gr is None else cv2.cvtColor(cv2.cvtColor(gr, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32) * float(np.clip((amb + 25.0) / 165.0, 0.18, 1.0))
+        base[:] = base * (1 - md) + gr * md; _, rr = _plan_room(film, room)      # the door from the grey picture WITHOUT people
         for o in rr.get("openings", []):
             now = [v for k, v in side["doors"].items() if k.endswith("/" + o["id"])]
             if o.get("kind", "door") == "door" and now and abs(now[0] - float(pdoors.get(f"{room}/{o['id']}", 0.0))) > 1.0:
                 doors.append({"id": o["id"], "open_deg": now[0], "look": o.get("look") or "a door"})
-    people = []; refs = []; chars = {}
+    people = []; refs = []; chars = {}; pastes = []; drawn = []      # drawn: (distance, mask file) of the people the edit draws, so a pasted person further away goes behind them
     for c, pp in sorted(sn["people"].items(), key=lambda kv: -kv[1].get("feet_dist_m", kv[1]["dist_m"])):      # far ones first, so nearer people cover them
         m = lay(d / f"{name}.mask_{c}.png")
         if not pp["in_front"] or m is None or float((m > 0.5).sum()) < 60:
@@ -450,24 +506,23 @@ def still(film, scene_id, shot_id, frame="0", variant=None, log=print):
         cut = None
         if posture == "standing" and cos and (toward < 50 or toward > 130): cut = b.body(c, cos, back=toward > 130)
         x0 = y0 = x1 = y1 = None
-        if cut is not None:      # the locked full-length master, scaled to the dummy's height, feet on the dummy's feet
-            fg = cv2.imread(str(cut), cv2.IMREAD_UNCHANGED); ys, xs = np.where(fg[..., 3] > 40); fg = fg[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-            th = max(8, int(round((pp["feet_y"] - pp["top_y"]) * H))); k = th / fg.shape[0]; fg = cv2.resize(fg, (max(2, int(round(fg.shape[1] * k))), th), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LANCZOS4)
-            left = int(round(pp["feet"][0] * W - fg.shape[1] / 2)); top = int(round(pp["feet_y"] * H)) - th
-            X0, Y0, X1, Y1 = max(0, left), max(0, top), min(W, left + fg.shape[1]), min(H, top + th)
+        if cut is not None:      # the locked full-length master, scaled to the dummy's height, feet on the dummy's feet. It goes on AFTER any edit, so no edit can re-scale it.
+            fg = cv2.imread(str(cut), cv2.IMREAD_UNCHANGED); ys, xs = np.where(fg[..., 3] > 40); fh, fw = int(ys.max() - ys.min() + 1), int(xs.max() - xs.min() + 1)
+            th = max(8, int(round((pp["feet_y"] - pp["top_y"]) * H))); tw = max(2, int(round(fw * th / fh))); left = int(round(pp["feet"][0] * W - tw / 2)); top = int(round(pp["feet_y"] * H)) - th
+            X0, Y0, X1, Y1 = max(0, left), max(0, top), min(W, left + tw), min(H, top + th)
             if X1 > X0 and Y1 > Y0:
-                sub = fg[Y0 - top:Y1 - top, X0 - left:X1 - left].astype(np.float32); al = sub[..., 3:4] / 255.0
-                occ = lay(d / f"{name}.occ_{c}.png")
-                if occ is not None: al = al * (1 - occ[Y0:Y1, X0:X1])      # the bed, the door frame, the sofa stay in front
-                lum = float((cv2.cvtColor(sub[..., :3].astype(np.uint8), cv2.COLOR_BGR2GRAY) * al[..., 0]).sum() / max(1.0, float(al.sum())))
-                gain = float(np.clip(amb / max(20.0, lum) * 1.1, 0.12, 1.15)); rgb = sub[..., :3] * gain; rgb = rgb * 0.75 + rgb * (mean_bgr / (mean_bgr.mean() + 1e-6)) * 0.25      # roughly into the room's light; the edit finishes it
-                base[Y0:Y1, X0:X1] = base[Y0:Y1, X0:X1] * (1 - al) + np.clip(rgb, 0, 255) * al; x0, y0, x1, y1 = X0, Y0, X1, Y1
+                x0, y0, x1, y1 = X0, Y0, X1, Y1
+                pastes.append({"char": c, "cut": str(cut), "height_px": th, "width_px": tw, "left": left, "top": top, "dist_m": pp.get("feet_dist_m", pp["dist_m"]),
+                               "occ": str(d / f"{name}.occ_{c}.png") if (d / f"{name}.occ_{c}.png").exists() else None})
         mode = ("master front" if toward < 50 else "master back") if x0 is not None else "grey dummy"
         if x0 is None:
             base[:] = base * (1 - m) + grey * m; ys, xs = np.where(m[..., 0] > 0.5); x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
-            ref = (b.M / c / f"body_{cos}{'_back' if toward > 130 else ''}.png") if cos else None
-            if ref is None or not ref.exists(): ref = (b.M / c / f"costume_{cos}.png") if cos and (b.M / c / f"costume_{cos}.png").exists() else b.seed(c)
-            refs.append(ref)
+            ref = None; rg = b.body(c, cos, back=toward > 130) if cos else None
+            if rg is not None:      # the person alone on flat grey: the studio picture itself has a lit floor, which an edit painted into the room as a white disc under the feet
+                cu = cv2.imread(str(rg), cv2.IMREAD_UNCHANGED); al_ = cu[..., 3:4].astype(np.float32) / 255.0
+                ref = d / f"{name}.ref_{c}.png"; cv2.imwrite(str(ref), (cu[..., :3].astype(np.float32) * al_ + 118.0 * (1 - al_)).astype(np.uint8))
+            if ref is None: ref = (b.M / c / f"costume_{cos}.png") if cos and (b.M / c / f"costume_{cos}.png").exists() else b.seed(c)
+            refs.append(ref); drawn.append((pp.get("feet_dist_m", pp["dist_m"]), str(d / f"{name}.mask_{c}.png")))
         people.append({"char": c, "mode": mode, "posture": posture, "toward_deg": toward, "costume": cos, "eye": pp["eye"], "eye_distance_px": pp["ipd_px"], "box": [x0, y0, x1, y1], "dist_m": pp["dist_m"],
                        "ref": len(refs) + 1 if mode == "grey dummy" else None})
         big = pp["ipd_px"] >= 20; front = toward < 70 and posture != "lying"
@@ -475,18 +530,20 @@ def still(film, scene_id, shot_id, frame="0", variant=None, log=print):
         if pp.get("lies"):      # a lying body: where its head end is in the picture
             dx = (pp["lies"]["head"][0] - pp["lies"]["feet"][0]) * W; dy = (pp["lies"]["head"][1] - pp["lies"]["feet"][1]) * H
             people[-1]["head_side"] = ("left" if dx < 0 else "right") if abs(dx) > abs(dy) else ("far" if dy < 0 else "near")
-    out = d / f"{name}.base.png"; cv2.imwrite(str(out), np.clip(base, 0, 255).astype(np.uint8))
+    for q in pastes: q["behind"] = [mp for dist, mp in drawn if dist < q["dist_m"]]      # people the edit draws who stand nearer than this pasted one
+    edit_base = np.clip(base, 0, 255).astype(np.uint8); out = d / f"{name}.base.png"; ep = d / f"{name}.edit.png"
+    cv2.imwrite(str(ep), edit_base); cv2.imwrite(str(out), lay_people(edit_base, pastes))      # .edit.png is what an edit sees (no pasted people); .base.png has everyone
     # the one edit: what each grey thing is, and that everything else stays
     seen = sorted([q for q in people if q["mode"] != "not in view"], key=lambda q: q["box"][0]); parts = []; POSE = {"standing": "standing", "sitting": "sitting on the edge with the feet down", "sitting_up": "sitting up with the legs stretched out", "lying": "lying flat on the back"}
     def turned(t): return "facing the camera" if t < 35 else "turned three-quarters toward the camera" if t < 70 else "seen from the side" if t < 110 else "turned three-quarters away from the camera" if t < 145 else "seen from behind, back to the camera"
-    dummies = [q for q in seen if q["mode"] == "grey dummy"]; pasted = [q for q in seen if q["mode"] != "grey dummy"]
+    dummies = [q for q in seen if q["mode"] == "grey dummy"]; pasted = []      # pasted people are not in the picture the edit sees: they are laid on afterwards, so the edit can say nothing about them
     if dummies:
         parts.append(f"The picture is a real room with {len(dummies)} grey mannequin{'s' if len(dummies) != 1 else ''} in it. Replace each grey mannequin with the real person described, exactly where the mannequin is, exactly as large, in the same pose, turned the same way, feet and body touching the same things. From left to right:")
         for k, q in enumerate(dummies):
             ch = b.chars[q["char"]]; cs = (ch.get("costumes", {}).get(q["costume"], {}) if q["costume"] else {}); wear = ", ".join(x for x in (cs.get("desc"), cs.get("legs")) if x)
             how = ("lying flat on the back, " + {"far": "head away from the camera and feet toward it", "near": "head toward the camera and feet away from it", "left": "head at the left, feet at the right", "right": "head at the right, feet at the left"}[q.get("head_side", "far")]) if q["posture"] == "lying" else f"{POSE.get(q['posture'], q['posture'])}, {turned(q['toward_deg'])}"
             parts.append(f"mannequin {k + 1} is {ch['who']} ({ch.get('look', '')}), {how}" + (f", wearing {wear}" if wear else "") + f"; this is the person in picture {q['ref']}.")
-        parts.append("No grey mannequin part may remain.")
+        parts.append("No grey mannequin part may remain. The reference pictures show only who each person is and what they wear: bring nothing else from them into the room, no grey backdrop, no studio floor, no disc or patch of light under the feet; each person stands on the room's own floor in the room's own light.")
     if pasted:
         parts.append(f"{'The other ' if dummies else 'The '}{len(pasted)} {'person is' if len(pasted) == 1 else 'people are'} already in place and at the right size: keep {'them' if len(pasted) != 1 else 'that person'} exactly where they are, the same size, the same face, the same clothes; "
                      "only make them belong in the room: the room's light and colour on them, a soft contact shadow at the feet, no cut-out edge.")
@@ -494,8 +551,8 @@ def still(film, scene_id, shot_id, frame="0", variant=None, log=print):
         parts.append(f"The grey door is {q['look']}, standing open by about {abs(q['open_deg']):.0f} degrees exactly as the grey shape shows; through the doorway only a dark corridor is seen." if abs(q["open_deg"]) > 1 else f"The grey door is {q['look']}, closed.")
     parts.append("Change nothing else: the room, the furniture, the doors and the camera stay exactly as they are; add no other person and no other object.")
     rep = {"name": name, "scene": scene_id, "shot": shot_id, "frame": fi, "room": room, "view": vw, "plate": str(plate_p), "plate_turned_deg": round(ang, 2), "plate_cover": round(cover, 3), "base": str(out),
-           "sidecar": str(d / f"{name}.scale.json"), "people": people, "doors": doors, "chars": chars, "refs": [str(x) for x in refs], "edit": bool(dummies or pasted or doors),
-           "prompt": " ".join(parts) if (dummies or pasted or doors) else "", "next": "put a still with recipe \"blocking\" on the scene (\"shot\", \"frame\"), build it, and use it as the shot's still or end_still"}
+           "edit_base": str(ep), "pastes": pastes, "sidecar": str(d / f"{name}.scale.json"), "people": people, "doors": doors, "chars": chars, "refs": [str(x) for x in refs], "edit": bool(dummies or doors),
+           "prompt": " ".join(parts) if (dummies or doors) else "", "next": "put a still with recipe \"blocking\" on the scene (\"shot\", \"frame\"), build it, and use it as the shot's still or end_still"}
     (d / f"{name}.still.json").write_text(json.dumps(rep, indent=1)); log("JSON:" + json.dumps(rep)); return rep
 
 
@@ -524,7 +581,7 @@ if __name__ == "__main__":
         elif a[1] == "layout": layout(a[0], pos[0], pos[1], opt("--frames", 121), "--dry" in a)
         elif a[1] == "still": still(a[0], pos[0], pos[1], opt("--frame", "0"), opt("--variant"))
         elif a[1] == "replate": replate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), int(opt("--tries", 2)), look=opt("--look", "text"), style_from=opt("--style-from"), seed=opt("--seed"))
-        elif a[1] == "adopt": adopt(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), force="--force" in a, variants="--no-variants" not in a, attempt=opt("--attempt"))
+        elif a[1] == "adopt": adopt(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), force="--force" in a, variants="--no-variants" not in a, attempt=opt("--attempt"), edit_variants="--edit-variants" in a)
         elif a[1] == "status": print("JSON:" + json.dumps(status(a[0])))
         else: print(__doc__); sys.exit(2)
     except ValueError as e:

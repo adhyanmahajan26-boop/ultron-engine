@@ -22,6 +22,8 @@ usage: python -m consistency.bible <project> build [CHAR ...] | sheets | lock [-
            not touch the lock; the character sheet shows them as WAITING.
        python -m consistency.bible <project> accept-bodies [CHAR ...] [--costume day]
            after a person approved them: they become masters (then renew the lock).
+       python -m consistency.bible <project> recut-bodies [CHAR ...]
+           the cut-outs of the accepted full-length masters made again from their pictures (then renew the lock).
 """
 import hashlib, json, pathlib, shutil, sys, time
 import numpy as np, cv2
@@ -334,6 +336,18 @@ class Bible:
             if not views: st["bodies_pending"].pop(cos, None)
         self.save_state(); log(f"[bible] {cid}: accepted as masters: {done or 'nothing was waiting'}" + ("; now renew the lock: bible lock --by NAME" if done else "")); return done
 
+    def recut_bodies(self, cid, log=print):
+        """Make the cut-outs of the accepted full-length masters again from their pictures (after the cut-out itself
+        was improved). The pictures do not change, the .rgba.png files do, so the lock must be renewed. -> what was recut"""
+        done = []
+        for pth in sorted((self.M / cid).glob("body_*.png")):
+            if pth.name.endswith(".rgba.png") or ".cand" in pth.name: continue
+            cut = compose.cutout_full(pth, pth.with_suffix(".rgba.png")); done.append(pth.name)
+            for cos, views in self.state["chars"].get(cid, {}).get("bodies", {}).items():
+                for view, rec in views.items():
+                    if pth.name == f"body_{cos}{'_back' if view == 'back' else ''}.png": rec["box"] = cut["box"]; rec["frame"] = cut["size"]
+        self.save_state(); log(f"[bible] {cid}: cut-outs made again for {done or 'nothing'}" + ("; look at them on the sheet, then renew the lock" if done else "")); return done
+
     def build_keys(self, cid, log=print, force=False):
         st = self.state["chars"][cid]; g = None
         seed_emb = faces.detect(faces.read(self.seed(cid)))[0]["emb"]
@@ -377,9 +391,14 @@ class Bible:
                 if out.exists() and var in st and not force:
                     continue
                 base = self.location(lid, vs.get("from", "master"))
-                imagegen.edit([base], vs["prompt"], out, log=lambda *_: None)
-                st[var] = {"sig": continuity.background_sig(faces.read(out)), "prompt": vs["prompt"], "from": vs.get("from", "master")}
-                log(f"[bible] location {lid}/{var} made as an edit of {vs.get('from', 'master')}")
+                if vs.get("grade"):      # another time of day by plain image maths: nothing in the room can move or be added
+                    from . import grade as grade_
+                    grade_.apply(base, out, vs["grade"]); st[var] = {"sig": continuity.background_sig(faces.read(out)), "grade": vs["grade"], "from": vs.get("from", "master")}
+                    log(f"[bible] location {lid}/{var} made as a grade of {vs.get('from', 'master')} ({vs['grade']})")
+                else:
+                    imagegen.edit([base], vs["prompt"], out, log=lambda *_: None)
+                    st[var] = {"sig": continuity.background_sig(faces.read(out)), "prompt": vs["prompt"], "from": vs.get("from", "master")}
+                    log(f"[bible] location {lid}/{var} made as an edit of {vs.get('from', 'master')}")
             self.save_state()
 
     def build_props(self, log=print, force=False):
@@ -550,6 +569,11 @@ def main(argv):
         for cid in b.chars:
             if only and cid not in only: continue
             b.accept_bodies(cid, cos or None)
+        b.sheets()
+    elif cmd == "recut-bodies":      # the cut-outs of the accepted full-length masters, made again from their pictures
+        for cid in b.chars:
+            if rest and cid not in [a_ for a_ in rest if not a_.startswith("--")]: continue
+            b.recut_bodies(cid)
         b.sheets()
     elif cmd == "sheets":
         b.sheets()

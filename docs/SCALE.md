@@ -220,3 +220,36 @@ bed), `lying` (on the back at `seat_m`; `facing` is where the top of the head po
 looks at the front camera, 0 at the back wall, 90 toward the left wall, 270 toward the right wall; the report's
 `toward_deg` says how each person ends up turned to THIS camera (0 facing it, 180 back to it). Check it with `--dry`
 on `blockout shot` before rendering: a family walking in from the right wall faces 90, not 180.
+
+## What the first full shoot taught (17 Nov 2026, evening)
+
+- **No edit may touch a pasted person.** The blocking edit re-scaled standing people by 1.4 to 1.7 and once turned
+  Naina into a second Kabir. Pasted people are now laid on AFTER the edit (`blockout.lay_people`): the edit sees only
+  the room and the grey things (`<name>.edit.png`), the still's final picture is `<name>.base.png` logic applied to
+  the edit's result. A still with nothing grey in it needs no edit at all. The people are fitted to the room by plain
+  image maths: brightness and colour cast from what surrounds them, a soft shadow at the feet, a soft edge.
+  `"paste_only": true` on a still (from the Opus thread) still skips the edit even when something grey is left, and
+  the still is then flagged with what is still grey.
+- **A person the edit draws gets a clean reference.** The full-length master as a studio picture has a lit floor, and
+  the edit painted it into the room as a white disc. The reference is now the cut-out on flat grey
+  (`<name>.ref_<CHAR>.png`), and the prompt forbids backdrop, floor and discs of light.
+- **Grey things sit in the room's light.** A bright grey mannequin or door in a night plate made the edit light the
+  room. The grey overlay is toned to the plate's own level. The door overlay comes from a grey picture WITHOUT people
+  (a dummy standing in the doorway used to leak into it).
+- **Cut-outs need more than colour.** A grey t-shirt against a grey backdrop and pale trousers against a lit floor
+  were cut full of holes. `compose.cutout_full` now takes its matte from a segmentation network when one is already on
+  the machine (`~/.u2net/birefnet-general-lite.onnx`, then isnet, then u2net; CPU; nothing is downloaded) and only
+  falls back to colour. `python -m consistency.bible <film> recut-bodies` makes the cut-outs of accepted masters
+  again from their pictures; then renew the lock and rebuild the stills that pasted them. Always look at a cut-out on
+  a plain colour before accepting a body.
+- **Night is a grade, not an edit.** Night versions made by editing the day plate came out sunlit, with a window
+  painted into a door. A location variant can now be `{"grade": "night"}` (also "dusk", "dim", or the numbers
+  themselves): plain image maths in `consistency/grade.py`, so nothing can move. The night preset is measured from
+  the hand-graded Flat 1104 plates (0.38 x day ^ 2.13, cold blue cast). `adopt` makes night, dusk and dim versions
+  this way (`--edit-variants` for the old behaviour).
+- **Every end-pinned take loses its last 9 frames.** A take pinned to an end picture snaps to it over the last latent
+  frame (glitch spikes at frames 117 and 119 of 121). The usable part now stops before it for every shot with an
+  `end_still`, not only chained ones (`"snap": false` to opt out).
+- **Layout control plus an end picture crashed the runner** (17 against 16 latent frames): its second pass did not
+  drop the end picture's extra tokens. `patches/ltx-runner-ic-lora-end-image.patch` fixes it in the runner checkout
+  (`git apply`); until then such shots must drop either the control or the end picture.

@@ -97,8 +97,9 @@ def check_still(scene, img_path, spec, log=None):
             "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs), "scale": ({k: scale_rep[k] for k in ("pairs", "layout", "room") if scale_rep.get(k)} if scale_rep else None)}
 
 
-def _candidates(scene, name, refs, prompt, spec, tries, log, tag):
-    """One edit step. The edit model has no seed, so candidates vary size and wording. -> (result, path, prompt, size, rows)"""
+def _candidates(scene, name, refs, prompt, spec, tries, log, tag, post=None):
+    """One edit step. The edit model has no seed, so candidates vary size and wording. -> (result, path, prompt, size, rows)
+    post(path): done to every candidate before it is checked (a blocking still lays its pasted people on here)."""
     out = scene.still_path(name); best = None; rows = []; n = 0
     need = spec.get("id_min", scene.T["still_id"])
     def good(r):
@@ -110,6 +111,7 @@ def _candidates(scene, name, refs, prompt, spec, tries, log, tag):
             cand = out.with_name(f"{name}.{tag}.cand{n}.png")
             try:
                 imagegen.edit(refs, prompt + tw, cand, size=size, log=lambda *_: None)
+                if post: post(cand)
             except Exception as e:
                 log(f"[still] {name}: edit failed: {e}"); n += 1; continue
             res = check_still(scene, cand, spec)
@@ -155,10 +157,19 @@ def build_still(scene, name, force=False, log=print):
         prov.append({"ref": f"blocking:{spec['shot']}:{blk['frame']}", "file": blk["base"], "sha": sha(blk["base"]), "plate": blk["plate"], "view": f"{blk['room']}/{blk['view']}"})
         extra_meta["blocking"] = {k: blk[k] for k in ("frame", "room", "view", "plate", "people", "doors", "sidecar")}; extra_meta["chars_auto"] = blk["chars"]
         log(f"[still] {name}: from the blocking of {spec['shot']} frame {blk['frame']} on {blk['room']}/{blk['view']}: " + ", ".join(f"{q['char']} {q['mode']}" for q in blk["people"]) + (f"; doors {[q['id'] for q in blk['doors']]}" if blk["doors"] else ""))
-    if blk is not None and (not blk["edit"] or spec.get("paste_only")):      # nobody in view and no door moved: the still is the plate itself; "paste_only": the pasted full-length masters with no edit (Opus, 17 Nov: the edit re-scales standing people)
+    post = None
+    if blk is not None and blk.get("pastes"):      # pasted people go on after the edit, so no edit can re-scale them
+        def post(pth, _p=blk["pastes"]):
+            from . import blockout as _b
+            cv2.imwrite(str(pth), _b.lay_people(cv2.resize(cv2.imread(str(pth)), (cfg.W, cfg.H), interpolation=cv2.INTER_AREA), _p))
+    if blk is not None and (not blk["edit"] or spec.get("paste_only")):
+        # Nothing grey in the picture (nobody to draw, no door moved): the still is the plate with its pasted people, no
+        # edit at all. "paste_only" (Opus thread, 17 Nov) forces that even when something grey is left: it is then flagged.
         tmp = out.with_name(f"{name}.asis.cand0.png"); import shutil as _sh; _sh.copy(blk["base"], tmp)
-        res = check_still(scene, tmp, spec); best = (res, tmp, None, "plate"); rows.append({"step": "plate", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
-        log(f"[still] {name} plate as it is: {'PASS' if res['ok'] else 'FAIL'} {res['fails'] or ''}")
+        res = check_still(scene, tmp, spec); left = [q["char"] for q in blk["people"] if q["mode"] == "grey dummy"] + [q["id"] for q in blk["doors"]]
+        if blk["edit"] and left: res["flags"] = list(res["flags"]) + [f"paste_only: still grey in the picture, not drawn by any edit: {', '.join(left)}"]
+        best = (res, tmp, None, "plate"); rows.append({"step": "plate", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
+        log(f"[still] {name} plate and pasted people as they are: {'PASS' if res['ok'] else 'FAIL'} {res['fails'] or ''}")
     elif recipe in ("as-is", "dim"):
         p, pv = resolve(scene, spec["refs"][0]); prov.append(pv)
         tmp = out.with_name(f"{name}.asis.cand0.png"); imagegen.fit(p, tmp)
@@ -193,7 +204,7 @@ def build_still(scene, name, force=False, log=print):
             log(f"[still] {name}: master cut-out on the plate, identity {anchor['ids']}")
             rows.append({"step": "composite", "ids": anchor["ids"]}); refs = [base]
         elif blk is not None:
-            refs = [pathlib.Path(blk["base"])] + [pathlib.Path(x) for x in blk["refs"]]
+            refs = [pathlib.Path(blk["edit_base"])] + [pathlib.Path(x) for x in blk["refs"]]      # the edit sees the room and the grey things only
         else:
             if not spec.get("refs"):
                 raise BibleError(f"still {name} has no refs: every still must be an edit of locked masters (no text-to-image)")
@@ -203,7 +214,7 @@ def build_still(scene, name, force=False, log=print):
         steps = [spec["prompt"]] + list(spec.get("then", []))
         for k, step in enumerate(steps):
             last = k == len(steps) - 1
-            best, r_ = _candidates(scene, name, refs, f"{keep} {step} {style}".strip(), spec if last else mid, tries, log, f"s{k}")
+            best, r_ = _candidates(scene, name, refs, f"{keep} {step} {style}".strip(), spec if last else mid, tries, log, f"s{k}", post=post if (blk is not None and k == 0) else None)
             rows += r_
             if not best or not best[0]["ok"]:
                 break
