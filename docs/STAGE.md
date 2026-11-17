@@ -169,6 +169,12 @@ A shot whose `still` is a staged still needs no `blocking`. The people of the st
 - by default they are taken to stay where they are (`"staging": "held"`): the figure check runs on the whole take;
 - `"staging": "moves"` on the shot when people walk: the check then holds for the first frames only.
 
+A shot in which someone starts with their back to the camera and turns round needs only `"turn": true` on the shot.
+The people the start still has turned away from the camera are the ones the master face is put on (with anyone who
+already faces the camera), and their identity is then judged on the frames where the face shows. You do not need to
+add `"chars"` to the shot for this. A turn shot on which the master face went onto no frame at all fails, and so does
+one that finds nobody to put the face on: then name the people in the switch, as `"turn": ["NAINA"]`.
+
 ### The take is held on its still (`consistency.hold`)
 
 The video model was told the camera is locked and pushed in 6 percent in five seconds anyway, and as the picture

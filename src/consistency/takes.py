@@ -50,6 +50,26 @@ def turn_spec(shot):
     return d
 
 
+def turn_chars(scene, shot, ts):
+    """Who a turn shot's master face goes onto: the characters the shot names in "turn"; otherwise everyone the start
+    picture has turned away from the camera (face false, and a "why" that does not say the face is merely small; no
+    "why" at all is the old meaning of face false, a back view), and everyone already facing the camera, whose face
+    must stay the master's. In the order the shot's cast has them, once each. (18 Nov 2026, P4_TURN T01: the still
+    recorded NAINA as turned away, only people facing the camera were taken, the face went onto nobody over 121
+    frames, her identity was not judged either, and a take with a stranger's face was accepted.) -> [char ids]"""
+    if ts.get("chars"): return list(dict.fromkeys(ts["chars"]))
+    def away(v): return not v.get("face", True) and "small" not in str(v.get("why") or "").lower()      # stage: "small in this frame", blockout: "too small in this frame"
+    return [c for c, v in scene.shot_chars(shot).items() if v.get("face", True) or away(v)]
+
+
+def turn_shot(scene, shot, ts):
+    """The shot as the checks of a turn shot read it: a copy whose "chars" says face true for every turn character
+    (other keys the shot gave them are kept), so the identity check measures them on the frames where the face shows.
+    The scene file and the scene's own shot are never changed; take_tag reads nothing that differs. -> dict"""
+    given = shot.get("chars") or {}
+    return dict(shot, chars={**given, **{c: dict(given.get(c) or {}, face=True) for c in turn_chars(scene, shot, ts)}})
+
+
 def _place(scene, shot):
     """Where the layout puts each person's eyes, frame by frame, or None when the shot has no scaled layout."""
     from . import scale
@@ -99,7 +119,11 @@ def face_first(scene, shot, out, ts, log=print):
     it is judged. The raw render is kept in clips/_raw/ and the fixed clip takes its place, so everything after it
     (checks, chaining, the edit) reads the fixed clip. -> record of what was done"""
     from . import facefix as ff
-    chars = ts["chars"] or [c for c, v in scene.shot_chars(shot).items() if v.get("face", True)]
+    chars = turn_chars(scene, shot, ts)
+    if not chars:      # nobody to put a face on: the swap is not run, and judge_face_first fails the take
+        why = (f"the turn switch found nobody to put the master face on: the start picture {shot.get('still')} has nobody turned away from the camera "
+               "or facing it (a face that is only small does not count). Name them on the shot: \"turn\": [\"NAME\"]")
+        log(f"[take] {shot['id']}: {why}"); return {"chars": [], "faces_fixed": 0, "problem": why}
     raw = out.parent / "_raw" / out.name; raw.parent.mkdir(exist_ok=True)
     if raw.exists():      # already done on an earlier run
         return {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "again": True}
@@ -111,6 +135,15 @@ def face_first(scene, shot, out, ts, log=print):
             "by_char": rep.get("by_char"), "left_unfixed": rep.get("left_unfixed"), "matched_by": rep.get("matched_by")}
 
 
+def unturned(done):
+    """A turn shot whose master face went onto no frame at all for a turn character, or onto nobody: the take was never
+    fixed, and the face in it is the one the video model invented. -> fail texts"""
+    if done.get("problem"): return [done["problem"]]
+    bc = done.get("by_char")
+    return [f"{c}: the turn switch put the master face on no frame: no face was found where the start picture has {c} (did {c} turn to the camera at all?)"
+            for c in done.get("chars") or [] if ((bc or {}).get(c, 0) if bc is not None else done.get("faces_fixed")) == 0]
+
+
 def judge_face_first(scene, shot, out, r, done):
     """What a face-first take must pass on top of the normal checks (which run on the fixed clip at their normal bars).
     The swap is built on the same kind of network as the identity check, so that check alone would be marking its own
@@ -120,6 +153,7 @@ def judge_face_first(scene, shot, out, r, done):
     import numpy as np, cv2
     from . import facefix as ff
     T = scene.T; g = scene.bible.gallery(); chars = done["chars"]; fails, flags = list(r["fails"]), list(r["flags"]); info = dict(done); normal = {}
+    fails += unturned(done)      # 18 Nov 2026, P4_TURN T01: "0 faces over 121 frames" was accepted
     for c in chars:      # the master face must be on every frame that shows a face of this person, not on a handful (18 Nov 2026: 2 to 57 of 121)
         fx, ms = (done.get("by_char") or {}).get(c), (done.get("left_unfixed") or {}).get(c)
         if fx is not None and ms and ms >= 6 and ms > 0.25 * (fx + ms): fails.append(f"{c}: the master face went onto {fx} frames, but {ms} more frames show a face that fits {c} and were left as the model drew them")
@@ -233,6 +267,7 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()
     done = 0; k = 0; retunes = 0
+    ts = turn_spec(shot); qshot = turn_shot(scene, shot, ts) if ts else shot      # from the turn step on, a turn shot's turn characters are people whose face shows
     while done < N and k < N + len(rejected) + 8:
         tag = take_tag(scene, shot)      # a take belongs to one exact prompt + start/end frame
         seed = base + 1000 * k; out = scene.D / "clips" / f"{sid}_s{seed}_{tag}.mp4"
@@ -248,12 +283,12 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         if hold_applies(scene, shot):
             try: held = hold_take(scene, shot, out, log)
             except Exception as e: held = {"ok": False, "problem": f"hold step broke ({type(e).__name__}: {e})"}; log(f"[take] {sid}: {held['problem']}")
-        ts = turn_spec(shot); done_ff = None
+        done_ff = None
         if ts:
-            try: done_ff = face_first(scene, shot, out, ts, log)
+            try: done_ff = face_first(scene, qshot, out, ts, log)
             except Exception as e: log(f"[take] {sid}: the master face could not be put on ({type(e).__name__}: {e}); the take is judged as rendered")
-        r = qc_take(scene, shot, out)
-        if done_ff: r = judge_face_first(scene, shot, out, r, done_ff)
+        r = qc_take(scene, qshot, out)
+        if done_ff: r = judge_face_first(scene, qshot, out, r, done_ff)
         if held is not None:
             r["hold"] = {k: v for k, v in held.items() if k != "again"}
             if not held.get("ok"): r["fails"] = list(r["fails"]) + [f"camera and room: {held.get('problem', 'the take could not be held on its start still')}"]; r["ok"] = False
@@ -284,10 +319,10 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         unflag(scene, sid)
         if best.get("face_first"): rec["face_first"] = {k: best["face_first"].get(k) for k in ("raw", "raw_sha", "model", "detail", "chars", "second_scorer")}
         log(f"[take] {sid}: ACCEPTED {best['clip']} (flags for review: {best['flags']})" + (" [master face put on before the checks]" if best.get("face_first") else ""))
-        steps = finish_mod.steps_for(scene, shot)
+        steps = finish_mod.steps_for(scene, qshot)
         if best.get("face_first"): steps = [x for x in steps if x != "facefix"]      # the face is already the master's: no second swap on top
-        if steps:      # the realism pass runs only on the approved take, and is scored on its own
-            fin = finish_mod.run(scene, shot, take, steps=steps, log=log)
+        if steps:      # the realism pass runs only on the approved take, and is scored on its own (a turn shot's turn characters judged as facing, as the take was)
+            fin = finish_mod.run(scene, qshot, take, steps=steps, log=log)
             if fin:
                 rec["finished"] = fin
                 if fin.get("ok"):
