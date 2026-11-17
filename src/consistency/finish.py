@@ -183,6 +183,11 @@ def second_scores(bible, clips, chars):
 
 def check(scene, shot, raw, fin, steps=()):
     """Everything that decides whether a finished clip may replace its take. -> {"ok", "problems", "notes", ...}"""
+    with heavy("cpu", lambda *_: None):      # scoring uses every core: one heavy job at a time
+        return _check(scene, shot, raw, fin, steps)
+
+
+def _check(scene, shot, raw, fin, steps=()):
     from .shotqc import qc_take
     T = scene.T; g = scene.bible.gallery(); chars = [c for c, v in scene.shot_chars(shot).items() if v.get("face", True)]
     probs, notes = [], []
@@ -281,9 +286,10 @@ if __name__ == "__main__":
     if a[0] == "check":
         from .bible import Bible
         from . import faces as _f
-        raw, fin = _frames(a[1]), _frames(a[2]); b = Bible(a[3]); chars = a[4].split(",")
-        rep = {"drift": drift(raw, fin, b.gallery(), chars), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
-               "second_scorer": second_scores(b, [a[1], a[2]], chars)}
+        with heavy("cpu"):      # scoring uses every core: it waits for a running render instead of running beside it
+            raw, fin = _frames(a[1]), _frames(a[2]); b = Bible(a[3]); chars = a[4].split(",")
+            rep = {"drift": drift(raw, fin, b.gallery(), chars), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
+                   "second_scorer": second_scores(b, [a[1], a[2]], chars)}
         print("JSON:" + json.dumps(rep, ensure_ascii=False)); sys.exit(0)
     sc = Scene(a[0], a[1]); flags = {"--steps", "--mode", "--prompt", "--strength", "--model", "--detail", "--detail-scale", "--variant"}
     shots = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in flags] or [s["id"] for s in sc.shots if steps_for(sc, s)]

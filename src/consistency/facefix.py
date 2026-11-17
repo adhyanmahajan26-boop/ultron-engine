@@ -119,6 +119,12 @@ def track_assign(dets, gallery, chars, prev):
 
 
 def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0):
+    from .heavy import heavy
+    with heavy("cpu", log):      # every core for half a minute: it queues behind renders, never beside them
+        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale)
+
+
+def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0):
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     srcs = {c: source_vec(gallery, c, model) for c in chars if c in gallery.mean}

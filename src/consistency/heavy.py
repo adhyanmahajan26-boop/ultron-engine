@@ -3,9 +3,20 @@
 heavy_guard.sh only looks at what is running right now, so two scripts that both pass the guard in the same second
 can still collide. This adds a machine-wide file lock on top of the guard: whoever holds ~/.ultron/heavy.lock owns
 the GPU. `with heavy("ltx"):` unloads the studio models and waits for the guard; `with heavy("mlx"):` waits until no
-other heavy process (LTX, mflux, LatentSync, HyperFrames render) is running.
+other heavy process (LTX, mflux, LatentSync, HyperFrames render) is running; `with heavy("cpu"):` is for face swaps
+and scoring (about 2.5 GB and every core for half a minute): they queue behind renders instead of running beside them.
+
+Also, since 17 Nov 2026:
+  memory   a job only starts when enough memory is really available for its kind (NEED_GB); otherwise it frees the
+           studio models and waits. Nothing is started on top of a full machine.
+  awake    the Mac is kept awake for as long as a process that has taken the lock is alive (caffeinate).
+  journal  every heavy job writes a line to ~/.ultron/heavy.log when it starts and ends: what, how long, memory and
+           swap before and after. `python -m consistency.heavy status` shows the lock, memory and the last jobs.
+  drops    `python -m consistency.heavy drops [hours]` says why this Mac went offline: it reads the Claude app's own
+           log for lost connections and checks sleep, memory kills and Wi-Fi stalls in the same minutes.
+The lock is re-entrant inside one process (a finish step that scores inside a swap does not wait for itself).
 """
-import contextlib, fcntl, os, pathlib, subprocess, time
+import atexit, contextlib, fcntl, json, os, pathlib, re, subprocess, sys, time
 import httpx
 from . import cfg
 
@@ -42,9 +53,57 @@ def used_gb():
     return n * ps / 1e9
 
 
+JOURNAL = LOCK.with_name("heavy.log")
+NEED_GB = {"ltx": 40.0, "mlx": 28.0, "cpu": 6.0}      # memory that must be available before a job of this kind starts
+_depth = 0; _awake = None; _used_mlx = False
+
+
+def avail_gb():
+    """Memory a new job can really have: free + inactive + speculative + purgeable pages."""
+    out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout; ps, n = 16384, 0
+    for l in out.splitlines():
+        if "page size of" in l: ps = int(l.split("page size of")[1].split()[0])
+        for key in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"):
+            if l.startswith(key): n += int(l.split(":")[1].strip().rstrip("."))
+    return n * ps / 1e9
+
+
+def swap_mb():
+    m = re.search(r"used = ([0-9.]+)M", subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout)
+    return float(m.group(1)) if m else 0.0
+
+
+def keep_awake():
+    """Hold the Mac awake while this process lives (idle sleep, disk sleep and system sleep)."""
+    global _awake
+    if _awake is None or _awake.poll() is not None:
+        try: _awake = subprocess.Popen(["/usr/bin/caffeinate", "-ims", "-w", str(os.getpid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception: _awake = None
+
+
+def _journal(row):
+    try:
+        with open(JOURNAL, "a") as f: f.write(json.dumps(row) + "\n")
+    except Exception:
+        pass
+
+
+def _free_on_exit():
+    if _used_mlx: unload_mlx(lambda *_: None)      # free the studio models when a run of image edits ends
+
+
+atexit.register(_free_on_exit)
+
+
 @contextlib.contextmanager
 def heavy(kind, log=print, max_wait=3600):
-    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    global _depth, _used_mlx
+    if _depth:      # this process already owns the machine
+        _depth += 1
+        try: yield
+        finally: _depth -= 1
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True); keep_awake(); t_wait = time.time()
     with open(LOCK, "a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         fh.seek(0); fh.truncate(); fh.write(f"{os.getpid()} {kind} {time.ctime()}\n"); fh.flush()
@@ -60,23 +119,82 @@ def heavy(kind, log=print, max_wait=3600):
                     time.sleep(3)
         t0 = time.time()
         while True:
+            why = None
             if kind == "ltx":
                 unload_mlx(log)
                 g = subprocess.run([cfg.GUARD], capture_output=True, text=True)
-                if g.returncode == 0:
-                    break
-                why = g.stdout.strip()
-            else:
+                if g.returncode != 0: why = g.stdout.strip()
+            elif kind == "mlx":
                 b = busy(); u = used_gb()
-                if not b and u < 70:
-                    break
-                why = f"busy={b} used={u:.0f}GB"
+                if b or u >= 70: why = f"busy={b} used={u:.0f}GB"
+            av = avail_gb()
+            if why is None and av < NEED_GB.get(kind, 6.0):      # the memory guard: never start on top of a full machine
+                if kind != "ltx": unload_mlx(log)
+                why = f"only {av:.0f} GB of memory available, a {kind} job needs {NEED_GB.get(kind, 6.0):.0f} GB"
+            if why is None:
+                break
             if time.time() - t0 > max_wait:
                 raise RuntimeError(f"heavy({kind}): still blocked after {max_wait}s: {why}")
             log(f"[heavy] waiting: {why}"); time.sleep(20)
+        what = " ".join(a for a in sys.argv[:6])[:160]; row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid(), "kind": kind, "what": what,
+                                                             "waited_s": round(time.time() - t_wait), "avail_gb": round(avail_gb(), 1), "swap_mb": round(swap_mb())}
+        _journal(dict(row, event="start")); _depth = 1; t1 = time.time()
+        if kind == "mlx": _used_mlx = True
         try:
             yield
         finally:
+            _depth = 0
+            _journal(dict(row, at=time.strftime("%Y-%m-%d %H:%M:%S"), event="end", seconds=round(time.time() - t1), avail_gb_after=round(avail_gb(), 1), swap_mb_after=round(swap_mb())))
             if sh is not None:
                 fcntl.flock(sh, fcntl.LOCK_UN); sh.close()
             fh.seek(0); fh.truncate(); fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def status():
+    holder = LOCK.read_text().strip() if LOCK.exists() else ""
+    alive = bool(holder) and subprocess.run(["kill", "-0", holder.split()[0]], capture_output=True).returncode == 0
+    rows = [json.loads(l) for l in JOURNAL.read_text().splitlines()[-12:]] if JOURNAL.exists() else []
+    r = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True).stdout; iface = (re.search(r"interface: (\S+)", r) or [None, None])[1]
+    port = subprocess.run(["networksetup", "-listallhardwareports"], capture_output=True, text=True).stdout
+    kind = "Wi-Fi" if iface and re.search(r"Hardware Port: Wi-Fi\nDevice: " + re.escape(iface), port) else ("Ethernet" if iface else "none")
+    return {"lock": holder if alive else "free", "busy": busy(), "memory_available_gb": round(avail_gb(), 1), "swap_used_mb": round(swap_mb()), "need_gb": NEED_GB,
+            "network": {"interface": iface, "type": kind, "note": "on Wi-Fi" if kind == "Wi-Fi" else ""}, "last_jobs": rows}
+
+
+def drops(hours=3.0):
+    """Why did this Mac go offline? Lost connections from the Claude app's log, with sleep, memory kills and Wi-Fi stalls
+    checked for the same span. -> {"offline": [{"from", "to", "seconds"}], "slept", "memory_kills", "wifi_stalls", "verdict"}"""
+    logf = pathlib.Path.home() / "Library/Logs/Claude/main.log"; since = time.time() - hours * 3600; wins = []; start = None
+    if logf.exists():
+        for l in logf.read_text(errors="ignore").splitlines():
+            m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) .*\[remote-tools-device\] (reconnect #1 |authenticated)", l)
+            if not m: continue
+            t = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+            if t < since: continue
+            if m.group(2).startswith("reconnect") and start is None: start = (t, m.group(1))
+            elif m.group(2) == "authenticated" and start is not None:
+                wins.append({"from": start[1], "to": m.group(1), "seconds": int(t - start[0])}); start = None
+    a, b = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since)), time.strftime("%Y-%m-%d %H:%M:%S")
+    pm = subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True, errors="replace").stdout
+    slept = [l[:80] for l in pm.splitlines() if l[:19] >= a and re.search(r"\t(Sleep|Wake|DarkWake)\s", l)]
+    def logcount(pred, pat):
+        try:
+            out = subprocess.run(["/usr/bin/log", "show", "--start", a, "--end", b, "--style", "compact", "--predicate", pred], capture_output=True, text=True, errors="replace", timeout=240).stdout
+            return len(re.findall(pat, out))
+        except Exception:
+            return None
+    kills = logcount('process == "kernel" AND (eventMessage CONTAINS[c] "memorystatus" OR eventMessage CONTAINS[c] "jetsam")', r"kill|jetsam")
+    stalls = logcount('process == "symptomsd" AND (eventMessage CONTAINS "Data Stall score" OR eventMessage CONTAINS "Realtime LQM changed: new-lqm 50" OR eventMessage CONTAINS "Realtime LQM changed: new-lqm 20" OR eventMessage CONTAINS "Realtime LQM changed: new-lqm 10")', r"Data Stall score|new-lqm (50|20|10) ")
+    long = [w for w in wins if w["seconds"] >= 30]
+    if not long: verdict = "no long disconnections in this span"
+    elif slept: verdict = "the Mac slept or woke in this span: check the power settings"
+    elif kills: verdict = "the system killed processes for memory in this span"
+    elif stalls and stalls > 20: verdict = (f"the network: the system reported {stalls} data stalls while the Mac stayed awake and nothing was killed. On 17 Nov 2026 the router "
+                                            "answered throughout while the internet behind it and name lookups did not: the router's internet side, not the Wi-Fi signal")
+    else: verdict = "the connection to the Claude service was lost while the Mac stayed awake, nothing was killed and Wi-Fi reported no stalls: most likely the internet line or the service"
+    return {"span": [a, b], "offline": wins, "slept": slept[:6], "memory_kills": kills, "wifi_stalls": stalls, "status": status()["network"], "verdict": verdict}
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    print("JSON:" + json.dumps(drops(float(sys.argv[2]) if len(sys.argv) > 2 else 3.0) if cmd == "drops" else status(), indent=1))
