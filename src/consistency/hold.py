@@ -7,7 +7,9 @@ take, before it is judged:
 
 1. The camera is taken back out. Every frame is matched to the start still (features on the background; people are
    outliers and drop out) and warped back onto it, so the room stands still. The thin border this uncovers is filled
-   from the still.
+   with what is there in that frame: the room, and where a person of that frame reaches the edge, the take's own edge
+   pixels carried on outward (their clothing going on). Not the still (only when there is no room picture): the still
+   has the people where they started, and a woman who turned and stepped aside had her start pose under her feet.
 2. The room is put back where the take changed it. Away from the people, wherever the frame differs clearly from the
    room (an object that was not there, a door frame that became a wall), the room's own pixels are used: the room
    with NOBODY in it, kept beside every staged still. People now, the places the still has them in, and the strip
@@ -96,7 +98,9 @@ def hold_frames(frames, still, room=None, log=print, start_people=None):
     nobody leaves the place the still has them in: where someone leans or steps away, the still would put them back
     where they were, and they would be in the picture twice (first closer take, 18 Nov 2026: the mother's head stayed
     behind as she leaned forward). start_people: uint8 mask of where the still has people (found with the matte when
-    not given). Those places, and where people are now, are never put back: there the take's own pixels stay."""
+    not given). Those places, and where people are now, are never put back: there the take's own pixels stay. The
+    border the warp uncovers comes from the room too, except where a person of THIS frame reaches it: there the
+    frame's own edge pixels, carried outward by the warp, stay (the still would show where they stood at the start)."""
     H, W = frames[0].shape[:2]; Ms, info = camera_path(frames, still); ref = room if room is not None else still
     if start_people is None:
         q0 = _people(still, fast=False); start_people = q0 if q0 is not None else np.zeros((H, W), np.uint8)
@@ -111,7 +115,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None):
     for k in keys:
         q = _people(st[k]); pk[k] = q if q is not None else np.zeros((H, W), np.uint8)
     # ---- first pass: where each frame differs from the still, away from the people
-    P, CH, G, V, shares = [], np.zeros((n, H, W), np.uint8), [], [], []
+    P, PN, CH, G, V, shares = [], [], np.zeros((n, H, W), np.uint8), [], [], []
     for i in range(n):
         valid = cv2.erode(cv2.warpAffine(ones, inv[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), np.ones((5, 5), np.uint8)).astype(np.float32) / 255.0
         p = pk[i] if i in pk else cv2.bitwise_or(pk[max(k for k in keys if k < i)], pk[min(k for k in keys if k > i)])
@@ -125,19 +129,36 @@ def hold_frames(frames, still, room=None, log=print, start_people=None):
         blur = cv2.GaussianBlur(st[i], (0, 0), 3); d = np.abs(blur.astype(np.float32) - np.clip(refb * g, 0, 255)).max(2)
         ch = ((d > 26) & (guard == 0)).astype(np.uint8); ch = cv2.morphologyEx(ch, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)); ch = cv2.dilate(ch, np.ones((15, 15), np.uint8)); ch[guard > 0] = 0
         shares.append(float(ch.sum()) / max(1.0, float((guard == 0).sum())))
-        CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); G.append(g); V.append(valid)
+        CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); PN.append(p); G.append(g); V.append(valid)      # PN: people in THIS frame only (the border goes by them)
     # ---- what is put back must not flicker: a place that differs on one frame and not on the next (the difference sits
     # at the threshold) would blink between the take and the still. Each place is put back for as long as it differs
     # anywhere within a third of a second, and comes and goes over a few frames.
     w = 4; mx = np.stack([CH[max(0, i - w):i + w + 1].max(0) for i in range(n)]).astype(np.float32)
     ker = np.array([1, 2, 3, 4, 3, 2, 1], np.float32); ker /= ker.sum(); pad = np.concatenate([mx[:1]] * 3 + [mx] + [mx[-1:]] * 3); sm = sum(ker[j] * pad[j:j + n] for j in range(7))
-    out = []
+    # ---- the border the warp uncovered (the take never rendered it) is filled with what is there in THIS frame. Not the
+    # still: it has the people where they started (P4_TURN, 18 Nov 2026: a woman cut off at mid-thigh turned and moved
+    # right, and the bottom border showed a strip of her kurta from the still, her back at her start place, under her
+    # body as it was now). Where nobody is, the room (static, so exact; the still only when there is no room picture).
+    # Where a person of this frame reaches the border, the warp has already filled it with the frame's own edge pixels
+    # carried outward (BORDER_REPLICATE): under or beside her that is her clothing going on, and it stays; the room
+    # there would cut her off with a strip of floor.
+    out, rim = [], 0
     for i in range(n):
-        ab = np.clip(1.0 - cv2.GaussianBlur(V[i], (0, 0), 3), 0, 1)      # the border the warp uncovered: from the still (someone standing at the edge of the picture stands there in the still)
+        ab = np.clip(1.0 - cv2.GaussianBlur(V[i], (0, 0), 3), 0, 1)      # the border, blending a few pixels into the frame: from the room
+        # Which border pixels came from her: her mask, grown sideways by the same strip the put-back leaves round people
+        # (the frame above the border is the take's own there; it also covers a sleeve the matte missed, P4_TURN frame
+        # 60, and where the matte stops just short of the edge), taken to the frame and back with the same replicate, so
+        # it is carried out exactly as her pixels were, corners too. The matte of the warped frame usually covers the
+        # border under her as well. Softened, so the kept cloth meets the room beside it without a box edge.
+        pg = cv2.dilate(PN[i], np.ones((41, 41), np.uint8)); pe = cv2.warpAffine(cv2.warpAffine(pg, Ms[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), inv[i], (W, H), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
+        keep = np.clip(cv2.GaussianBlur(cv2.bitwise_or(pg, pe).astype(np.float32), (0, 0), 3), 0, 1); ab *= 1 - keep
         a = np.clip(cv2.GaussianBlur(sm[i], (0, 0), 4), 0, 1); a[cv2.dilate(P[i], np.ones((9, 9), np.uint8)) > 0] = 0; a = np.clip(cv2.GaussianBlur(a, (0, 0), 1.5), 0, 1 - ab)      # what changed away from people: from the room
-        out.append(np.clip(st[i].astype(np.float32) * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * a[..., None] + np.clip(still.astype(np.float32) * G[i], 0, 255) * ab[..., None], 0, 255).astype(np.uint8))
+        a *= 1 - keep * (1 - V[i])      # nor is the room put back over her clothing in the border
+        out.append(np.clip(st[i].astype(np.float32) * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * (a + ab)[..., None], 0, 255).astype(np.uint8))
+        cx, cy = (inv[i] @ np.float32([[0, W, 0, W], [0, 0, H, H], [1, 1, 1, 1]]))      # how wide the uncovered border is at its widest: where the take's corners land
+        rim = max(rim, int(np.ceil(max(cy[0], cy[1], H - cy[2], H - cy[3], cx[0], cx[2], W - cx[1], W - cx[3], 0))))
     med = float(np.median(shares)); worst = float(np.max(shares))
-    rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "frames": len(out)}
+    rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "rim_px": rim, "frames": len(out)}
     if not rep["ok"]: rep["problem"] = f"the room changed in {med * 100:.0f}% of the picture away from the people (more than {MAX_REPAIR * 100:.0f}% is not put back): the take wandered from its start still"
     return out, rep
 
