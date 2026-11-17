@@ -1,6 +1,6 @@
 ---
 name: studio-stage
-description: Put whole people into a real room picture at their true size in an Ultron Engine film (calibrated photo plate, each person drawn in place, measured against the room's camera, corrected, face locked, shadow kept). Use for every wide or medium still that shows a body, for sitting, kneeling or lying people, for a child next to adults, for a prop that must look the same in every shot, and whenever a room looks like a showroom or people look pasted on.
+description: Put whole people into a real room picture at their true size in an Ultron Engine film (calibrated photo plate, each person drawn in place, measured against the room's camera, corrected, face locked, shadow kept). Use for every wide or medium still that shows a body, for people sitting on a bed's edge, on the floor or kneeling, for a child next to adults, for a prop that must look the same in every shot, and whenever a room looks like a showroom or people look pasted on.
 ---
 
 # Stage: people in a real room, at their true size
@@ -9,7 +9,9 @@ Read `docs/STAGE.md` first. The rule: **the room stays the photo, the model draw
 
 ## When to use
 - Any still that shows more than head and shoulders. This replaces `compose`, pasted cut-outs and grey dummies.
-- Sitting, kneeling, lying people (the grey-dummy route failed on every one of them).
+- People sitting on an edge, sitting on the floor or kneeling (the grey-dummy route failed on every one of them).
+- NOT for someone lying in bed or sitting up under covers: that is a closer shot of the bed with the `edit` recipe
+  (`docs/STAGE.md`, "People in bed"). The recipe refuses those postures and says so.
 - A hand prop that must be the same thing in every shot (`"holds": "DOLL"`).
 - Rooms that came out as bare showrooms after a replate: go back to the photo plate and calibrate it.
 
@@ -31,6 +33,7 @@ MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
 ## Rules
 - `at` is where the **feet touch the floor**, as shares of the picture. Sizes are never given: they follow from `at`.
 - Never write a size into `doing` or the prompt ("small", "tall", "far away"). The camera maths decides.
+- `doing` is about this one person. Naming someone else in it ("looks at his mother") makes the edit draw them.
 - Light is described once per still in `light`, in words about lamps and windows, never about the people.
 - Keep faces readable when identity matters: `facing` `camera`, `left` or `right`. `profile` and `away` cannot be measured.
 - A prop goes in with `holds`. Give the prop `"size_m"` in bible.json so its size is checked too.
@@ -45,4 +48,4 @@ MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
 - `scale.bodies` on the still and on every take from it: the figures against the still's layout record.
 
 ## What it cannot do
-See the end of `docs/STAGE.md`: hidden feet, overlapping people, a travelling camera, a steeply tilted plate.
+See the end of `docs/STAGE.md`: people in bed, hidden feet, overlapping people, a travelling camera, a steeply tilted plate.

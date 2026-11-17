@@ -21,9 +21,9 @@ A still in the scene file:
        {"char": "KABIR", "at": [0.84, 0.80], "posture": "standing", "facing": "left", "doing": "he looks down at her"},
        {"char": "ISHAAN", "at": [0.16, 0.84], "posture": "standing", "facing": "camera", "holds": "DOLL"}]}
 "at" is where the feet touch the floor in the picture (x, y as shares of width and height; y may be over 1 when the
-feet are below the frame). For someone on a bed or sofa with the legs up ("sitting_up", "lying") it is the floor
-point under them and "seat_m" is the height of what they are on. Postures: standing, sitting (on an edge, feet on the
-floor), sitting_floor, sitting_up, kneeling, lying. People are drawn far ones first.
+feet are below the frame). Postures: standing, sitting (on an edge, feet on the floor; "seat_m" is the height of the
+seat), sitting_floor, kneeling: all touch the floor, which is what the calibration measures from. Someone IN bed
+(lying, sitting up under covers) is refused: see NOT_IN_BED below and docs/STAGE.md. People are drawn far ones first.
 
 usage: python -m consistency.stage <film> <SCENE> <STILL> [--dry]      --dry: only the guide picture with each person's target box
 """
@@ -31,15 +31,15 @@ import json, pathlib, sys, time
 import numpy as np, cv2
 from . import cfg, calib as calib_mod, compose
 
+ROOM_KEPT = 0.35        # the room's light-and-dark pattern in the edit against the cut's: under this the edit painted a new room and the try is thrown away
 MIN_SIDE = 220          # px of a 1024-wide plate: the smallest cut handed to the edit (a 160 px cut blown up six times was re-imagined every time; 300 px was kept as it is)
 GATE = (0.92, 1.09)      # a drawn figure against the size the calibration demands: inside this it is accepted
 LIMIT = (0.86, 1.16)     # the best of all tries outside this: the person failed, the still fails
 POSTURE = {      # how high the top of the figure is above its base, as (base raise, own height) in terms of seat and the person's height h
     "standing": lambda h, seat: (0.0, h), "sitting": lambda h, seat: (0.0, seat + 0.52 * h), "sitting_floor": lambda h, seat: (0.0, 0.55 * h),
-    "kneeling": lambda h, seat: (0.0, 0.74 * h), "sitting_up": lambda h, seat: (seat, 0.52 * h), "lying": lambda h, seat: (seat, 0.24),
+    "kneeling": lambda h, seat: (0.0, 0.74 * h),
 }
-WORDS = {"standing": "stands", "sitting": "sits on {on}, feet on the floor", "sitting_floor": "sits on the floor", "kneeling": "kneels on the floor, upright",
-         "sitting_up": "sits up in {on}", "lying": "lies on {on}"}
+WORDS = {"standing": "stands", "sitting": "sits on {on}, feet on the floor", "sitting_floor": "sits on the floor", "kneeling": "kneels on the floor, upright"}
 FACING = {"camera": "facing the camera", "left": "turned a little toward the left of the picture, a three-quarter view with both eyes visible", "right": "turned a little toward the right of the picture, a three-quarter view with both eyes visible",
           "profile_left": "in profile, facing the left of the picture", "profile_right": "in profile, facing the right of the picture", "away": "seen from behind, back to the camera",
           "away_left": "seen from behind, turned a little to the left", "away_right": "seen from behind, turned a little to the right"}
@@ -48,26 +48,18 @@ FACING = {"camera": "facing the camera", "left": "turned a little toward the lef
 def target(person, cal, plan_h, W, H):
     """Where a person's figure must be, from the calibration. -> {"top", "bottom" (rows, px), "cx", "span" (px),
     "width" (px), "top_m" (metres the figure rises above its base), "raise_m", "ipd_px" (eye distance the face must
-    have, frame px), "head" (x, y px, for someone lying)}"""
+    have, frame px)}"""
     h = float(person.get("height_m") or plan_h); posture = person.get("posture", "standing"); seat = float(person.get("seat_m", 0.45))
     raise_m, own = POSTURE[posture](h, seat); x, y = person["at"]; top = cal.top(own, y, raise_m) * H; bottom = cal.row(y, raise_m) * H; span = bottom - top
-    wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95, "sitting_up": 0.9, "lying": 0}.get(posture, 0.5)
-    width = h * cal.ppm(y) * H if posture == "lying" else span * wide; ipd = (0.063 if h >= 1.4 else 0.055) * cal.ppm(y) * H
-    t = {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd}
-    if posture == "lying":
-        # "at" is the floor point under the HEAD, "seat_m" the height of the bed. The cut shows the bed round the head
-        # (eight head-heights: about two metres), because a tighter cut is a blur of bedding blown up six times and the
-        # edit then paints a new room instead of adding to this one (three tests, 18 Nov 2026). Sized by the face.
-        hh = 0.24 * cal.ppm(y) * H; cy_ = cal.row(y, seat) * H - 0.45 * hh
-        t.update(top=cy_ - 3.0 * hh, bottom=cy_ + 5.0 * hh, cx=x * W, span=8.0 * hh, width=8.0 * hh, head=(x * W, cy_))
-    return t
+    wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95}.get(posture, 0.5)
+    width = span * wide; ipd = (0.063 if h >= 1.4 else 0.055) * cal.ppm(y) * H
+    return {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd}
 
 
 def _crop_for(t, W, H, scale=1.0):
     """The part of the plate the person is drawn in: cut so that the figure should fill it (head just under the top
     edge, feet just above the bottom edge). scale: the correction factor from an earlier try."""
     side = max(t["span"] / 0.86, t["width"] / 0.8) * scale; cy = (t["top"] + t["bottom"]) / 2
-    if t["posture"] == "lying": side = max(t["span"], t["width"]) * scale      # the box is already the bed round the head
     side = max(side, MIN_SIDE)      # never a cut so small that it is a blur when blown up: the edit paints a new room over a blur
     x0, y0, x1, y1 = t["cx"] - side / 2, cy - side / 2, t["cx"] + side / 2, cy + side / 2
     X0, Y0, X1, Y1 = int(max(0, x0)), int(max(0, y0)), int(min(W, x1)), int(min(H, y1))
@@ -89,23 +81,12 @@ def _cut_words(t, cal, H, pos):
 
 def prompt_for(bible, person, t, cut, light, style, n_refs, others):
     c = bible.chars[person["char"]]; who, pos, subj = c["who"], c["pos"], c["subj"]; posture = t["posture"]
-    pose = WORDS[posture].format(on=person.get("on", "the bed" if posture in ("sitting_up", "lying") else "the edge of the bed"))
-    if posture == "lying": pose = "lies in " + person.get("on", "the bed")
+    pose = WORDS[posture].format(on=person.get("on", "the edge of the bed"))
     face = FACING.get(person.get("facing", "camera"), person.get("facing", "facing the camera"))
-    if posture == "sitting_up":
-        # Only the upper body is asked for. Asked for a woman sitting up in bed with her legs stretched out, the edit drew a
-        # new bed seen from its foot and sat her cross-legged on top of the covers (18 Nov 2026). From the waist up, in a
-        # cut that shows the headboard behind her, it adds her to the bed that is there; the covers hide the rest anyway.
-        return (f"Add {who} from the second picture into the first picture. {subj.capitalize()} {pose}, {FACING.get(person.get('facing', 'camera'), 'facing the camera')}.{(' ' + person['doing'].strip().rstrip('.') + '.') if person.get('doing') else ''} "
-                f"Only {pos} upper body is in the picture, from the waist up: the top of {pos} head just under the top edge, and at the bottom edge the blanket covers {pos} from the waist down. {subj.capitalize()} wears exactly the clothes of the second picture. "
-                f"{('It is ' + light.strip().rstrip('.') + '.') if light else ''} Keep the headboard, the pillows and everything else in the first picture exactly as it is, where it is. {style}").replace("  ", " ")
-    frame = (f"{pos.capitalize()} whole figure is in the picture: the top of {pos} head just under the top edge" + (f", {pos} feet just above the bottom edge." if not cut else ".") + cut) if posture != "lying" else "The bed, the pillows and the furniture stay exactly where they are and the size they are."
+    frame = (f"{pos.capitalize()} whole figure is in the picture: the top of {pos} head just under the top edge" + (f", {pos} feet just above the bottom edge." if not cut else ".") + cut)
     holds = f" {subj.capitalize()} holds {bible.spec['props'][person['holds']].get('desc', 'the ' + person['holds'].lower())} from the third picture in {pos} hands, exactly as it looks there." if person.get("holds") else ""
     doing = (" " + person["doing"].strip().rstrip(".") + ".") if person.get("doing") else ""
     keep = "Keep everything else in the first picture exactly as it is: the room, the furniture, the light" + (", and the people already there" if others else "") + "."
-    if posture == "lying":      # what shows is the director's own words ("doing"); the engine only says where and that the bed stays
-        return (f"Add {who} from the second picture into the first picture: {subj} lies asleep in {person.get('on', 'the bed')}, {pos} head on the pillow.{doing} {subj.capitalize()} is alone in the picture and fits the bed: the bed is two metres long. "
-                f"{subj.capitalize()} wears exactly the clothes of the second picture. {('It is ' + light.strip().rstrip('.') + '.') if light else ''} Keep the bed, the pillows, the headboard and everything else in the first picture exactly as it is, where it is. {style}").replace("  ", " ")
     return (f"Add {who} from the second picture into the first picture. {subj.capitalize()} {pose}, {face}.{doing} {frame} {subj.capitalize()} wears exactly the clothes of the second picture.{holds} "
             f"{('It is ' + light.strip().rstrip('.') + '. The same light falls on ' + ('her' if subj == 'she' else 'him') + '.') if light else 'The light of the room falls on ' + ('her' if subj == 'she' else 'him') + '.'} {keep} {style}").replace("  ", " ")
 
@@ -139,7 +120,15 @@ def measure(before, after, t_in_crop, taken=None):
         if best is None or score > best[0]: best = (score, k, [x, y, x + w, y + h])
     if best is None or best[0] <= 0: return None
     mask = (lab == best[1]).astype(np.uint8)
-    return {"box": best[2], "mask": mask, "soft": m * cv2.dilate(mask, np.ones((7, 7), np.uint8)), "gain": g, "changed": changed}
+    # Is the room still the room? Away from every figure, the light-and-dark pattern of the edit against the cut's
+    # (measured: 0.57 to 0.87 where the edit added a person to the room, 0.04 where it painted a new room).
+    away = (cv2.dilate(solid, np.ones((61, 61), np.uint8)) == 0)
+    if taken is not None: away &= (cv2.dilate(taken, np.ones((31, 31), np.uint8)) == 0)
+    kept = 1.0
+    if away.sum() > 2000:
+        ga = cv2.GaussianBlur(cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), (0, 0), 3).astype(np.float32)[away]; gb = cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), (0, 0), 3).astype(np.float32)[away]
+        kept = float(np.corrcoef(ga, gb)[0, 1]) if (ga.std() > 0.5 and gb.std() > 0.5) else 1.0
+    return {"box": best[2], "mask": mask, "soft": m * cv2.dilate(mask, np.ones((7, 7), np.uint8)), "gain": g, "changed": changed, "room_kept": kept}
 
 
 def tone_back(before, after, figure):
@@ -163,28 +152,9 @@ def shadow_of(before, toned, figure):
     return cv2.GaussianBlur(1.0 - (1.0 - r) * near, (0, 0), 2)
 
 
-def _detect_turned(img):
-    """Faces in a picture, also those lying on their side (the detector misses a face turned a quarter round): the
-    picture is looked at as it is and turned a quarter either way; everything comes back in the picture's own
-    coordinates. For people lying down."""
-    from . import facefix as ff
-    H, W = img.shape[:2]; out = list(ff.detect_kps(img))
-    for code, back in ((cv2.ROTATE_90_CLOCKWISE, lambda q: np.stack([q[:, 1], H - 1 - q[:, 0]], 1)), (cv2.ROTATE_90_COUNTERCLOCKWISE, lambda q: np.stack([W - 1 - q[:, 1], q[:, 0]], 1))):
-        for d in ff.detect_kps(cv2.rotate(img, code)):
-            k = back(d["kps"]).astype(np.float32); x0, y0, x1, y1 = d["box"]; c = back(np.float32([[x0, y0], [x1, y1]])); bx = [float(c[:, 0].min()), float(c[:, 1].min()), float(c[:, 0].max()), float(c[:, 1].max())]
-            if any(min(bx[2], o["box"][2]) - max(bx[0], o["box"][0]) > 0.5 * (bx[2] - bx[0]) and min(bx[3], o["box"][3]) - max(bx[1], o["box"][1]) > 0.5 * (bx[3] - bx[1]) for o in out): continue      # the same face, found already
-            out.append(dict(d, kps=k, box=bx, turned=True))
-    return out
-
-
-def _face_of(dets, fig_box, want_ipd, head=None):
+def _face_of(dets, fig_box, want_ipd):
     """The new person's own face among the faces found in the crop: inside the figure, of a believable size for it
-    (not the doll in their hands, not somebody behind), the largest of those. head: (x, y) in the crop for someone
-    lying down, whose face is wherever the head is: the believable face nearest to it."""
-    if head is not None:
-        near = [(float(np.hypot((d["kps"][0][0] + d["kps"][1][0]) / 2 - head[0], (d["kps"][0][1] + d["kps"][1][1]) / 2 - head[1])), d) for d in dets]
-        near = [q for q in near if q[0] < 14 * want_ipd and 0.3 <= max(float(np.linalg.norm(q[1]["kps"][1] - q[1]["kps"][0])), 1.0) / max(1.0, want_ipd) <= 3.5]
-        return min(near, key=lambda q: q[0])[1] if near else None
+    (not the doll in their hands, not somebody behind), the largest of those."""
     ok = []
     for d in dets:
         ex, ey = (d["kps"][0] + d["kps"][1]) / 2; ipd = float(np.linalg.norm(d["kps"][1] - d["kps"][0])); size = max(ipd, 0.95 * float(np.linalg.norm((d["kps"][3] + d["kps"][4]) / 2 - (d["kps"][0] + d["kps"][1]) / 2)))
@@ -194,22 +164,10 @@ def _face_of(dets, fig_box, want_ipd, head=None):
     return max(ok, key=lambda q: q[0])[1] if ok else None
 
 
-def _ratio(got, t, person, cal, box, k, clipped, H, eh, after=None):
-    """A drawn figure against the size the calibration demands. -> (ratio or None when it could not be measured,
-    figure box in the frame [x0, top, x1, bottom])"""
+def _ratio(got, t, person, cal, box, k, clipped, H, eh):
+    """A drawn figure against the size the calibration demands. -> (ratio, figure box in the frame [x0, top, x1, bottom])"""
     X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; top_f, bot_f = Y0 + gy0 / ky, Y0 + gy1 / ky; cut_bottom = clipped["bottom"] and gy1 >= eh - 4
     figbox = [round(X0 + gx0 / kx), round(top_f), round(X0 + gx1 / kx), round(bot_f)]
-    if t["posture"] == "lying":
-        # Under a blanket the matte takes the bed with the person, and a body lying away from the camera is foreshortened:
-        # the one thing with a known size is the face. No face found (turned away, covered): not measured, and said so.
-        from . import facefix as ff
-        try: dets = _detect_turned(after) if after is not None else []
-        except Exception: dets = []
-        hx, hy = (t["head"][0] - X0) * kx, (t["head"][1] - Y0) * ky; want = t["ipd_px"] * ky; near = [d for d in dets if np.hypot((d["kps"][0][0] + d["kps"][1][0]) / 2 - hx, (d["kps"][0][1] + d["kps"][1][1]) / 2 - hy) < 14 * want and 0.2 <= ff.face_size(d) / want <= 5.0]
-        if not near: return None, figbox
-        d = min(near, key=lambda q: np.hypot((q["kps"][0][0] + q["kps"][1][0]) / 2 - hx, (q["kps"][0][1] + q["kps"][1][1]) / 2 - hy)); return float(ff.face_size(d) / want), figbox
-    if t["posture"] == "sitting_up":      # the legs lie along the bed, under covers: the head's height above the seat is what the calibration fixes
-        return float((t["bottom"] - top_f) / max(1.0, t["span"])), figbox
     if cut_bottom:      # the feet are below the frame: the head's height above the frame's bottom edge is what can be compared
         return float((H - top_f) / max(1.0, H - t["top"])), figbox
     # the size the calibration demands WHERE THE FEET ACTUALLY ARE (a figure drawn a little nearer must be a little larger)
@@ -229,7 +187,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     if not ref.exists(): ref = b.M / cid / f"body_{cos}.png"
     if not ref.exists(): ref = b.M / cid / f"costume_{cos}.png" if cos and (b.M / cid / f"costume_{cos}.png").exists() else b.seed(cid)
     rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span")}, "tries": [], "ok": False, "ref": ref.name}
-    scale_k = 1.0; best = None; unread = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8)
+    scale_k = 1.0; best = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8)
     for n in range(tries):
         box, clipped = _crop_for(t, W, H, scale_k); X0, Y0, X1, Y1 = box; cw, ch = X1 - X0, Y1 - Y0
         if cw < 48 or ch < 48: rec["problem"] = f"{cid} would be too small or outside the picture here"; break
@@ -243,28 +201,26 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         tk = cv2.resize(taken[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_NEAREST); got = measure(before, after, tin, tk)
         if got is None:
             rec["tries"].append({"n": n, "crop": box, "found": False}); log(f"[stage] {cid} try {n}: nobody new found in the edit"); continue
-        try:      # one person was asked for: two faces in the new figure means the edit drew two (first lying test: two women in the bed)
+        if got.get("room_kept", 1.0) < ROOM_KEPT:      # a person in a room that is not this room cannot be laid onto this room
+            rec["tries"].append({"n": n, "crop": box, "room_kept": round(got["room_kept"], 2)}); log(f"[stage] {cid} try {n}: the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f}): thrown away, the next cut is wider")
+            scale_k *= 1.3; continue
+        try:      # one person was asked for: two faces in the new figure means the edit drew two
             gx0, gy0, gx1, gy1 = got["box"]; mx_, my_ = 0.06 * (gx1 - gx0), 0.06 * (gy1 - gy0); want_f = t["ipd_px"] * ky
-            twice = [d for d in (_detect_turned(after) if t["posture"] == "lying" else ff.detect_kps(after)) if gx0 - mx_ <= (d["kps"][0][0] + d["kps"][1][0]) / 2 <= gx1 + mx_ and gy0 - my_ <= (d["kps"][0][1] + d["kps"][1][1]) / 2 <= gy1 + my_
+            twice = [d for d in ff.detect_kps(after) if gx0 - mx_ <= (d["kps"][0][0] + d["kps"][1][0]) / 2 <= gx1 + mx_ and gy0 - my_ <= (d["kps"][0][1] + d["kps"][1][1]) / 2 <= gy1 + my_
                      and tk[int(min(eh - 1, max(0, (d["kps"][0][1] + d["kps"][1][1]) / 2))), int(min(ew - 1, max(0, (d["kps"][0][0] + d["kps"][1][0]) / 2)))] == 0 and ff.face_size(d) >= 0.45 * want_f]
         except Exception: twice = []
+        if t["posture"] == "standing" and (got["box"][2] - got["box"][0]) > 0.66 * (got["box"][3] - got["box"][1]) and not clipped["bottom"]:      # two boys from behind stood in one accepted try
+            rec["tries"].append({"n": n, "crop": box, "too_wide": True}); log(f"[stage] {cid} try {n}: the figure is too wide for one standing person (two people, or something attached): thrown away"); scale_k *= 0.94; continue
         if len(twice) >= 2:
             rec["tries"].append({"n": n, "crop": box, "two_people": True}); log(f"[stage] {cid} try {n}: the edit drew two people where one was asked for: thrown away"); scale_k *= 0.94; continue
-        ratio, figbox = _ratio(got, t, person, cal, box, (kx, ky), clipped, H, eh, after)
-        if ratio is None:      # nothing with a known size to read on this try (lying, the face covered or turned away)
-            rec["tries"].append({"n": n, "crop": box, "size": f"{ew}x{eh}", "figure": figbox, "size_x": None})
-            log(f"[stage] {cid} try {n}: drawn, but lying with no face to read: the size of this try cannot be measured")
-            if unread is None: unread = (1.0, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox)
-            scale_k *= 0.95; continue      # a slightly different cut, so the next try is not the same drawing
+        ratio, figbox = _ratio(got, t, person, cal, box, (kx, ky), clipped, H, eh)
         rec["tries"].append({"n": n, "crop": box, "size": f"{ew}x{eh}", "figure": figbox, "size_x": round(ratio, 3)})
         log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands" + (" (accepted)" if GATE[0] <= ratio <= GATE[1] else ""))
         if best is None or abs(np.log(ratio)) < abs(np.log(best[0])): best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox)
         if GATE[0] <= ratio <= GATE[1]: break
         scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))      # too large by x: a crop larger by x makes the same drawing that much smaller in the room
-    if best is None and unread is not None:      # no try could be measured at all: the first is taken as drawn, and the still says so
-        best = unread; rec["unmeasured"] = True
     if best is None or not LIMIT[0] <= best[0] <= LIMIT[1]:
-        small = t["posture"] != "lying" and max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE
+        small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE
         rec["problem"] = rec.get("problem") or ((f"{cid} could not be drawn at the right size in {len(rec['tries'])} tries (best x{best[0]:.2f})" if best else f"{cid} was not drawn by the edit in {len(rec['tries'])} tries")
                                                  + (f": at about {t['span']:.0f} px tall {c['subj']} is too small in this picture to be drawn in place. Stage {('her' if c['subj'] == 'she' else 'him')} nearer the camera or use a closer \"frame\"" if small else ""))
         return base, rec, None
@@ -329,8 +285,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                     mix = (after.astype(np.float32) * (1 - zone[..., None]) + a2.astype(np.float32) * zone[..., None]).astype(np.uint8)
                     try: stays = measure(before, mix, got["box"], tk)
                     except Exception: stays = None
-                    r2 = _ratio(stays, t, person, cal, box, (kx, ky), clipped, H, eh, mix) if stays else None
-                    if r2 and r2[0] is None: r2 = (ratio, r2[1])
+                    r2 = _ratio(stays, t, person, cal, box, (kx, ky), clipped, H, eh) if stays else None
                     rec.setdefault("prop_tries", []).append({"n": k, "size_x": round(r2[0], 3) if r2 else None, "prop_m": round(size_m, 2), "kept": round(kept, 2), "spill": round(spill, 2)})
                     log((f"[stage] {cid}: {pid.lower()} try {k}: {size_m:.2f} m, its pattern kept {kept:.2f}, {spill:.1f}x its area changed around it, the figure x{r2[0]:.2f}") if r2 else f"[stage] {cid}: {pid.lower()} try {k}: the figure was lost")
                     if r2 is not None and GATE[0] - 0.03 <= r2[0] <= GATE[1] + 0.03 and kept >= 0.5 and spill <= 2.5:
@@ -338,36 +293,17 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 rec["holds"] = {"prop": pid, "ok": done is not None}
                 if done is not None: after, got, (ratio, figbox) = done[0], done[1], done[2]
                 else: rec["prop_problem"] = f"{cid}: the {pid.lower()} could not be put in {c['pos']} hands as it is without changing {c['pos']} own size ({len(rec.get('prop_tries', []))} tries)"
-    if person.get("covered"):
-        # "covered": "the grey blanket is pulled up to her chin": one small change to the accepted picture. Asked for in
-        # the same edit that draws the person, the covers are ignored (she lies on top of them every time).
-        cv_in = work / f"{cid}.cover.in.png"; cv_out = work / f"{cid}.cover.out.png"; cv2.imwrite(str(cv_in), after)
-        try:
-            imagegen.edit([cv_in], f"{person['covered'].strip().rstrip('.').capitalize()}. Change nothing else: the same {c['who'].replace('the ', '')}, the same face, {c['pos']} head in the same place and the same size, the same bed, the same room, the same light. {style}", cv_out, size=f"{ew}x{eh}", log=lambda *_: None)
-            a3 = cv2.resize(cv2.imread(str(cv_out)), (ew, eh)); g3 = measure(before, a3, got["box"], tk); r3 = _ratio(g3, t, person, cal, box, (kx, ky), clipped, H, eh, a3) if g3 else None
-            okc = r3 is not None and (r3[0] is None or GATE[0] - 0.05 <= r3[0] <= GATE[1] + 0.05) if t["posture"] != "lying" else (r3 is not None and r3[0] is not None and GATE[0] - 0.06 <= r3[0] <= GATE[1] + 0.06)
-            rec["covered"] = {"ok": bool(okc), "size_x": round(r3[0], 3) if (r3 and r3[0] is not None) else None}
-            log(f"[stage] {cid}: covers: {'kept the size' if okc else 'changed the person, left as drawn without them'}" + (f" (x{r3[0]:.2f})" if (r3 and r3[0] is not None) else ""))
-            if okc: after, got = a3, g3; ratio = r3[0] if r3[0] is not None else ratio; figbox = r3[1]
-        except Exception as e: rec["covered"] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:160]}
-        if not rec["covered"].get("ok"): rec["cover_problem"] = f"{cid}: the covers could not be drawn over {c['pos']} body without changing {c['pos']} size"
     fig = got["mask"]; want_ipd = scale.ipd_m(h) * cal.ppm(person["at"][1]) * H * ky; swapped = False
-    if t["posture"] in ("lying", "sitting_up") and got.get("changed") is not None:      # the covers over the body, the dent in the pillow: what changed inside the person's own box belongs to them
-        gx0_, gy0_, gx1_, gy1_ = got["box"]; mw_, mh_ = 0.25 * (gx1_ - gx0_), 0.25 * (gy1_ - gy0_); bx = [int(gx0_ - mw_), int(gy0_ - 0.1 * mh_), int(gx1_ + mw_), int(gy1_ + mh_)]
-        rect = np.zeros(fig.shape, np.uint8); rect[max(0, bx[1]):max(0, bx[3]), max(0, bx[0]):max(0, bx[2])] = 1
-        extra = cv2.morphologyEx((got["changed"] & (rect > 0) & (tk == 0)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8)); fig = cv2.bitwise_or(fig, extra)
-        got = dict(got, mask=fig, soft=np.maximum(got["soft"], cv2.GaussianBlur(extra.astype(np.float32), (0, 0), 5)))
-    head_c = ((t["head"][0] - X0) * kx, (t["head"][1] - Y0) * ky) if t.get("head") else None; _dets = _detect_turned if t["posture"] == "lying" else ff.detect_kps
     if not back:      # the master face, and how like the master it is, measured here where the face is large
         try:
-            g = b.gallery(); f = _face_of(_dets(after), got["box"], want_ipd, head_c)
+            g = b.gallery(); f = _face_of(ff.detect_kps(after), got["box"], want_ipd)
             if f is not None and cid in g.mean:
                 # Detail carried over from the drawn face brings the drawn face's features back with it (measured on this
                 # scene: 0.68 without, 0.40 with 0.8). The swap is 256 px, so a face under about 200 px needs none.
                 detail = 0.0 if (f["box"][2] - f["box"][0]) <= 200 else 0.35; src = {cid: ff.source_vec(g, cid, "hyperswap")}
-                after = ff.fix_frame(after.copy(), {cid: f}, src, "hyperswap", detail, 40.0); swapped = True; f2 = _face_of(_dets(after), got["box"], want_ipd, head_c)
+                after = ff.fix_frame(after.copy(), {cid: f}, src, "hyperswap", detail, 40.0); swapped = True; f2 = _face_of(ff.detect_kps(after), got["box"], want_ipd)
                 if f2 is not None and g.sim(f2["emb"], cid) < scene.T["still_id"]:      # once more on its own result: a little closer each time
-                    again = ff.fix_frame(after.copy(), {cid: f2}, src, "hyperswap", detail, 40.0); f3 = _face_of(_dets(again), got["box"], want_ipd, head_c)
+                    again = ff.fix_frame(after.copy(), {cid: f2}, src, "hyperswap", detail, 40.0); f3 = _face_of(ff.detect_kps(again), got["box"], want_ipd)
                     if f3 is not None and g.sim(f3["emb"], cid) > g.sim(f2["emb"], cid): after, f2 = again, f3
                 if f2 is not None:
                     k_ = f2["kps"]; ipd_ = float(np.linalg.norm(k_[1] - k_[0])) + 1e-6; rec["identity"] = round(float(g.sim(f2["emb"], cid)), 3); rec["face_px_in_crop"] = round(float(f2["box"][2] - f2["box"][0]))
@@ -395,7 +331,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     mask = np.zeros((H, W), np.uint8); mask[Y0:Y1, X0:X1] = (cv2.resize(fig, (cw, ch), interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
     ys, xs = np.nonzero(fig); top_rows = ys <= ys.min() + 0.13 * (ys.max() - ys.min() + 1); rec["head_x"] = round(float(X0 + xs[top_rows].mean() / kx), 1)
     rec.update(ok=True, size_x=round(ratio, 3), used_try=n, face_swapped=bool(swapped), figure=figbox, crop=box)
-    if rec.get("prop_problem") or rec.get("cover_problem"): rec["problem"] = rec.get("prop_problem") or rec.get("cover_problem")
+    if rec.get("prop_problem"): rec["problem"] = rec["prop_problem"]
     return np.clip(out, 0, 255).astype(np.uint8), rec, mask
 
 
@@ -430,8 +366,19 @@ def guide(plate, cal, people, plan, out):
     cv2.imwrite(str(out), im, [cv2.IMWRITE_JPEG_QUALITY, 90]); return out
 
 
+IN_BED = ("lying", "sitting_up")
+NOT_IN_BED = ("{who} is \"{posture}\": someone in bed cannot be staged into a wide room picture. Tried three ways on 18 Nov 2026 (a cut filled by the body, a cut "
+              "showing the bed, the whole picture): where the bed is small the picture model paints a new room, draws the person twice or as large as the bed, and "
+              "ignores the covers. Make this still a closer shot of the bed with the edit recipe (the plate, cut to the bed with \"frame\"-like framing, as the first "
+              "picture and the character's master as the second), where the person is large and belongs to their own bed; keep the wide for people on their feet, on "
+              "the floor or on the edge of the bed. See docs/STAGE.md, 'People in bed'.")
+
+
 def build(scene, name, spec, out, log=print, dry=False):
     """A staged still. -> report {"ok", "problems", "people": [records], "chars", "calib", "plate", "guide"}"""
+    for p_ in spec.get("people", []):
+        if p_.get("posture", "standing") in IN_BED: raise ValueError(NOT_IN_BED.format(who=p_.get("char", "someone"), posture=p_["posture"]))
+        if p_.get("posture", "standing") not in POSTURE: raise ValueError(f"still {name}: {p_.get('char')} has posture \"{p_['posture']}\"; the postures are standing, sitting, sitting_floor, kneeling")
     from .stills import resolve
     from . import scale
     plate_p, prov = resolve(scene, spec["plate"]); lid = spec["plate"].replace("loc:", "").partition("/")[0]
@@ -459,15 +406,11 @@ def build(scene, name, spec, out, log=print, dry=False):
             if round(rec["identity"], 2) < T["id_medium"]: rep["problems"].append(f"{p['char']}: identity {rec['identity']:.2f} < {T['id_medium']:.2f} against the master, measured in the staged crop")
             elif round(rec["identity"], 2) < T["still_id"]: rep["flags"].append(f"{p['char']}: identity {rec['identity']:.2f} in the staged crop is under the still bar {T['still_id']:.2f} (night light, small face): look at the still")
             if rec.get("next_best") is not None and rec["identity"] - rec["next_best"] < T["id_margin"]: rep["problems"].append(f"{p['char']}: looks as much like another cast member ({rec['next_best']:.2f}) as like the master ({rec['identity']:.2f})")
-        if rec.get("unmeasured"):      # nobody goes into a still unmeasured without a person saying so (a woman as large as the bed went through as "drawn" in the first lying test)
-            msg = f"{p['char']}: lying with no face to read, so the size could not be measured"
-            if p.get("unmeasured_ok"): rep["flags"].append(msg + f" (accepted: {p['unmeasured_ok']}): look at the still")
-            else: rep["problems"].append(msg + ". Turn the face so that it shows, or put \"unmeasured_ok\": \"why\" on the person after looking at the picture")
         if rec.get("identity") is not None and rec.get("face_readable"): pass
         elif rec.get("ok") and not p.get("facing", "camera").startswith("away"):
             rep["flags"].append(f"{p['char']}: face turned or lowered too far to measure in the staged crop" + (f" (reads {rec['identity']:.2f})" if rec.get("identity") is not None else "") + ": checked by eye")
         ipd = 0.063 * cal.ppm(p["at"][1]) * H; front = not p.get("facing", "camera").startswith(("away", "profile")); big = ipd >= 20
-        rep["chars"][p["char"]] = {"face": bool(big and front and p.get("posture") != "lying"), "posture": p.get("posture", "standing"),
+        rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"),
                                    **({} if (big and front) else {"why": "turned away from the camera" if not front else f"small in this frame (about {ipd:.0f} px between the eyes): identity {rec.get('identity')} was measured in the staged crop"})}
     side = sidecar(people, rep["people"], cal, plan, W, H); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
     cv2.imwrite(str(out), base); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])

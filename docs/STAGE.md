@@ -62,8 +62,10 @@ Flat 1104, read on 18 Nov 2026 from the original plates (rows are shares of the 
 | KIDROOM | 0.580 | 0.75 | window sill 0.9 : 0.775 : 0.545, bedside stool 0.53 : 0.795 : 0.645, wardrobe handle 1.05 : 0.86 : 0.465, wall switch 1.3 : 0.93 : 0.33 | 1.5 cm |
 
 The two door views (BEDROOM_DOOR, KIDROOM_DOOR) have one sure reference each (the door, 2.1 m) and no second one at
-another depth: calibrate them with the door and `--horizon` read from the sheet, and treat people near the camera
-there with more caution (a wrong horizon costs up to 10 percent close to the camera, nothing at the door).
+another depth worth trusting. Read: BEDROOM_DOOR 0.455 / 1.05 m (door 2.1 : 0.795 : 0.115, horizon from the room's
+own camera height), KIDROOM_DOOR 0.547 / 0.92 m (door 2.1 : 0.905 : 0.085, wardrobe handle 1.0 : 0.955 : 0.51). Treat
+people near the camera there with more caution: a wrong horizon costs up to 10 percent close to the camera and nothing
+at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with their sheets.
 
 ## A staged still
 
@@ -78,17 +80,9 @@ there with more caution (a wrong horizon costs up to 10 percent close to the cam
 
 - `at` is where the **feet touch the floor** in the picture (x, y as shares of width and height). It may be over 1 for
   someone whose feet are below the frame.
-- `sitting_up` (in bed, under covers): `at` is the floor point under the hips and `seat_m` the height of the bed. Only
-  the upper body is drawn, from the waist up, in a cut that shows the headboard behind it; the covers hide the rest.
-  Measured by how high the head is above the seat. (Asked for the whole figure with the legs stretched out, the edit
-  drew a new bed and sat the person cross-legged on top of the covers.)
-- `lying` (in bed, under covers): `at` is the floor point under the **head**, `seat_m` the height of the bed. What is
-  drawn is the head on its pillow and the tops of the shoulders, nothing more. Asked for a whole woman lying in the
-  bed, the edit drew her on top of the covers, across the pillows, twice, and as large as the bed (three tests). A
-  head on a pillow it draws as asked, and under a blanket no more of a person shows anyway. Measured by the **face**,
-  the one thing of known size: a face turned away or covered cannot be measured, the person is then taken as drawn and
-  the still says so in its flags. Say in `doing` what shows, in plain words: asleep or awake, eyes open or closed,
-  which way the face is turned. A try with two faces in it is thrown away.
+- `posture`: `standing`, `sitting` (on an edge, feet on the floor; give `seat_m`, the height of the seat),
+  `sitting_floor`, `kneeling`. All of them touch the floor, which is what the calibration measures from. Someone IN
+  bed is not staged: see "People in bed" below.
 - `facing`: `camera`, `left`, `right`, `profile_left`, `profile_right`, `away`, `away_left`, `away_right`.
 - `holds`: a prop of the bible, with `"size_m"` on the prop in bible.json (its longest side). The prop's own master
   picture is cut out and laid on the person at that size, in front of the chest (`"holds_at": "chest"`, the default)
@@ -101,8 +95,6 @@ there with more caution (a wrong horizon costs up to 10 percent close to the cam
   of the plate's width (the room goes soft). A close-up of one face is the `compose` recipe.
 - `doing` describes this one person only. Never name anyone else in it: "he looks at his mother" made the edit draw a
   mother behind the boy (the two-people check threw every try away). Say where they look: "looking toward the left".
-- `covered`: for someone in bed, what the covers do ("the grey blanket is pulled up to her chin"). It is its own small
-  edit after the person is accepted: asked for in the same edit that draws the person, the covers are ignored.
 - `exposure`: 0.7 makes the figure darker by hand. Without it a figure more than three times as bright as the
   brightest tenth of its surroundings is brought down to that (a boy in pale pyjamas glowed in a moonlit room).
 - `costume` is taken from the scene's cast. The reference for who they are is the full-length master
@@ -117,18 +109,47 @@ Preview before spending an edit, then build:
 
 1. The plate is cut to a square around the person's target box, so the figure should fill it.
 2. One edit draws the person into that cut, with the full-length master as the second picture.
-3. **The figure is measured** (segmentation matte; the before/after difference only says which matte area is new) and
+3. **The try is thrown away** when the edit painted a new room instead of adding to this one (the light-and-dark
+   pattern away from the figure no longer matches the cut: kept rooms measure 0.57 to 0.87, a new room 0.04, the bar
+   is 0.35), when there are two faces in the new figure, or when a standing figure is wider than two thirds of its
+   height (two people from behind).
+4. **The figure is measured** (segmentation matte; the before/after difference only says which matte area is new) and
    compared with the size the calibration demands where its feet actually are. Inside 0.92 to 1.09 it is accepted.
    Otherwise the cut is made larger or smaller by exactly the error and the person is drawn again (up to 4 tries; the
    best outside 0.86 to 1.16 fails the still).
-4. The prop, if any, in its own edit; the figure is measured again.
-5. The master face is swapped on, in the cut, where the face is large. Identity is measured there too
+5. The prop, if any: laid on at its size, then (at the chest) one small edit for the hands; the figure is measured
+   again.
+6. The master face is swapped on, in the cut, where the face is large, with no detail carried over from the drawn
+   face (that brought the drawn face back: 0.68 without, 0.40 with). Identity is measured there too
    (`people[].identity` in the still's record), which is the only place a face in a wide shot can be measured at all.
-6. The cut's exposure and white balance are brought back to the plate's (the model always shifts them).
-7. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow.
+   On a face turned to us, under 0.50 fails the still and under 0.58 is flagged.
+7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
+   far brighter than its surroundings is brought down.
+8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow.
 
 The still gets a layout record `stills/<NAME>.scale.json` in the same form as a blockout's projection file, so every
 size check that exists reads it: `scale.bodies` on the still, and on every take that starts from it.
+
+## People in bed (lying, sitting up under the covers): not with this recipe
+
+`"posture": "lying"` and `"sitting_up"` are refused, with a message that says what to do instead. Three ways were tried
+on the Flat 1104 night bedroom on 18 Nov 2026, each on real edits:
+
+| way | what the picture model did |
+| --- | --- |
+| a cut filled by the body or the head (160 to 230 px of the plate, blown up 4 to 7 times) | painted a new room over the blur: another bed, another window, the woman on top of the covers |
+| a cut showing the whole bed (400 px) | drew her at about the right size (0.91 to 0.93 by the face) but repainted the bed under her, so she cannot be laid back onto the real bed; ignored the covers |
+| the whole picture in one edit | kept the room exactly (0.99) and drew two women across the pillows, or one woman three times too large sitting on the foot of the bed |
+
+The reason is the same each time: in a wide picture the bed is small, a person in it is smaller, and the model has
+nothing to hold on to. What the new checks do about it is the real gain: every one of those pictures is now thrown
+away (the room is not the room, two faces, a size off by a factor), where before they were accepted.
+
+How to shoot it: someone in bed is a **closer shot of the bed**. Make that still with the `edit` recipe, the plate cut
+to the bed as the first picture and the character's master as the second. The person is then large, belongs to their
+own bed, and the model draws beds and sleepers well at that size. Keep the wide for people on their feet, on the
+floor or on the edge of the bed (a boy standing at the foot of the bed in the wide, then the cut to the mother's face
+on the pillow, is also the better film).
 
 ## Dressing a room, lighting it
 
@@ -170,16 +191,23 @@ the take fails). A take that needs more than 16 percent of its room put back has
 | --- | --- |
 | `X could not be drawn at the right size in 4 tries` | move `at` so the whole figure fits the frame, or name what they stand next to in `doing` |
 | `X was not drawn by the edit` | the spot is hidden behind furniture in the plate: move `at` forward |
-| `the edit drew two people where one was asked for` (in the log, every try) | simplify `doing`; for someone in bed say which pillow and "only her head shows" |
+| `the edit drew two people where one was asked for` (in the log, every try) | `doing` names somebody else ("looks at his mother"): describe only this person |
+| `the edit painted a new room instead of adding to this one` (in the log, every try) | the person is too small in this picture: stage them nearer the camera or use a closer `frame` |
+| `X is "lying": someone in bed cannot be staged ...` | make it a closer shot of the bed with the `edit` recipe |
 | `the doll could not be put in his hands` | drop `holds` and say it in `doing`, or stage the person nearer the camera |
-| `X: identity 0.4 < 0.58 ... in the staged crop` | the face is turned too far for a swap: use `facing: left/right`, not `profile`, when the face must hold |
+| `X: identity 0.49 < 0.50 ..., measured in the staged crop` | the face is raised, lowered or in bad light: have them face the camera (`doing`: "his face toward the camera"), or stage them nearer the light |
 | `the plate ... is not calibrated` | `calib solve` for that location, look at the sheet |
 
 ## What it cannot do
 
-- A person whose feet are hidden by furniture is measured by the top of the head against the frame, which is weaker.
+- People in bed: see above.
+- A person whose feet are hidden behind furniture is measured from where the figure ends, which is too short: stage
+  them where the feet show, or with the feet below the frame (then the head against the bottom edge is measured).
 - Two people who overlap in the picture are drawn one after the other; the nearer one is drawn second and may cover
-  the first. Hugging or carrying needs one person staged and the other described in `doing`.
+  the first. Hugging or carrying cannot be staged (a second person named in `doing` is drawn unmeasured): shoot it
+  closer with the `edit` recipe.
+- Faces in a wide take are 40 px wide: the take checks cannot read them (identity was measured in the staged cut of
+  the still). A shot about a face needs a closer `frame`.
 - The camera of a staged still does not move. A push-in is a crop and is fine; a camera that travels needs a layout
   clip from the blockout.
 - A plate whose camera looks steeply down or up breaks the two-number model. Keep the horizon inside the picture.
