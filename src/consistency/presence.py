@@ -69,9 +69,10 @@ def check_take(frames, gallery, chars, T, expected=None, kind="beat", side=None,
         if p is None:
             res["flags"].append("people could not be counted (no segmentation network on this machine)"); return res
         rows[i] = p
+    res["_rows"] = {i: list(v) for i, v in rows.items()}      # for the body size check (not written into the record)
     if empty_start:      # the room's own stand-out things, seen on the first frame, are not people on any frame
         room = [q["box"] for q in rows[idx[0]]]; res["people"]["room_things"] = len(room)
-        rows = {i: [q for q in rows[i] if not any(_iou(q["box"], r) > 0.45 for r in room)] for i in idx}
+        rows = {i: [q for q in rows[i] if not any(_iou(q["box"], r) > 0.45 for r in room)] for i in idx}; res["_rows"] = {i: list(v) for i, v in rows.items()}
     over = [i for i in idx if len(rows[i]) > expected]
     res["people"]["count"] = {str(i): len(rows[i]) for i in idx}; res["people"]["expected_at_most"] = expected
     if len(over) >= 2 and len(over) >= 0.2 * len(idx):

@@ -178,7 +178,7 @@ def scale(film):
         try: scn = Scene(film, sp.stem)
         except Exception: continue
         for sh in scn.shots:
-            cam = sc_.camera_for(plan, sh); how = "scaled layout" if sc_.sidecar(scn, sh) else ("plate from the blockout" if sc_.plate_view(scn, sh) else None)
+            cam = sc_.camera_for(plan, sh); sd_ = sc_.sidecar(scn, sh, make=False); how = ("scaled layout (made from an OLDER blocking: render it again)" if sd_.get("_stale") else "blocking only, no layout clip" if sd_.get("_no_control") else "scaled layout") if sd_ else ("plate from the blockout" if sc_.plate_view(scn, sh) else None)
             if cam["overridden"]:
                 shots[f"{scn.id}/{sh['id']}"] = {"camera": {k: cam[k] for k in ("lens_mm", "height_m")}, "why": cam["why"]}
                 if not cam["why"]: probs.append(f"{scn.id}/{sh['id']} sets its own camera without a \"why\": the film camera is {plan['camera']['lens_mm']:.0f} mm at {plan['camera']['height_m']} m")

@@ -187,25 +187,19 @@ def _qc_take(scene, shot, clip, log=None):
             elif mm is not None and mm < T["layout_match_flag"]: flags.append(f"the take follows its layout only loosely (movement match {mm}): compare it with the layout clip")
         except ValueError as e:
             fails.append(f"layout: {e}")
-    # ---- proportions: people against each other and against the scaled layout (only when the film has a measured plan)
-    try:
-        from . import scale
-        sc_ = scale.check_take(scene, shot, frames)
-        if sc_ is not None:
-            res["scale"] = {k: sc_[k] for k in ("people", "layout", "room", "camera") if k in sc_}; fails += sc_["problems"]; flags += sc_["flags"]
-    except Exception as e:      # a broken plan file must not take the other checks down with it
-        flags.append(f"scale check could not run ({type(e).__name__}: {e})")
     # ---- presence: how many people, the same face twice, size from frame to frame, the look right after the first frame
+    looks = None
     try:
         from . import presence, scale as scale_
         metas = [scene.still_meta(shot[k]) or {} for k in ("still", "end_still") if shot.get(k)] + [scene.still_meta(kf["still"]) or {} for kf in shot.get("keyframes", [])]
         seen = [q for m_ in metas for q in (m_.get("blocking") or {}).get("people", [])]; start = (metas[0].get("blocking") or {}).get("people") if metas else None
         expected = len((shot.get("blocking") or {}).get("people", [])) or len({q["char"] for q in seen}) or len(chars)
-        side = scale_.sidecar(scene, shot)
+        side = scale_.sidecar(scene, shot, make=False)
+        if side and (side.get("_no_control") or side.get("_stale")): side = None      # only a layout clip that drives the take says where people are on every frame
         if side and shot.get("use"):
             a_ = int(shot["use"][0] * cfg.FPS); side = dict(side, frames={str(int(k) - a_): v for k, v in side["frames"].items() if int(k) >= a_})
         pr = presence.check_take(frames, g, chars, T, expected=max(1, expected), kind=kind, side=side, empty_start=bool(start is not None and all(q.get("mode") == "not in view" for q in start)))
-        res["presence"] = pr["people"]; fails += pr["problems"]; flags += pr["flags"]
+        res["presence"] = pr["people"]; fails += pr["problems"]; flags += pr["flags"]; looks = pr.get("_rows")
         for key in ("still", "end_still"):      # a picture built before the grey check existed may still carry an unpainted mannequin into the take
             m_ = scene.still_meta(shot[key]) if shot.get(key) else None; b_ = (m_ or {}).get("blocking")
             if b_ and b_.get("sidecar") and not scene.spec["stills"].get(shot[key], {}).get("allow_grey"):
@@ -213,6 +207,15 @@ def _qc_take(scene, shot, clip, log=None):
                 if rp.exists(): fails += [f"{'start' if key == 'still' else 'end'} picture {shot[key]}: {x}. Rebuild the still" for x in presence.grey_left(str(scene.still_path(shot[key])), rp)]
     except Exception as e:
         flags.append(f"presence check could not run ({type(e).__name__}: {e})")
+    # ---- proportions: people against each other, against the scaled layout and against the room, by face and by whole
+    # figure (only when the film has a measured plan). It runs after the presence check, which made the looks it uses.
+    try:
+        from . import scale
+        sc_ = scale.check_take(scene, shot, frames, rows=looks)
+        if sc_ is not None:
+            res["scale"] = {k: sc_[k] for k in ("people", "layout", "room", "bodies", "camera", "sized") if k in sc_}; fails += sc_["problems"]; flags += sc_["flags"]
+    except Exception as e:      # a broken plan file must not take the other checks down with it
+        flags.append(f"scale check could not run ({type(e).__name__}: {e})")
     # ---- the take's own sound: damaged or missing sound fails here, before the take can reach a cut
     try:
         from . import sound

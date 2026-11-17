@@ -253,3 +253,38 @@ on `blockout shot` before rendering: a family walking in from the right wall fac
 - **Layout control plus an end picture crashed the runner** (17 against 16 latent frames): its second pass did not
   drop the end picture's extra tokens. `patches/ltx-runner-ic-lora-end-image.patch` fixes it in the runner checkout
   (`git apply`); until then such shots must drop either the control or the end picture.
+
+## Size by the whole figure, and no silent skips (18 Nov 2026)
+
+The three checks above all read FACES. In wide and medium shots faces are under the size they can be read at, or
+turned away, and each check then skipped quietly: three accepted takes of Flat 1104 carried an empty scale record
+while a seven-year-old was drawn 3.3 times the height the layout gave him. Two changes:
+
+**`bodies`**: people measured by their whole figure. A segmentation matte gives the person areas of 11 frames of the
+take (the same looks the presence check uses, so they are paid for once). Each area is matched to the dummy it
+stands on in the layout's projection, and compared:
+
+| what | against | fails at |
+|---|---|---|
+| a figure's height (as far as the frame shows it) | the dummy's height at the same frame | median outside x0.8 to x1.2, or two or more looks outside x0.68 to x1.45 |
+| two figures, both whole in frame | the ratio of their dummies' heights | outside x0.8 to x1.25 |
+| a person-sized figure | nobody in the layout there | on 2 or more looks |
+| a person of the layout | no figure there | on a third of the looks |
+
+Two people who touch are one area; their joint extent is compared instead. A lying person is left out. Someone
+sitting with the legs out is measured from the seat up. The same check runs on a start picture made from a blocking
+(`"recipe": "blocking"`), which is where a grey dummy drawn up to adult size is caught before any take is spent.
+On the real takes: C02R x3.27 and C03R x1.67 fail (their start pictures x3.28 and x3.25), D02R measures x0.99 and
+passes (there the boy is the right size and only LOOKS tall: a child 1.7 m from a 28 mm lens against a door 4 m
+away; that is staging, move him back or the camera up), the family shots measure x1.00.
+
+**Which layout a take is held to.** With a layout clip (`control`): every look, against the clip's projection. With a
+`blocking` but no clip: the blocking's own projection, written on the spot by a dry blockout run; if nothing in the
+blocking moves, every look, otherwise only the first frames (the start picture is frame 0 of the blocking; after
+that the take is not bound to its timing). Projection files now carry the blocking they were made from
+(`blocking_sha`): a take judged against a layout clip made from an OLDER blocking fails with "render the layout
+again" instead of being measured against the wrong staging.
+
+**No silent skip.** A shot that has a layout or a blocking is not accepted when no face and no figure could be
+measured: "nobody's size could be measured in this take". `"unsized_ok": "why"` on the shot is the written exception.
+Every take record's scale block now says `"sized": true | false`.

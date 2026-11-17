@@ -71,3 +71,10 @@ Give the shot a `"blocking"`, then make its still from it: `"stills": {"X": {"re
 masters (`bible bodies`, each costume with `"legs"`), or standing people fall back to grey dummies that the edit has to
 draw. Preview with `blockout still <SCENE> <SHOT>`: look at the base picture and at `people[].mode` and `toward_deg`
 before spending an edit. Old `compose` stills (crop, scale, x, y) are only for close-ups of one face.
+
+## Reading `bodies` and `sized` (18 Nov 2026)
+`scale.bodies.people.<CHAR>.size_x` is the figure's height against the layout's dummy (1.0 is right; fails outside 0.8
+to 1.2). `scale.sized: false` on a shot with a blocking is a failure, not a pass: nothing was measured. A figure that
+measures 1.0 but looks too big is staging, not scale: someone close to a wide lens in front of a far door. Move them
+back in the blocking, or raise the camera; do not shrink the person. After restaging a shot, render its layout again
+(`blockout shot`) before shooting: a take is refused against a layout made from the old blocking.

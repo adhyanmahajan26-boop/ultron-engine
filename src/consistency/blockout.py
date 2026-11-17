@@ -139,6 +139,7 @@ def layout(film, name, blocking, frames, dry=False, log=print):
                         "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(d / f"{name}.mp4")], check=True)
         shutil.rmtree(fd, ignore_errors=True)
     side = json.loads((d / f"{name}.scale.json").read_text()); ks = sorted(side["frames"], key=int)
+    side["blocking_sha"] = scale.blocking_sha(blocking); (d / f"{name}.scale.json").write_text(json.dumps(side, indent=1))      # which blocking these numbers belong to: a restaged shot must not be judged against its old layout
     rep["people"] = {c: {"first": {"eye": side["frames"][ks[0]]["people"][c]["eye"], "dist_m": side["frames"][ks[0]]["people"][c]["dist_m"], "eye_distance_px": side["frames"][ks[0]]["people"][c]["ipd_px"]},
                          "last": {"eye": side["frames"][ks[-1]]["people"][c]["eye"], "dist_m": side["frames"][ks[-1]]["people"][c]["dist_m"], "eye_distance_px": side["frames"][ks[-1]]["people"][c]["ipd_px"]}} for c in side["people"]}
     log("JSON:" + json.dumps(rep)); return rep

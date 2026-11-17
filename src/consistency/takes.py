@@ -53,8 +53,8 @@ def turn_spec(shot):
 def _place(scene, shot):
     """Where the layout puts each person's eyes, frame by frame, or None when the shot has no scaled layout."""
     from . import scale
-    side = scale.sidecar(scene, shot)
-    if not side or not side.get("frames"): return None
+    side = scale.sidecar(scene, shot, make=False)
+    if not side or not side.get("frames") or side.get("_no_control") or side.get("_stale"): return None
     ks = sorted(int(k) for k in side["frames"])
     def at(i):
         sn = side["frames"][str(min(ks, key=lambda k: abs(k - i)))]

@@ -162,6 +162,79 @@ def room(frames, gallery, chars, plan, T, view, step=6):
     return res
 
 
+def _wanted(sn, people, W, H):
+    """Where the layout puts each person's body on a frame, in pixels. -> {cid: {"box": [x0, y0, x1, y1] (may reach
+    outside the frame), "inside": [..] clipped to the frame, "h": visible height, "whole": head and feet both in frame}}
+    A lying person has no height to compare and is left out. A person sitting with the legs out is measured from the
+    seat up (the seat height follows from the dummy's eye height)."""
+    out = {}
+    for c, v in sn.get("people", {}).items():
+        if not v.get("in_front") or v.get("posture") == "lying": continue
+        top, feet = v["top_y"] * H, v["feet_y"] * H
+        if v.get("posture") == "sitting_up":      # the body ends at the seat, not at the floor under it
+            h_m = float((people.get(c) or {}).get("height_m") or 1.6); seat = max(0.0, float(v.get("eye_m", 0.456 * h_m)) - 0.456 * h_m); feet = feet + (top - feet) * seat / (seat + 0.52 * h_m)
+        if feet - top < 8: continue
+        cx = v.get("feet", v["eye"])[0] * W; hw = 0.19 * (feet - top) * (1.0 if v.get("posture", "standing") == "standing" else 1.5)
+        box = [cx - hw, top, cx + hw, feet]; ins = [max(0.0, box[0]), max(0.0, top), min(float(W), box[2]), min(float(H), feet)]
+        if ins[2] - ins[0] < 4 or ins[3] - ins[1] < 0.1 * H: continue      # (almost) out of the picture on this frame
+        out[c] = {"box": box, "inside": ins, "h": ins[3] - ins[1], "whole": top >= 2 and feet <= H - 2}
+    return out
+
+
+def bodies(rows, side, T, chars=None, size=(1024, 576), need=3):
+    """Check 'bodies': people measured by their whole figure, with no face needed. rows: {frame index: person areas of
+    that frame} (presence.people); side: the layout's projection file. For every look, each person area is matched to
+    the dummy it stands on. Per person: figure height against the dummy's height (both as far as the frame shows
+    them). Per pair, where both are whole in frame: the ratio of their heights against the ratio the layout gives.
+    Also: a figure where the layout has nobody, and a person of the layout who is not there.
+    -> {"people": {...}, "pairs": {...}, "measured": how many figure/dummy matches, "problems": [...], "flags": [...]}"""
+    W, H = size; ks = sorted(int(k) for k in side.get("frames", {})); res = {"people": {}, "pairs": {}, "measured": 0, "problems": [], "flags": []}
+    if not ks or not rows: return res
+    per = {}; pairs = {}; stray = []; gone = {}; looks = 0
+    for i in sorted(rows):
+        sn = side["frames"][str(min(ks, key=lambda k: abs(k - i)))]; want = _wanted(sn, side.get("people", {}), W, H)
+        if chars is not None: want = {c: v for c, v in want.items() if c in chars}
+        if not want and not rows[i]: continue
+        looks += 1; hit = {}
+        for q in rows[i]:
+            bx = q["box"]; on = []
+            for c, e in want.items():
+                ex0, ey0, ex1, ey1 = e["inside"]; ox = min(bx[2], ex1) - max(bx[0], ex0); oy = min(bx[3], ey1) - max(bx[1], ey0)
+                if ox >= 0.5 * (ex1 - ex0) and oy >= 0.3 * (ey1 - ey0): on.append(c)
+            if not on:
+                if (bx[3] - bx[1]) >= 0.15 * H: stray.append(i)
+                continue
+            hgt = float(bx[3] - bx[1])
+            if len(on) == 1: hit.setdefault(on[0], []).append(hgt)
+            else:      # two people touching are one area: their heights cannot be told apart, the pair's extent can
+                top = min(want[c]["inside"][1] for c in on); bot = max(want[c]["inside"][3] for c in on); per.setdefault("+".join(sorted(on)), []).append((i, hgt / max(1.0, bot - top)))
+                for c in on: hit.setdefault(c, [])
+        for c, e in want.items():
+            if c not in hit: gone.setdefault(c, []).append(i)
+            elif hit[c]: per.setdefault(c, []).append((i, max(hit[c]) / e["h"]))
+        alone = [c for c in want if hit.get(c) and want[c]["whole"]]
+        for a_i, a in enumerate(alone):
+            for b in alone[a_i + 1:]:
+                pairs.setdefault((a, b), []).append((max(hit[a]) / max(hit[b])) / (want[a]["h"] / want[b]["h"]))
+    lo, hi = T["body_size"]; flo, fhi = T["body_far"]
+    for c, v in per.items():
+        r = np.array([x[1] for x in v]); res["measured"] += len(r); med = float(np.median(r)); far = [x[0] for x in v if not flo <= x[1] <= fhi]
+        res["people"][c] = {"looks": len(r), "size_x": round(med, 2), "worst_x": round(float(r[np.argmax(np.abs(np.log(r)))]), 2), "frames_far_off": far[:6]}
+        who = c.replace("+", " and ")
+        if len(r) >= need and not lo <= med <= hi: res["problems"].append(f"{who}: the figure is x{med:.2f} the height the layout gives (allowed {lo} to {hi}): out of proportion with the room")
+        elif len(far) >= 2 and len(far) >= 0.2 * len(r): res["problems"].append(f"{who}: the figure is x{res['people'][c]['worst_x']:.2f} the height the layout gives at frames {far[:5]} (far outside {lo} to {hi})")
+    plo, phi = T["body_pair"]
+    for (a, b), v in pairs.items():
+        if len(v) < need: continue
+        e = float(np.median(v)); res["pairs"][f"{a}/{b}"] = {"looks": len(v), "ratio_x": round(e, 2)}
+        if not plo <= e <= phi: res["problems"].append(f"{a} against {b}: their heights are x{e:.2f} the ratio the layout gives (allowed {plo} to {phi}): one of them is the wrong size for the other")
+    for c, fr in gone.items():
+        if len(fr) >= max(2, 0.3 * looks) and c not in per: res["problems"].append(f"{c}: nobody stands where the layout puts {c} (frames {fr[:5]})")
+        elif len(fr) >= max(2, 0.3 * looks): res["flags"].append(f"{c}: not found where the layout puts them on {len(fr)} of {looks} looks")
+    if len(stray) >= max(2, 0.2 * looks): res["problems"].append(f"a figure stands where the layout has nobody (frames {sorted(set(stray))[:5]}): someone was drawn in the wrong place or at the wrong size")
+    return res
+
+
 def adopted(film):
     """Location plates that were remade from the blockout and adopted: {"LID/variant": {"room", "view", "sha", "at"}}."""
     p = pathlib.Path(film) / "blockouts" / "scaled" / "adopted.json"
@@ -213,23 +286,59 @@ def against_layout(frames, side, gallery, chars, T):
     return res
 
 
-def sidecar(scene, shot):
-    """The blockout's projection file for a shot's layout clip, or None."""
-    if not shot.get("control"):
+def blocking_sha(blocking):
+    import hashlib
+    return hashlib.sha1(json.dumps(blocking, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def sidecar(scene, shot, make=True):
+    """Where the layout puts everyone in a shot, frame by frame: the projection file of its layout clip, or, for a shot
+    that has a "blocking" but is rendered without the clip, the projection of the blocking itself (written on the spot
+    by a dry blockout run: numbers only, a second or two). Marks on the result:
+      "_stale"       the layout clip was made from an older blocking than the scene file has now
+      "_no_control"  the take is not driven by the layout: only where the blocking is still (no moves) or on the first
+                     frames (the start picture is frame 0 of the blocking) does it say where people must be
+    -> dict or None"""
+    bl = shot.get("blocking"); now = blocking_sha(bl) if bl else None
+    if shot.get("control"):
+        from . import layout
+        p = layout.source(scene, shot).with_suffix(".scale.json")
+        if not p.exists(): return None
+        side = json.loads(p.read_text())
+        if now and side.get("blocking_sha") and side["blocking_sha"] != now: side["_stale"] = True
+        return side
+    if not bl:
         return None
-    from . import layout
-    p = layout.source(scene, shot).with_suffix(".scale.json")
-    return json.loads(p.read_text()) if p.exists() else None
+    p = pathlib.Path(scene.P) / "blockouts" / "scaled" / f"{scene.id}_{shot['id']}.scale.json"; side = json.loads(p.read_text()) if p.exists() else None
+    if make and (side is None or side.get("blocking_sha") != now):
+        try:
+            from . import blockout
+            blockout.shot(str(scene.P), scene.id, shot["id"], dry=True, log=lambda *_: None); side = json.loads(p.read_text())
+        except Exception:
+            return None
+    if side is None or side.get("blocking_sha") not in (None, now): return None
+    side["_no_control"] = True
+    side["_still"] = not (bl.get("camera", {}).get("moves") or any(q.get("moves") for q in bl.get("people", [])) or any(isinstance(v, dict) and v.get("moves") for v in (bl.get("doors") or {}).values()))
+    return side
 
 
-def check_take(scene, shot, frames):
-    """-> {"ok", "problems", "flags", "people": ..., "layout": ..., "camera": ...} or None when the film has no plan."""
+def check_take(scene, shot, frames, rows=None):
+    """-> {"ok", "problems", "flags", "people": ..., "layout": ..., "room": ..., "bodies": ..., "camera": ...} or None when
+    the film has no plan. rows: person areas per sampled frame (presence), for the check by whole figure.
+    A shot that has a layout is never passed unsized: when no face and no figure could be measured, that is a
+    problem, not a silent skip (17 Nov 2026: an oversized child went through three accepted takes whose scale record
+    was empty because every face was small or turned away)."""
     plan = load_plan(scene.P)
     if plan is None:
         return None
     T = scene.T; g = scene.bible.gallery(); chars = scene.shot_chars(shot); out = {"camera": camera_for(plan, shot), "problems": [], "flags": []}
     pp = people(frames, g, chars, plan, T); out["people"] = pp["pairs"]; out["problems"] += pp["problems"]; out["flags"] += pp["flags"]
-    side = sidecar(scene, shot)
+    side = sidecar(scene, shot); loose = None
+    if side and side.get("_stale"):
+        out["problems"].append(f"the layout clip of {shot['id']} was made from an older blocking than the scene file has now: sizes cannot be judged against it. Render the layout again (blockout shot {scene.id} {shot['id']}), then re-shoot")
+        side = None
+    if side and side.get("_no_control"):      # no layout clip drives this take: the blocking only says where people are while it stands still, or at the start
+        loose, side = side, None
     if side:
         if shot.get("use"):
             a = int(shot["use"][0] * 24); side = dict(side, frames={str(int(k) - a): v for k, v in side["frames"].items() if int(k) >= a})
@@ -252,9 +361,20 @@ def check_take(scene, shot, frames):
             rm = room(frames, g, chars, plan, T, view)
     if rm:
         out["room"] = rm["people"]; out["problems"] += rm["problems"]; out["flags"] += rm["flags"]
+    ref = side or loose
+    if ref and rows:      # by the whole figure: works when faces are small, turned away or not there at all
+        use_rows = rows if (side or loose.get("_still")) else {i: v for i, v in rows.items() if i <= 4}      # a moving blocking without its clip holds for the start only
+        if loose and shot.get("use") and shot["use"][0]: use_rows = {} if not loose.get("_still") else use_rows
+        bd = bodies(use_rows, ref, T, list(chars) or None, (frames[0].shape[1], frames[0].shape[0]))
+        out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"]}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]; out["_measured"] = bd["measured"]
     if out["camera"]["overridden"] and not out["camera"]["why"]:
         out["flags"].append("the shot sets its own camera without saying why: the film camera is "
                             f"{plan['camera']['lens_mm']:.0f} mm at {plan['camera']['height_m']} m")
+    sized = bool(out.get("people")) or any(v.get("frames", 0) >= 3 for v in (out.get("layout") or {}).values()) or any(v.get("frames", 0) >= 3 for v in (out.get("room") or {}).values()) or out.pop("_measured", 0) >= 3
+    out.pop("_measured", None); out["sized"] = sized
+    if (side or loose or shot.get("blocking")) and chars and not sized and not shot.get("unsized_ok"):
+        out["problems"].append("nobody's size could be measured in this take (faces too small or turned away, and no figure matched the layout): a shot with a layout is not accepted unsized. "
+                               "Look at it against the layout clip; \"unsized_ok\": \"why\" on the shot accepts it as it is")
     out["ok"] = not out["problems"]; return out
 
 
@@ -271,6 +391,14 @@ def check_still(scene, spec, img):
         la = against_layout(seven, side, g, [c for c, v in chars.items() if v.get("face", True)], T); out["layout"] = la["people"]; out["problems"] += la["problems"]; out["flags"] += la["flags"]
         rm = room(seven, g, chars, plan, T, lambda i, f: {"cam": sn["cam"], "M": None, "eyes_m": {c: v["eye_m"] for c, v in sn["people"].items() if "eye_m" in v}}, step=2)
         out["room"] = rm["people"]; out["problems"] += rm["problems"]; out["flags"] += rm["flags"]
+        try:      # and by the whole figure: a dummy drawn up to twice its size has no face problem at all
+            from . import presence
+            pp_ = presence.people(img)
+            if pp_ is not None:
+                bd = bodies({0: pp_}, dict(side, frames={"0": sn}), T, None, (img.shape[1], img.shape[0]), need=1)
+                out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"]}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]
+        except Exception as e:
+            out["flags"].append(f"figure size check could not run ({type(e).__name__}: {e})")
         return out
     pv = plate_view(scene, spec)
     if pv:      # the still stands on a plate from the blockout: how tall is each person against the room

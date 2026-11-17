@@ -100,7 +100,7 @@ def check_still(scene, img_path, spec, log=None):
     score = (min(sims) if sims else 0.6) - 0.05 * len(flags) - 0.5 * len(fails) - (0.5 * loc if loc is not None else 0)
     torso = {c: continuity.torso_sig(im, got[c]["box"]) for c in facing if got.get(c)}
     return {"ok": not fails, "score": round(float(score), 3), "fails": fails, "flags": flags, "ids": ids,
-            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs), "scale": ({k: scale_rep[k] for k in ("pairs", "layout", "room") if scale_rep.get(k)} if scale_rep else None)}
+            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs), "scale": ({k: scale_rep[k] for k in ("pairs", "layout", "room", "bodies") if scale_rep.get(k)} if scale_rep else None)}
 
 
 def _candidates(scene, name, refs, prompt, spec, tries, log, tag, post=None):
