@@ -28,6 +28,7 @@ In a scene file (shot, or scene-wide):  "finish": ["refine", "facefix"],
 
 usage: python -m consistency.finish <film> <SCENE> [SHOT ...] [--steps refine,facefix] [--mode redraw|single] [--prompt look|story]
                                     [--pin] [--strength 1.0] [--model hyperswap|inswapper] [--detail 0.5] [--detail-scale 40] [--redo]
+                                    [--keep "the phone torch glows bright white"]   added to the refine prompt: what must not be lost
                                     [--variant NAME]      A/B test: writes <take>_fin_<NAME>.mp4 and prints the report,
                                                           the shot's record is NOT changed
        python -m consistency.finish check <unfinished.mp4> <finished.mp4> <film> CHAR[,CHAR]
@@ -43,7 +44,7 @@ from .heavy import heavy
 
 REFINE_LORA = cfg.LTX / "extra25" / "ltx-2.5-22b-ic-lora-refine-details-1.0.safetensors"
 LOOK = "sharp photographic detail, crisp natural texture, fine surface detail, clean edges, natural film grain, high resolution footage"
-DEFAULTS = {"mode": "redraw", "prompt": "look", "pin": False, "strength": 1.0, "model": "hyperswap", "detail": 0.5, "detail_scale": 40.0}
+DEFAULTS = {"mode": "redraw", "prompt": "look", "pin": False, "strength": 1.0, "model": "hyperswap", "detail": 0.5, "detail_scale": 40.0, "keep": ""}
 
 
 def steps_for(scene, shot):
@@ -87,6 +88,7 @@ def refine(scene, shot, take, out, o, log=print):
     if not REFINE_LORA.exists():
         raise ValueError(f"Refine Details is not installed ({REFINE_LORA})")
     prompt = LOOK if o["prompt"] == "look" else LOOK + ". " + shot["prompt"]
+    if o.get("keep"): prompt += ". " + str(o["keep"]).strip().rstrip(".") + "."      # what the look prompt must not lose, in a few words: "the phone torch glows bright white"
     seed = int(pathlib.Path(take).stem.split("_")[1][1:]) if pathlib.Path(take).stem.split("_")[1][1:].isdigit() else 7
     cmd = ["uv", "run", "ltx-2-mlx", "ic-lora", "--model", str(cfg.LTX_PACK), "--prompt", prompt, "--height", str(cfg.H), "--width", str(cfg.W),
            "--frames", str(shot["frames"]), "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out),
@@ -182,6 +184,26 @@ def reframed(raw, fin, n=6):
     return {"scale": round(float(np.median(sc_)), 4), "shift": round(float(np.median(sh)), 4), "frames": len(sc_)} if len(sc_) >= 2 else None
 
 
+def lights(raw, fin, step=4):
+    """Do the lights of the take stay lit? Every bright patch of the take (a torch, a lamp, a screen, a window) is looked
+    up at the same place in the finished clip. -> {"lit_px": lit area per frame, "kept": median brightness kept,
+    "dimmed": share of the lit area that lost its brightness, "luma_x": whole-picture brightness against the take}"""
+    kept, area, lum, n = [], [], [], 0
+    for i in range(2, min(len(raw), len(fin)), step):
+        a = cv2.cvtColor(raw[i], cv2.COLOR_BGR2GRAY); f = fin[i] if fin[i].shape[:2] == a.shape else cv2.resize(fin[i], a.shape[::-1]); b = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+        lum.append((float(b.mean()) + 1.0) / (float(a.mean()) + 1.0)); n += 1
+        num, lab, st, _ = cv2.connectedComponentsWithStats((a >= 225).astype(np.uint8), 8)
+        for k in range(1, num):
+            if st[k, cv2.CC_STAT_AREA] < 10: continue
+            near = cv2.dilate((lab == k).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0      # a light may sit a pixel or two away after a redraw
+            area.append(int(st[k, cv2.CC_STAT_AREA])); kept.append(float(np.percentile(b[near], 90)) / float(a[lab == k].mean()))
+    if not n:
+        return None
+    ar, kp = np.array(area, np.float64), np.array(kept)
+    return {"lit_px": round(float(ar.sum()) / n, 1), "kept": round(float(np.median(kp)), 3) if len(kp) else None,
+            "dimmed": round(float(ar[kp < 0.7].sum() / ar.sum()), 3) if len(kp) else None, "luma_x": round(float(np.median(lum)), 3)}
+
+
 def face_detail(frames, gallery, chars):
     from . import faces
     out = {c: [] for c in chars}
@@ -246,6 +268,13 @@ def _check(scene, shot, raw, fin, steps=()):
         lo, hi = T["drift_frame"]
         if not lo <= rf["scale"] <= hi: probs.append(f"the whole picture is x{rf['scale']:.3f} the size of the take (allowed {lo}-{hi}): the finish zoomed it")
         if rf["shift"] > T["drift_frame_shift"]: probs.append(f"the whole picture moved {rf['shift'] * 100:.1f}% of the frame width against the take (allowed {T['drift_frame_shift'] * 100:.1f}%)")
+    li = lights(fr, ff_)
+    if li:
+        if li["dimmed"] is not None and li["lit_px"] >= T["lights_min_px"]:
+            if li["dimmed"] > T["lights_dimmed"]: probs.append(f"a light in the take went dark in the finished clip ({li['dimmed'] * 100:.0f}% of the lit area lost its brightness): refine with the story prompt, or say what must stay lit in finish_opts \"keep\"")
+            elif li["dimmed"] > T["lights_dimmed_note"]: notes.append(f"{li['dimmed'] * 100:.0f}% of the lit area of the take is dimmer in the finished clip: look at the lights")
+        lo, hi = T["drift_luma"]
+        if not lo <= li["luma_x"] <= hi: probs.append(f"the finished clip is x{li['luma_x']:.2f} as bright as the take (allowed {lo}-{hi}): it would jump in the edit")
     det = {"take": face_detail(fr, g, chars), "finished": face_detail(ff_, g, chars)}
     for c in chars:
         a, b = det["take"].get(c), det["finished"].get(c)
@@ -260,7 +289,7 @@ def _check(scene, shot, raw, fin, steps=()):
                     probs.append(f"{c}: the second face scorer fell from {a[c]:.2f} to {b[c]:.2f}")
     except Exception as e:      # the second scorer is an extra opinion, not a reason to stop
         notes.append(f"second scorer not run ({type(e).__name__}: {e})")
-    return {"ok": not probs, "problems": probs, "notes": notes, "identity": ident, "second_scorer": sec, "drift": dr, "frame": rf, "face_detail": det,
+    return {"ok": not probs, "problems": probs, "notes": notes, "identity": ident, "second_scorer": sec, "drift": dr, "frame": rf, "lights": li, "face_detail": det,
             "words": q_fin.get("words"), "flags": q_fin.get("flags", [])}
 
 
@@ -320,13 +349,14 @@ if __name__ == "__main__":
         from . import faces as _f
         with heavy("cpu"):      # scoring uses every core: it waits for a running render instead of running beside it
             raw, fin = _frames(a[1]), _frames(a[2]); b = Bible(a[3]); chars = a[4].split(",")
-            rep = {"drift": drift(raw, fin, b.gallery(), chars), "frame": reframed(raw, fin), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
+            rep = {"drift": drift(raw, fin, b.gallery(), chars), "frame": reframed(raw, fin), "lights": lights(raw, fin), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
                    "second_scorer": second_scores(b, [a[1], a[2]], chars)}
         print("JSON:" + json.dumps(rep, ensure_ascii=False)); sys.exit(0)
-    sc = Scene(a[0], a[1]); flags = {"--steps", "--mode", "--prompt", "--strength", "--model", "--detail", "--detail-scale", "--variant"}
+    sc = Scene(a[0], a[1]); flags = {"--steps", "--mode", "--prompt", "--strength", "--model", "--detail", "--detail-scale", "--variant", "--keep"}
     shots = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in flags] or [s["id"] for s in sc.shots if steps_for(sc, s)]
     over = {k: v for k, v in {"mode": opt("--mode"), "prompt": opt("--prompt"), "model": opt("--model")}.items() if v}
     if opt("--strength"): over["strength"] = float(opt("--strength"))
+    if opt("--keep"): over["keep"] = opt("--keep")
     if opt("--detail") is not None: over["detail"] = float(opt("--detail"))
     if opt("--detail-scale") is not None: over["detail_scale"] = float(opt("--detail-scale"))
     if "--pin" in a: over["pin"] = True

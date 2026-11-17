@@ -457,7 +457,7 @@ def motion_transfer(driver: str, out: str, action: str, film: str = "", char: st
 # ── finish: realism and identity on an approved take ─────────────────────────
 @mcp.tool()
 def finish_takes(film: str, scene: str, shots: list[str], steps: str = "facefix", mode: str = "redraw", prompt: str = "look", pin: bool = False,
-                 model: str = "hyperswap", detail: float = 0.5, variant: str = "", redo: bool = False) -> dict:
+                 model: str = "hyperswap", detail: float = 0.5, variant: str = "", redo: bool = False, keep: str = "") -> dict:
     """Finish ACCEPTED takes: steps "facefix" (master identity swapped back onto the faces, CPU) and / or "refine,facefix"
     (Refine Details pass for real skin, then the swap; the refine is a GPU render). With `variant` the result is written
     beside the take for comparison and the shot is not changed; without it the finished clip becomes the shot if it passes
@@ -468,6 +468,7 @@ def finish_takes(film: str, scene: str, shots: list[str], steps: str = "facefix"
     if pin: args.append("--pin")
     if variant: args += ["--variant", variant]
     if redo: args.append("--redo")
+    if keep: args += ["--keep", keep]      # what the refine must not lose, a few words: "the phone torch glows bright white"
     return _job("finish", args, f"{scene} {' '.join(shots)} {steps}" + (f" [{variant}]" if variant else ""))
 
 

@@ -45,3 +45,14 @@ Two more numbers in every finish report, because a redraw can change size withou
   `face_x_far` is the worst stretch). Fails outside 0.95 to 1.05; beyond 2.5% it is a note to compare the head by eye.
 Measured on Flat 1104 E03: the refine does not zoom the picture (x0.997) but redraws Kabir's face about 1.5% larger,
 up to 3% in places; with a brighter face and a wider beard that reads as a bigger head.
+
+## Do the lights stay lit? (added 17 Nov 2026)
+`lights` in every finish report: each bright patch of the take (a torch, a lamp, a screen, a window) is looked up at
+the same place in the finished clip. `dimmed` is the share of the lit area that lost its brightness; above 50% the
+finish fails ("a light in the take went dark"), above 20% it is a note. `luma_x` is the whole picture's brightness
+against the take and must stay within 0.88 to 1.14 or the shot would jump in the edit.
+Measured on Flat 1104 E03 (Kabir holds a phone torch): the look prompt puts the torch out in every variant (kept 0.65,
+100% dimmed); the story prompt keeps it (0.98); the face swap alone does not touch it (1.00). The look prompt names
+only texture, so the model is free to redraw a light as a dark object. Two ways out: the story prompt, or the new
+`keep` option (`--keep "the phone torch glows bright white"`, or `"finish_opts": {"keep": "..."}` on the shot), which
+adds those words to the look prompt. `keep` is untested on a render as of this note.

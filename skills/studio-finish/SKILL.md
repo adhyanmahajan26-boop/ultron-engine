@@ -64,3 +64,10 @@ Refine + facefix needs re-measuring with the fixed detail setting; close-ups are
   that is fine here; raise it again only if something is to be sold.
 - The proper Refine Details workflow (upscale first, overlapping 1024x576 tiles, a face reference on a grey canvas) is
   not in the MLX runner. What runs here is a single-tile approximation.
+
+## Three more things the report measures (17 Nov 2026)
+- `frame`: was the whole picture zoomed or moved (fails outside x0.985 to x1.015).
+- `drift.<CHAR>.face_x`: is the face redrawn larger or smaller (fails outside 0.95 to 1.05; refine typically gives
+  x1.01 to x1.03 on a man with a beard, which reads as a bigger head once the face is also brighter).
+- `lights`: did a light of the take go dark. The look prompt put a phone torch out in every test; use the story
+  prompt for shots with a practical light, or `--keep "the phone torch glows bright white"` with the look prompt.
