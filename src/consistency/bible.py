@@ -16,6 +16,9 @@ Project layout (inside a film folder):
   bible/bible.lock.json     sha256 of every master; scene work refuses to run if anything changed after the lock
 
 usage: python -m consistency.bible <project> build [CHAR ...] | sheets | lock [--by NAME] | approve --by NAME | verify | status
+       python -m consistency.bible <project> bodies [CHAR ...] [--costume day] [--force]
+           full-length standing masters, front and back, per costume (body_<costume>.png, body_<costume>_back.png and
+           their cut-outs): what a whole person is placed from in a still. Each costume needs "legs" in bible.json.
 """
 import hashlib, json, pathlib, shutil, sys, time
 import numpy as np, cv2
@@ -217,6 +220,66 @@ class Bible:
             raise BibleError(f"no key cut-out for {cid}/{costume}; build the bible first")
         return p
 
+    # ------------------------------------------------------------ full-length masters
+    BODY = {"front": "standing upright and relaxed, facing the camera, arms hanging loosely at the sides, feet a little apart, neutral calm expression, mouth closed",
+            "back": "standing upright and relaxed, seen from directly behind with the back to the camera, the face not visible at all, arms hanging loosely at the sides, feet a little apart"}
+    BODY_SIZES = ["768x1344", "720x1280", "832x1472"]
+
+    def body(self, cid, costume, back=False):
+        """Full-length cut-out (BGRA) of the character in a costume, front or back, or None when it has not been made."""
+        p = self.M / cid / f"body_{costume}{'_back' if back else ''}.rgba.png"
+        return p if p.exists() else None
+
+    def build_bodies(self, cid, log=print, force=False, costumes=None):
+        """Full-length standing masters, front and back, for every costume: what a whole person is placed from when a
+        shot shows more than head and shoulders. The front is an edit of the costume's key master (so the face stays
+        the master's); the back is an edit of that front (so the clothes stay the same). They do not go into the
+        identity gallery. Each costume must say what is worn below the waist: "legs" in bible.json."""
+        c = self.chars[cid]; st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); bodies = st.setdefault("bodies", {})
+        seed_emb = faces.detect(faces.read(self.seed(cid)))[0]["emb"]; style = self.spec.get("style", ""); need = self.T.get("body_id", 0.42)
+        for cos, cs in c.get("costumes", {}).items():
+            if costumes and cos not in costumes: continue
+            if st.get("costumes", {}).get(cos, {}).get("failed"): continue
+            kp = self.M / cid / f"key_{cos}.png"
+            if not kp.exists():
+                raise BibleError(f"{cid}/{cos}: no key master yet (bible build first)")
+            if not cs.get("legs"):
+                raise BibleError(f"{cid}/{cos}: the costume says nothing below the waist. Add \"legs\" to it in bible/bible.json, for example \"legs\": \"dark blue jeans and brown leather sandals\" (what is worn on the legs and the feet)")
+            rec = bodies.setdefault(cos, {})
+            for view in ("front", "back"):
+                out = self.M / cid / f"body_{cos}{'_back' if view == 'back' else ''}.png"; rgba = out.with_suffix(".rgba.png")
+                if out.exists() and rgba.exists() and rec.get(view) and not rec[view].get("failed") and not force:
+                    continue
+                src = kp if view == "front" else self.M / cid / f"body_{cos}.png"
+                if not src.exists():
+                    rec[view] = {"failed": True, "why": "the front body failed, so there is nothing to turn round"}; continue
+                keep = c["keep"] if view == "front" else f"Keep {c['pos']} exact same hair, build, skin tone and clothes."
+                base = (f"{keep} The same {c['who'].replace('the ', '')}, the same clothes. Show {c['pos']} whole body, full length, {self.BODY[view]}. Wearing {cs['desc']}, {cs['legs']}. "
+                        f"The whole figure from the top of the hair to the soles of the feet is inside the picture, with empty space above the head and below the feet. "
+                        f"Plain flat medium grey studio backdrop, completely empty, evenly lit, soft even light, no furniture, no horizon line. Photorealistic full-length photograph. {style}")
+
+                def score(pth, view=view):
+                    try: cut = compose.cutout_full(pth, pathlib.Path(pth).with_suffix(".rgba.tmp.png"))
+                    except Exception as e: return 0.0, f"no figure ({e})"
+                    finally: pathlib.Path(pth).with_suffix(".rgba.tmp.png").unlink(missing_ok=True)
+                    x0, y0, x1, y1 = cut["box"]; W, H = cut["size"]; tall = (y1 - y0) / H; ratio = (y1 - y0) / max(1, x1 - x0)
+                    if cut["touches"][0] or cut["touches"][1]: return 0.05, "the head or the feet are cut off by the edge"
+                    if tall < 0.6 or not 1.8 <= ratio <= 5.5: return 0.1, f"not a full-length standing figure (fills {tall:.0%} of the height, {ratio:.1f} times as tall as wide)"
+                    fs = faces.detect(faces.read(pth))
+                    if view == "back":
+                        return (0.2, "a face is visible in the back view") if fs and fs[0]["w"] > 0.02 * W and fs[0]["det"] > 0.6 else (1.0, f"full length {tall:.0%}")
+                    if not fs: return 0.15, "no face found"
+                    return float(fs[0]["emb"] @ seed_emb), f"full length {tall:.0%}, face {fs[0]['w']:.0f}px"
+
+                r = self._best_edit([src], [base + t for t in TWEAKS], out, score, need if view == "front" else 0.9, 6, log, sizes=self.BODY_SIZES)
+                if r:
+                    cut = compose.cutout_full(out, rgba); rec[view] = dict(r, box=cut["box"], size=cut["size"])
+                    log(f"[bible] {cid}: full-length {view} for {cos} ready ({r['score']:.2f})")
+                else:
+                    rec[view] = {"failed": True, "score": 0}; out.unlink(missing_ok=True); rgba.unlink(missing_ok=True)
+                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (identity under {need}, or not full length); a still falls back to the grey dummy for this person")
+                self.save_state()
+
     def build_keys(self, cid, log=print, force=False):
         st = self.state["chars"][cid]; g = None
         seed_emb = faces.detect(faces.read(self.seed(cid)))[0]["emb"]
@@ -367,7 +430,9 @@ class Bible:
             prop_ids = sorted({p for cs in c.get("costumes", {}).values() for p in cs.get("props", [])} | set(c.get("props", [])))
             prop_row = [(f"prop: {p}", self.M / "_prop" / f"{p}.png", "") for p in prop_ids if (self.M / "_prop" / f"{p}.png").exists()]
             TW, TH = 384, 216; cols = 5; pad = 8
-            items = [faces_row, cos_row + prop_row, key_row]
+            body_row = [(f"full length: {n} {v_}", self.M / cid / f"body_{n}{'_back' if v_ == 'back' else ''}.png", f"{r_.get('score', 0):.2f}") for n, bd in st.get("bodies", {}).items() for v_, r_ in bd.items()
+                        if not r_.get("failed") and (self.M / cid / f"body_{n}{'_back' if v_ == 'back' else ''}.png").exists()]
+            items = [faces_row, cos_row + prop_row, key_row, body_row]
             n_rows = sum((len(r) + cols - 1) // cols for r in items if r)
             W = cols * TW + (cols + 1) * pad; H = 96 + n_rows * (TH + pad) + pad + 70
             sheet = Image.new("RGB", (W, H), (18, 18, 20)); d = ImageDraw.Draw(sheet)
@@ -417,6 +482,13 @@ def main(argv):
     by = rest[rest.index("--by") + 1] if "--by" in rest else None
     if cmd == "build":
         b.build(only=[a for a in rest if not a.startswith("--")] or None, force="--force" in rest); b.sheets()
+    elif cmd == "bodies":      # bodies [CHAR ...] [--costume day] [--force]: full-length front and back masters
+        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; skip = set(cos) | {"--costume", "--force"}
+        only = [a_ for a_ in rest if a_ not in skip and not a_.startswith("--")]
+        for cid in b.chars:
+            if only and cid not in only: continue
+            b.build_bodies(cid, force="--force" in rest, costumes=cos or None)
+        b.sheets()
     elif cmd == "sheets":
         b.sheets()
     elif cmd == "lock":

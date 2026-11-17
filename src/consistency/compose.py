@@ -57,6 +57,46 @@ def cutout(img_path, out_path):
     return out_path
 
 
+def cutout_full(img_path, out_path):
+    """Full-length figure on a plain studio backdrop -> BGRA cut-out, cropped to nothing (same canvas). Works for a back
+    view too (no face needed). The backdrop is modelled from the top and side borders, which a standing figure does
+    not touch; everything that differs from it is the figure; GrabCut refines the edge band; a soft floor shadow under
+    the feet is cut away by keeping only what is clearly not backdrop below the ankles.
+    -> {"box": [x0, y0, x1, y1] of the figure in pixels, "touches": [top, bottom, left, right] booleans}"""
+    im = faces.read(img_path); H, W = im.shape[:2]
+    lab = cv2.cvtColor(cv2.GaussianBlur(im, (0, 0), 1.2), cv2.COLOR_BGR2LAB).astype(np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32); xn, yn = xx / W - 0.5, yy / H - 0.5
+    border = np.zeros((H, W), bool); bw = max(12, W // 28); border[:max(8, H // 60), :] = True; border[:, :bw] = True; border[:, -bw:] = True
+    A = np.stack([np.ones_like(xn), xn, yn, xn * yn, xn * xn, yn * yn], -1)
+    coef, *_ = np.linalg.lstsq(A[border], lab[border], rcond=None); model = A @ coef
+    d = np.sqrt(0.35 * (lab[..., 0] - model[..., 0]) ** 2 + (lab[..., 1] - model[..., 1]) ** 2 + (lab[..., 2] - model[..., 2]) ** 2)
+    thr = max(7.0, float(np.percentile(d[border], 99)) * 1.6)
+    m = (d > thr).astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)); m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8))
+    n, lab_, stats, _ = cv2.connectedComponentsWithStats(m)
+    if n <= 1:
+        raise RuntimeError(f"no figure found against the backdrop in {img_path}")
+    keep = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])); m = np.where(lab_ == keep, 255, 0).astype(np.uint8)
+    inv = cv2.bitwise_not(m); n2, lab2, st2, _ = cv2.connectedComponentsWithStats(inv)
+    for i in range(1, n2):      # holes inside the figure (but not the gap between the legs, which touches nothing either: keep gaps wider than a hand)
+        x, y, w_, h_, area = st2[i]
+        if x > 0 and y > 0 and x + w_ < W and y + h_ < H and area < 0.0015 * W * H: m[lab2 == i] = 255
+    k = np.ones((11, 11), np.uint8); sure_fg = cv2.erode(m, k); sure_bg = cv2.dilate(m, k) == 0
+    mask = np.full((H, W), cv2.GC_PR_FGD, np.uint8); mask[m == 0] = cv2.GC_PR_BGD; mask[sure_fg > 0] = cv2.GC_FGD; mask[sure_bg] = cv2.GC_BGD
+    try:
+        bg = np.zeros((1, 65), np.float64); fg = np.zeros((1, 65), np.float64); cv2.grabCut(im, mask, None, bg, fg, 3, cv2.GC_INIT_WITH_MASK)
+        a = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+    except cv2.error:
+        a = m
+    a = cv2.GaussianBlur(cv2.erode(a, np.ones((3, 3), np.uint8)), (0, 0), 1.2)
+    ys, xs = np.where(a > 60)
+    if not len(ys):
+        raise RuntimeError(f"the cut-out of {img_path} came out empty")
+    cv2.imwrite(str(out_path), np.dstack([im, a]))
+    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+    return {"box": [x0, y0, x1, y1], "touches": [bool(y0 <= 2), bool(y1 >= H - 3), bool(x0 <= 2), bool(x1 >= W - 3)], "size": [W, H]}
+
+
 def coverage(rgba_path):
     """Share of the frame the cut-out covers and whether it reaches the bottom edge (a waist-up figure must)."""
     a = cv2.imread(str(rgba_path), cv2.IMREAD_UNCHANGED)[..., 3] > 127
