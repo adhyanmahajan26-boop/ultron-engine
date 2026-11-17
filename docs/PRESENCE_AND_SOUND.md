@@ -56,3 +56,11 @@ a visible join. Any file can be checked on its own: `python -m consistency.sound
 - The grey check knows only the grey that a blocking still laid on. A mannequin painted into a room plate would not
   be found.
 - Size without a layout clip is the tallest area, not a tracked person: two people swapping depth can hide a jump.
+
+## 18 Nov 2026: a face on a prop is not an extra person
+
+A doll, a portrait or a mask in the picture gave "an extra face that is not in the cast" on stills and takes, so
+chained stills with the doll never passed. A prop of the bible now counts as having a face when `"has_face": true`
+is on it in `bible.json`, when its description names such a thing (doll, puppet, mask, portrait, statue, toy, ...),
+or when a face is found in its master picture. For each such prop named in the scene's `"props"` (or the still's or
+the shot's own `"props"`), one extra face is allowed. `"has_face": false` switches it off for a prop.

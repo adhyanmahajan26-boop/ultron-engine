@@ -60,7 +60,7 @@ def check_still(scene, img_path, spec, log=None):
         ids[c] = {"sim": round(f["sim"], 3), "w": round(f["w"]), "next_best": round(others, 3)}
         if f["w"] < T["id_px"]:
             flags.append(f"{c}: face only {f['w']:.0f}px wide, identity is checked by eye on the scene sheet")
-        elif f["sim"] < need:
+        elif round(f["sim"], 2) < round(need, 2):      # compared as printed
             fails.append(f"{c}: identity {f['sim']:.2f} < {need:.2f} against the master")
         elif f["sim"] - others < T["id_margin"]:
             fails.append(f"{c}: looks as much like another cast member ({others:.2f}) as like the master ({f['sim']:.2f})")
@@ -69,6 +69,7 @@ def check_still(scene, img_path, spec, log=None):
             flags.append(f"{c}: {v.get('why', 'seen from behind')}, identity is checked by eye on the scene sheet")
     big_extras = [f for f in extras if f["w"] >= T["small_px"]]
     allowed = sum(1 for v in chars.values() if not v.get("face", True))   # a back-view character may show a sliver of face
+    allowed += scene.bible.prop_faces(spec["props"] if spec.get("props") is not None else scene.spec.get("props"))      # a doll's face is not an extra person (18 Nov 2026)
     if len(big_extras) > allowed and not spec.get("crowd"):
         fails.append(f"{len(big_extras)} extra face(s) in frame that are not in the shot's cast")
     hs = spec.get("hands", {})
@@ -141,6 +142,9 @@ def build_still(scene, name, force=False, log=print):
                optional "then" steps (one small change each). Use this whenever a face must be recognisable.
       as-is    use_ref_as_is: a frame of an accepted take becomes the next start frame.
       dim      the first ref made darker or brighter by plain image maths ("gain": 0.12): the start of a light reveal.
+      stage    people drawn IN PLACE on a calibrated photo plate, each at the size the plate's camera demands where they
+               stand, measured and corrected, face locked ("plate", "people": [{"char", "at", "posture", ...}]). The
+               way to put whole people into a room. See consistency/stage.py and docs/STAGE.md.
       blocking the still IS a frame of a shot's blocking ("shot": "D01", "frame": "0" | "last" | N): the room's adopted
                plate for that camera with every person laid on at the dummy's place and height (pasted from the
                full-length master when one exists, otherwise a grey dummy), then one edit that makes them real. No
@@ -163,12 +167,25 @@ def build_still(scene, name, force=False, log=print):
         prov.append({"ref": f"blocking:{spec['shot']}:{blk['frame']}", "file": blk["base"], "sha": sha(blk["base"]), "plate": blk["plate"], "view": f"{blk['room']}/{blk['view']}"})
         extra_meta["blocking"] = {k: blk[k] for k in ("frame", "room", "view", "plate", "people", "doors", "sidecar", "name", "edit_base")}; extra_meta["chars_auto"] = blk["chars"]
         log(f"[still] {name}: from the blocking of {spec['shot']} frame {blk['frame']} on {blk['room']}/{blk['view']}: " + ", ".join(f"{q['char']} {q['mode']}" for q in blk["people"]) + (f"; doors {[q['id'] for q in blk['doors']]}" if blk["doors"] else ""))
+    stg = None
+    if recipe == "stage":
+        from . import stage
+        tmp = out.with_name(f"{name}.stage.cand0.png"); stg = stage.build(scene, name, spec, tmp, log=log)
+        spec = dict(spec, chars=spec.get("chars") or stg["chars"], hands=spec.get("hands") or {"max": 99, "expected": False}, _sidecar=stg.get("sidecar"),
+                    props=spec["props"] if spec.get("props") is not None else sorted(set(scene.spec.get("props") or []) | {p["holds"] for p in spec.get("people", []) if p.get("holds")}))
+        prov.append(stg["plate_ref"]); extra_meta["stage"] = {k: stg[k] for k in ("calib", "people", "guide", "sidecar") if k in stg}; extra_meta["chars_auto"] = stg["chars"]
+        res = check_still(scene, tmp, spec) if tmp.exists() else {"ok": False, "score": -9, "fails": [], "flags": [], "ids": {}}
+        res["fails"] = list(stg["problems"]) + res["fails"]; res["flags"] = list(stg.get("flags", [])) + res["flags"]; res["ok"] = not res["fails"]
+        best = (res, tmp, None, "stage"); rows.append({"step": "stage", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
+        log(f"[still] {name} staged on {spec['plate']}: " + ", ".join(f"{q['char']} x{q.get('size_x', '?')}" for q in stg["people"]) + f": {'PASS' if res['ok'] else 'FAIL'} {res['fails'] or ''}")
     post = None
     if blk is not None and blk.get("pastes"):      # pasted people go on after the edit, so no edit can re-scale them
         def post(pth, _p=blk["pastes"]):
             from . import blockout as _b
             cv2.imwrite(str(pth), _b.lay_people(cv2.resize(cv2.imread(str(pth)), (cfg.W, cfg.H), interpolation=cv2.INTER_AREA), _p))
-    if blk is not None and (not blk["edit"] or spec.get("paste_only")):
+    if stg is not None:
+        pass
+    elif blk is not None and (not blk["edit"] or spec.get("paste_only")):
         # Nothing grey in the picture (nobody to draw, no door moved): the still is the plate with its pasted people, no
         # edit at all. "paste_only" (Opus thread, 17 Nov) forces that even when something grey is left: it is then flagged.
         tmp = out.with_name(f"{name}.asis.cand0.png"); import shutil as _sh; _sh.copy(blk["base"], tmp)

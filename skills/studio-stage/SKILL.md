@@ -1,0 +1,48 @@
+---
+name: studio-stage
+description: Put whole people into a real room picture at their true size in an Ultron Engine film (calibrated photo plate, each person drawn in place, measured against the room's camera, corrected, face locked, shadow kept). Use for every wide or medium still that shows a body, for sitting, kneeling or lying people, for a child next to adults, for a prop that must look the same in every shot, and whenever a room looks like a showroom or people look pasted on.
+---
+
+# Stage: people in a real room, at their true size
+
+Read `docs/STAGE.md` first. The rule: **the room stays the photo, the model draws the person, arithmetic sizes them.**
+
+## When to use
+- Any still that shows more than head and shoulders. This replaces `compose`, pasted cut-outs and grey dummies.
+- Sitting, kneeling, lying people (the grey-dummy route failed on every one of them).
+- A hand prop that must be the same thing in every shot (`"holds": "DOLL"`).
+- Rooms that came out as bare showrooms after a replate: go back to the photo plate and calibrate it.
+
+## Order of work (from `ultron-engine/src`, avatar venv python)
+```
+PY=~/jstest/work/local-avatar/.venv/bin/python
+# 1. once per location: two things of known height on its floor, at different distances
+$PY -m consistency.calib <film> solve <LOC> --ref bed:0.5:0.865:0.645 --ref door:2.1:0.78:0.12
+#    LOOK at bible/sheets/CALIB_<LOC>.jpg: the poles must look like people would
+# 2. the still in the scene file: {"recipe": "stage", "plate": "loc:<LOC>/<variant>", "light": "...", "people": [...]}
+$PY -m consistency.stage <film> <SCENE> <STILL> --dry      # guide picture: one box per person. Move "at" until right
+# 3. build it: each person drawn, measured, corrected, face locked
+$PY -m consistency.stills <film> <SCENE> <STILL> --force
+# 4. shots on it need no blocking; render takes as usual
+$PY -m consistency.takes <film> <SCENE> <SHOT>
+```
+MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
+
+## Rules
+- `at` is where the **feet touch the floor**, as shares of the picture. Sizes are never given: they follow from `at`.
+- Never write a size into `doing` or the prompt ("small", "tall", "far away"). The camera maths decides.
+- Light is described once per still in `light`, in words about lamps and windows, never about the people.
+- Keep faces readable when identity matters: `facing` `camera`, `left` or `right`. `profile` and `away` cannot be measured.
+- A prop goes in with `holds`. Give the prop `"size_m"` in bible.json so its size is checked too.
+- Real heights for references: door 2.1 m, bed 0.5 m, bedside table 0.55 m, dining table 0.75 m, chair seat 0.45 m,
+  sofa seat 0.42 m, kitchen counter 0.9 m, fridge 1.7 m, switchboard centre 1.3 m.
+
+## Reading the record (`stills/<NAME>.json`, block `stage`)
+- `people[].size_x`: the drawn figure against the room's demand. 0.92 to 1.09 is accepted; `tries` shows the corrections.
+- `people[].identity`: likeness to the master, measured in the cut where the face is large. Under 0.50 on a face turned to
+  us fails the still.
+- `people[].holds.ok`, `prop_tries[].prop_m`: the prop went in, at about its real size.
+- `scale.bodies` on the still and on every take from it: the figures against the still's layout record.
+
+## What it cannot do
+See the end of `docs/STAGE.md`: hidden feet, overlapping people, a travelling camera, a steeply tilted plate.

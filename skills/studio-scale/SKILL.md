@@ -5,6 +5,11 @@ description: Keep people, rooms and furniture in true proportion in an Ultron En
 
 # Scale: true proportions, for any film
 
+> **18 Nov 2026: for stills with whole people use the `studio-stage` skill, not the still route below.** People are drawn
+> in place on the room's calibrated PHOTO plate and measured (`docs/STAGE.md`). The replate / adopt / paste / grey-dummy
+> route below gave true sizes and bad pictures. This skill stays for the plan, for layout clips of moving shots, and
+> for reading the scale checks.
+
 Read `docs/SCALE.md` first. The rule of the whole feature: **sizes come from a measured plan, never from a prompt.**
 
 ## When to use

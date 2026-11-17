@@ -92,12 +92,13 @@ def _qc_take(scene, shot, clip, log=None):
     per = {c: [] for c in facing}; widths = {c: [] for c in facing}; others = {c: [] for c in facing}; miss = {c: 0 for c in facing}
     sharp = {c: [] for c in facing}; soft = {c: 0 for c in facing}
     extra_frames = 0; torso = {c: [] for c in facing}; boxes_first, boxes_last = [], []
+    prop_faces = scene.bible.prop_faces(shot["props"] if shot.get("props") is not None else scene.spec.get("props"))      # a doll's face is not an extra person
     for k, i in enumerate(idx):
         fs = [f for f in faces.detect(frames[i]) if f["det"] >= 0.5]
         got, extras = faces.assign(fs, g, facing)
         if k == 0: boxes_first = [f["box"] for f in fs]
         if k == len(idx) - 1: boxes_last = [f["box"] for f in fs]
-        if sum(1 for f in extras if f["w"] >= T["small_px"] * 1.3) > (len(chars) - len(facing)) and not shot.get("crowd"):
+        if sum(1 for f in extras if f["w"] >= T["small_px"] * 1.3) > (len(chars) - len(facing)) + prop_faces and not shot.get("crowd"):
             extra_frames += 1
         for c in facing:
             f = got[c]
@@ -141,7 +142,7 @@ def _qc_take(scene, shot, clip, log=None):
         third = max(1, len(s) // 3); drift = float(s[:third].mean() - s[-third:].mean())
         ids[c] = {"p20": round(p20, 3), "min": round(lo, 3), "mean": round(float(s.mean()), 3), "w": round(w), "margin": round(margin, 3), "drift": round(drift, 3), "n": int(len(s)), "need": need, "blurred_skipped": blurred}
         floor = min(T["id_floor"], need - 0.12)
-        if p20 < need: fails.append(f"{c}: identity {p20:.2f} < {need:.2f} against the master")
+        if round(p20, 2) < round(need, 2): fails.append(f"{c}: identity {p20:.2f} < {need:.2f} against the master")      # compared as printed: 0.4496 against 0.45 is a pass, not "0.45 < 0.45"
         if lo < floor: fails.append(f"{c}: face breaks in some frames (min {lo:.2f} < {floor:.2f})")
         if margin < T["id_margin"]: fails.append(f"{c}: not clearly this character (margin {margin:.2f})")
         if drift > shot.get("id_drift", T["id_drift"]) and kind != "scare": fails.append(f"{c}: face drifts during the take (-{drift:.2f})")
@@ -207,6 +208,16 @@ def _qc_take(scene, shot, clip, log=None):
                 if rp.exists(): fails += [f"{'start' if key == 'still' else 'end'} picture {shot[key]}: {x}. Rebuild the still" for x in presence.grey_left(str(scene.still_path(shot[key])), rp)]
     except Exception as e:
         flags.append(f"presence check could not run ({type(e).__name__}: {e})")
+    # ---- a locked camera: a shot that starts on a staged still with its people held must show that still's view to the end
+    try:
+        from . import takes as takes_, hold as hold_
+        if shot.get("locked", takes_.hold_applies(scene, shot)) and shot.get("still"):
+            ref_ = cv2.resize(cv2.imread(str(scene.still_path(shot["still"]))), (frames[0].shape[1], frames[0].shape[0]), interpolation=cv2.INTER_AREA); mv = hold_.moved(frames, ref_); res["camera"] = mv
+            if not mv.get("measured"): flags.append("the camera could not be compared with the start still (too dark or too different)")
+            elif abs(mv["scale_far"] - 1.0) > T.get("lock_scale", 0.03) or mv["shift_far"] > T.get("lock_shift", 0.02):
+                fails.append(f"the camera moved though the shot is locked (x{mv['scale_far']} in size, {mv['shift_far'] * 100:.1f}% of the width away from the start still)")
+    except Exception as e:
+        flags.append(f"camera check could not run ({type(e).__name__}: {e})")
     # ---- proportions: people against each other, against the scaled layout and against the room, by face and by whole
     # figure (only when the film has a measured plan). It runs after the presence check, which made the looks it uses.
     try:

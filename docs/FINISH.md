@@ -85,3 +85,14 @@ take failed anyway, and the size test now passes such a face over.
 The finish step skips its own face swap on a take that was fixed this way. Measured on the four A05R takes that
 existed: two wild renders still fail (as they should), one good take goes from failing to passing (main check 0.01
 to 0.34 before, 0.51 to 0.67 after on frames it can read; second network 0.61 against a bar of 0.50).
+
+## 18 Nov 2026: the face must go onto every frame that shows it (turn shots)
+
+On A05R and E04R the master face went onto 2 to 57 of 121 frames. Cause: faces were matched to the layout by the
+distance between the eyes, which halves when a head turns 60 degrees, so a turning face was "too small for this
+person" and skipped. Now: face size is the larger of the eye distance and the eye-line-to-mouth-line distance (the
+same on a frontal face, unchanged by a turn); a person the layout knows whose face is not where the layout says is
+followed on from the frame it was last fixed on; and the record of a face-first take has `by_char` (frames fixed) and
+`left_unfixed` (frames with a face that fits this person and got none). A take fails when a quarter or more of a
+person's face frames were left unfixed. Face lock by place also works on takes that start from a staged still
+(people held in place), with `"turn": true` on the shot.

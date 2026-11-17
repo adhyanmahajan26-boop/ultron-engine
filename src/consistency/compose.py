@@ -63,13 +63,13 @@ MATTES = [("birefnet-general-lite.onnx", 1024, (0.485, 0.456, 0.406), (0.229, 0.
 _matte_sess = {}
 
 
-def matte(im):
+def matte(im, fast=False):
     """Figure-from-background matte by a segmentation network that is already on this machine (the first of MATTES found
     in ~/.u2net or in $ULTRON_MATTE_DIR; nothing is downloaded). Colour alone cannot cut a grey t-shirt from a grey
     backdrop or pale trousers from a lit floor. im: BGR uint8 -> float alpha 0..1 at the picture's size, or None when no
     network is installed. Runs on the CPU."""
     import os, pathlib
-    for name, size, mean, std, sig in MATTES:
+    for name, size, mean, std, sig in ([MATTES[1], MATTES[0], MATTES[2]] if fast else MATTES):      # fast: isnet first (0.5 s a frame against 2.5 s, 96% the same area on a night interior)
         for root in (os.environ.get("ULTRON_MATTE_DIR"), str(pathlib.Path.home() / ".u2net")):
             pth = pathlib.Path(root) / name if root else None
             if pth is None or not pth.exists(): continue

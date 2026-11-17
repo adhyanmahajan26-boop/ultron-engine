@@ -288,3 +288,22 @@ again" instead of being measured against the wrong staging.
 **No silent skip.** A shot that has a layout or a blocking is not accepted when no face and no figure could be
 measured: "nobody's size could be measured in this take". `"unsized_ok": "why"` on the shot is the written exception.
 Every take record's scale block now says `"sized": true | false`.
+
+## 18 Nov 2026: whole people are staged on photo plates now (read docs/STAGE.md)
+
+The route in this file (grey blockout, replate, adopt, pasted cut-outs or grey dummies) gave true sizes and bad
+pictures on Flat 1104: rooms like showrooms, people like paper dolls, and every sitting or lying dummy came back wrong.
+Stills with whole people are now made with the `stage` recipe on the room's **photo** plate, whose camera is
+calibrated from two things of known height (`consistency.calib`). What stays from this file:
+
+- the plan (`bible/plan.json`): heights of the characters, the flat's layout;
+- the blockout as a source of **layout clips** for shots where the camera or the people travel;
+- every check in `scale.check_take` and `scale.check_still`. A staged still writes the same kind of layout record a
+  blockout does, so `bodies` and `layout` read it unchanged. `room` needs a lens and is skipped there.
+
+To take a location back to its photo: `python -m consistency.blockout <film> restore <LOC>` (the repainted pictures
+are kept in `blockouts/scaled/unadopted/`), then `calib solve`, then a person renews the locks.
+
+Smaller fixes of the same day: identity is compared as it is printed (0.4496 against a bar of 0.45 passed as "0.45"
+and failed as "0.45 < 0.45"); the movement match of a layout that hardly moves is `None`, not a number from flow noise
+(a near-static shot scored -0.92).

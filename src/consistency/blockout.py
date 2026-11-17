@@ -310,6 +310,40 @@ def _variant_prompt(prompt):
     k = prompt.find("Change only"); return (KEEP_SAME + prompt[k:]) if k >= 0 else (KEEP_SAME + prompt)
 
 
+def restore(film, lid, log=print):
+    """Put a location's ORIGINAL pictures back: the photo plates that `adopt` set aside in blockouts/scaled/replaced/
+    when it made the blockout's repainted room the master. For a film whose repainted rooms came out as bare showrooms
+    (Flat 1104, 18 Nov 2026) this is the way back to rooms that look lived in. Nothing is deleted: the repainted
+    pictures move to blockouts/scaled/unadopted/. The location's adoption record is taken out (its camera is from now
+    on the plate's calibration: `calib solve`, docs/STAGE.md). The bible lock must then be renewed by a person, and
+    stills and takes made on the repainted room are stale. -> report"""
+    import time
+    from .bible import Bible, sha
+    from . import continuity, faces as faces_
+    P = pathlib.Path(film).resolve(); b = Bible(film); d = _dir(film); keep = d / "replaced"; away = d / "unadopted"; back, moved = [], []
+    if lid not in b.spec.get("locations", {}): raise ValueError(f"{lid} is not a location of this film")
+    for orig in sorted(keep.glob(f"{lid}__*.png")):
+        var = orig.stem.split("__", 1)[1]
+        if "." in var: continue      # a later copy of an already replaced plate (name.<time>.png): the first one is the original
+        cur = b.M / "_loc" / lid / f"{var}.png"
+        if cur.exists() and sha(cur) == sha(orig): continue
+        if cur.exists():
+            away.mkdir(exist_ok=True); k = away / f"{lid}__{var}.{int(os.path.getmtime(cur))}.png"; shutil.move(str(cur), str(k)); moved.append(str(k))
+        cur.parent.mkdir(parents=True, exist_ok=True); shutil.copy(orig, cur); back.append(str(cur))
+        b.state["locs"].setdefault(lid, {})[var] = {"sig": continuity.background_sig(faces_.read(cur)), "restored_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if not back:
+        return {"ok": False, "location": lid, "problems": [f"no original pictures of {lid} are waiting in {keep} (or they are already back)"]}
+    b.save_state(); ad = scale.adopted(film); gone = {k: ad.pop(k) for k in [k for k in ad if k.split("/")[0] == lid]}
+    if gone:
+        (d / "adopted.json").write_text(json.dumps(ad, indent=1)); up = d / "unadopted.json"; old_ = json.loads(up.read_text()) if up.exists() else []
+        up.write_text(json.dumps(old_ + [{"at": time.strftime("%Y-%m-%d %H:%M:%S"), "location": lid, "records": gone}], indent=1))
+    log(f"[blockout] {lid}: {len(back)} original picture(s) back, the repainted ones kept in {away}")
+    return {"ok": True, "location": lid, "restored": back, "repainted_kept": moved, "look_at": back,
+            "next": [f"calibrate it: python -m consistency.calib {film} solve {lid} --ref what:height_m:floor_y:top_y (two things of known height), and look at the sheet",
+                     "a person renews the locks: bible lock --by NAME, sets lock --by NAME",
+                     f"stills and takes made on the repainted {lid} are stale: make the stills again with recipe \"stage\" (docs/STAGE.md)"]}
+
+
 def adopt(film, room, view="front", variant="master", log=print, force=False, variants=True, attempt=None, edit_variants=False):
     """Make an approved candidate the location master. For a location the bible has, the old plate is kept in
     blockouts/scaled/replaced/. For a new view the location is created in the bible (bible.json, refs/, the room's
@@ -582,6 +616,7 @@ if __name__ == "__main__":
         elif a[1] == "layout": layout(a[0], pos[0], pos[1], opt("--frames", 121), "--dry" in a)
         elif a[1] == "still": still(a[0], pos[0], pos[1], opt("--frame", "0"), opt("--variant"))
         elif a[1] == "replate": replate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), int(opt("--tries", 2)), look=opt("--look", "text"), style_from=opt("--style-from"), seed=opt("--seed"))
+        elif a[1] == "restore": print("JSON:" + json.dumps(restore(a[0], pos[0])))
         elif a[1] == "adopt": adopt(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), force="--force" in a, variants="--no-variants" not in a, attempt=opt("--attempt"), edit_variants="--edit-variants" in a)
         elif a[1] == "status": print("JSON:" + json.dumps(status(a[0])))
         else: print(__doc__); sys.exit(2)

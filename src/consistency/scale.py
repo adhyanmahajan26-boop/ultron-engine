@@ -252,6 +252,9 @@ def plate_view(scene, shot):
     if rec is None:      # a variant (night, ...) rebuilt from an adopted master counts, when it is newer than the adoption
         rec = ad.get(f"{lid}/master")
         if rec is None or os.path.getmtime(plate) < rec.get("at", 0): return None
+        try:
+            if rec.get("sha") and rec["sha"] != sha(scene.bible.location(lid, "master")): return None      # the master itself was replaced since (a photo plate put back)
+        except Exception: return None
     elif rec.get("sha") != sha(plate):
         return None      # the plate was changed by hand since: its camera is not known any more
     cam = rec.get("cam")      # the camera the plate was adopted with; older adoptions read the view's current projection
@@ -307,8 +310,13 @@ def sidecar(scene, shot, make=True):
         side = json.loads(p.read_text())
         if now and side.get("blocking_sha") and side["blocking_sha"] != now: side["_stale"] = True
         return side
-    if not bl:
-        return None
+    if not bl:      # no blocking: a shot that starts on a STAGED still has that still's people as its layout (18 Nov 2026)
+        st = scene.spec.get("stills", {}).get(shot.get("still") or "", {})
+        if st.get("recipe") != "stage": return None
+        p = scene.still_path(shot["still"]).with_suffix(".scale.json")
+        if not p.exists(): return None
+        side = json.loads(p.read_text()); side["_no_control"] = True; side["_still"] = shot.get("staging", "held") == "held"
+        return side
     p = pathlib.Path(scene.P) / "blockouts" / "scaled" / f"{scene.id}_{shot['id']}.scale.json"; side = json.loads(p.read_text()) if p.exists() else None
     if make and (side is None or side.get("blocking_sha") != now):
         try:
@@ -389,8 +397,9 @@ def check_still(scene, spec, img):
     if sp and pathlib.Path(sp).exists():      # a still made from a blocking: every face against the dummy it stands for, and against the room
         side = json.loads(pathlib.Path(sp).read_text()); sn = side["frames"]["0"]; side = dict(side, frames={str(i): sn for i in range(7)}); T = dict(scene.T)
         la = against_layout(seven, side, g, [c for c, v in chars.items() if v.get("face", True)], T); out["layout"] = la["people"]; out["problems"] += la["problems"]; out["flags"] += la["flags"]
-        rm = room(seven, g, chars, plan, T, lambda i, f: {"cam": sn["cam"], "M": None, "eyes_m": {c: v["eye_m"] for c, v in sn["people"].items() if "eye_m" in v}}, step=2)
-        out["room"] = rm["people"]; out["problems"] += rm["problems"]; out["flags"] += rm["flags"]
+        if sn.get("cam"):      # a staged still has no lens, only horizon and camera height: its people are sized by figure and face
+            rm = room(seven, g, chars, plan, T, lambda i, f: {"cam": sn["cam"], "M": None, "eyes_m": {c: v["eye_m"] for c, v in sn["people"].items() if "eye_m" in v}}, step=2)
+            out["room"] = rm["people"]; out["problems"] += rm["problems"]; out["flags"] += rm["flags"]
         try:      # and by the whole figure: a dummy drawn up to twice its size has no face problem at all
             from . import presence
             pp_ = presence.people(img)

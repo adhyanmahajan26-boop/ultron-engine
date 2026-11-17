@@ -118,7 +118,7 @@ def guide() -> dict:
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
         ],
         "scene_file_fields": {
-            "stills.<NAME>": {"recipe": "compose | edit (default) | as-is (use_ref_as_is) | blocking (\"shot\": ID, \"frame\": 0|last|N: people placed by the scaled set, never by hand; needs the shot's \"blocking\" and an adopted plate)", "refs": ["char:MEERA/night", "loc:KITCHEN/night", "still:OTHER", "frame:T02:last"],
+            "stills.<NAME>": {"recipe": "stage (THE way to put whole people in a room: \"plate\": \"loc:ID/variant\" of a calibrated photo plate, \"light\", \"people\": [{\"char\", \"at\": [x, y] of the feet, \"posture\", \"facing\", \"doing\", \"holds\": PROP}]; each person is drawn in place, measured against the room's camera, corrected, face locked; docs/STAGE.md) | compose | edit (default) | as-is (use_ref_as_is) | blocking (\"shot\": ID, \"frame\": 0|last|N: people placed by the scaled set, never by hand; needs the shot's \"blocking\" and an adopted plate)", "refs": ["char:MEERA/night", "loc:KITCHEN/night", "still:OTHER", "frame:T02:last"],
                               "compose fields": "char, plate, crop [x0,y0,x1,y1], scale, x, y, gain, tint, prompt (small relight edit), then [one change each]",
                               "chars": {"MEERA": {"face": True}}, "hands": {"max": 2, "expected": False, "count": 2}, "id_min": 0.5, "why": "reason"},
             "shots[]": {"id": "T01", "kind": "talk | beat | action | bridge | scare | insert", "still": "NAME", "end_still": "NAME (bridge / scare)", "frames": "8k+1, 24 fps",
@@ -139,6 +139,7 @@ def guide() -> dict:
             "creator": ["beat_reel", "add_captions", "thumbnail", "carousel", "ad_variations", "dub_transcribe", "dub_render", "enhance", "restyle", "motion_transfer"],
             "sets": ["watch_set", "watch_room", "add_room_view"],
             "finish": ["finish_takes", "finish_check"],
+            "stage": ["calibrate_plate", "stage_still", "restore_plate", "bible_bodies", "accept_bodies", "build_stills"],
             "scale": ["watch_scale", "blockout_build", "blockout_plate", "blockout_shot", "blockout_still", "bible_bodies", "replate_room", "adopt_plate"],
         },
         "also_available": "The content-studio MCP has the raw generators (generate_image, edit_image, generate_video, generate_music, generate_speech, lipsync, transcribe) and the Studio web UI runs on port 8790.",
@@ -522,6 +523,40 @@ def blockout_still(film: str, scene: str, shot: str, frame: str = "0", variant: 
     moved laid on in grey. frame "0", "last" or a number. Returns the base picture, the edit prompt and who was placed
     how. To use it, give the scene a still {"recipe": "blocking", "shot": SHOT, "frame": ...} and build it."""
     return _run(["-m", "consistency.blockout", _film(film), "still", scene, shot, "--frame", str(frame), *(["--variant", variant] if variant else [])], timeout=600)
+
+
+@mcp.tool()
+def calibrate_plate(film: str, location: str, refs: list[str] | None = None, horizon: float = 0.0) -> dict:
+    """The camera of a photo plate, as the two numbers that size everyone who stands in it: where the horizon is and how
+    high the camera stood. refs: two or more things of known height standing on its floor at different distances, each
+    "what:height_m:floor_y:top_y" (rows as shares of the picture height, 0 = top), for example
+    ["bed:0.5:0.865:0.645", "door:2.1:0.78:0.12"]. With no refs: shows what is stored. Writes bible/calib.json and a
+    check sheet (look_at) with poles of 1.78, 1.65 and 1.22 m all over the floor: LOOK at it before staging anyone.
+    See docs/STAGE.md."""
+    if not refs:
+        return _run(["-m", "consistency.calib", _film(film), "show"], timeout=60)
+    a = ["-m", "consistency.calib", _film(film), "solve", location]
+    for r in refs: a += ["--ref", r]
+    return _run(a + (["--horizon", str(horizon)] if horizon else []), timeout=120)
+
+
+@mcp.tool()
+def restore_plate(film: str, location: str) -> dict:
+    """Put a location's ORIGINAL photo plates back (the ones adopt_plate set aside when it made the blockout's repainted
+    room the master). Nothing is deleted: the repainted pictures are kept in blockouts/scaled/unadopted/. Afterwards
+    calibrate_plate the location and have a person renew the bible and set locks; stills and takes made on the
+    repainted room are stale. Changes the film's masters: only after the person who owns the film said yes."""
+    return _run(["-m", "consistency.blockout", _film(film), "restore", location], timeout=120)
+
+
+@mcp.tool()
+def stage_still(film: str, scene: str, still: str) -> dict:
+    """Preview of a staged still (recipe "stage": people drawn in place on a calibrated photo plate, each measured
+    against the size the plate's camera demands, face locked, laid onto the untouched plate): only the guide picture,
+    a box per person where the camera puts them. No GPU. Move "at" in the scene file until the boxes sit where the
+    people should be, then build the still with build_stills. The way to put whole people into a room: not compose,
+    not pasted cut-outs, not grey dummies. See docs/STAGE.md."""
+    return _run(["-m", "consistency.stage", _film(film), scene, still, "--dry"], timeout=120)
 
 
 @mcp.tool()

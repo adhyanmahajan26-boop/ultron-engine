@@ -54,12 +54,37 @@ def _place(scene, shot):
     """Where the layout puts each person's eyes, frame by frame, or None when the shot has no scaled layout."""
     from . import scale
     side = scale.sidecar(scene, shot, make=False)
-    if not side or not side.get("frames") or side.get("_no_control") or side.get("_stale"): return None
+    if not side or not side.get("frames") or side.get("_stale"): return None
+    if side.get("_no_control") and not side.get("_still"): return None      # nothing drives the take and people move: the layout says nothing after the start
+    # (a staged still, or a blocking that stands still, without a layout clip: people stay where the start picture has them, so their places hold)
     ks = sorted(int(k) for k in side["frames"])
     def at(i):
         sn = side["frames"][str(min(ks, key=lambda k: abs(k - i)))]
         return {c: (v["eye"][0], v["eye"][1], v.get("ipd_px")) for c, v in sn["people"].items() if v.get("in_front")}
     return at
+
+
+def hold_applies(scene, shot):
+    """A shot that starts on a staged still, whose people stay where the still has them, filmed by a camera that does
+    not move: the take is held on that still (consistency.hold). "camera": "free" on the shot switches it off."""
+    st = scene.spec.get("stills", {}).get(shot.get("still") or "", {})
+    return st.get("recipe") == "stage" and shot.get("staging", "held") == "held" and shot.get("camera") != "free" and not shot.get("control") and not shot.get("end_still")
+
+
+def hold_take(scene, shot, out, log=print):
+    """The rendered take held on its start still: the camera taken back, the room put back where the take changed it.
+    The raw render is kept as clips/_raw/<name>.unheld.mp4 and the held clip takes its place. -> report (also kept
+    beside the raw render), with "ok": False when the take had wandered too far to be held (it then fails)."""
+    from . import hold
+    rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True); raw = rawd / (out.stem + ".unheld.mp4"); rp = rawd / (out.stem + ".hold.json")
+    if raw.exists() and rp.exists(): return dict(json.loads(rp.read_text()), again=True)
+    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(out, scene.still_path(shot["still"]), tmp, log=lambda *_: None)
+    if rep.get("ok") and tmp.exists():
+        out.replace(raw); tmp.replace(out); rep["raw"] = f"_raw/{raw.name}"
+        log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}, {rep['put_back_median'] * 100:.0f}% of the room put back); raw render kept as clips/_raw/{raw.name}")
+    else:
+        tmp.unlink(missing_ok=True); log(f"[take] {shot['id']}: could not be held on its start still: {rep.get('problem')}")
+    rp.write_text(json.dumps(rep, indent=1)); return rep
 
 
 def face_first(scene, shot, out, ts, log=print):
@@ -77,7 +102,8 @@ def face_first(scene, shot, out, ts, log=print):
     rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot))
     out.replace(raw); tmp.replace(out)
     log(f"[take] {shot['id']}: master face put on before the checks ({rep['faces_fixed']} faces over {rep['frames']} frames, {ts['model']}, detail {ts['detail']}); raw render kept as clips/_raw/{raw.name}")
-    return {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "frames": rep["frames"], "faces_fixed": rep["faces_fixed"]}
+    return {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "frames": rep["frames"], "faces_fixed": rep["faces_fixed"],
+            "by_char": rep.get("by_char"), "left_unfixed": rep.get("left_unfixed"), "matched_by": rep.get("matched_by")}
 
 
 def judge_face_first(scene, shot, out, r, done):
@@ -89,9 +115,12 @@ def judge_face_first(scene, shot, out, r, done):
     import numpy as np, cv2
     from . import facefix as ff
     T = scene.T; g = scene.bible.gallery(); chars = done["chars"]; fails, flags = list(r["fails"]), list(r["flags"]); info = dict(done); normal = {}
+    for c in chars:      # the master face must be on every frame that shows a face of this person, not on a handful (18 Nov 2026: 2 to 57 of 121)
+        fx, ms = (done.get("by_char") or {}).get(c), (done.get("left_unfixed") or {}).get(c)
+        if fx is not None and ms and ms >= 6 and ms > 0.25 * (fx + ms): fails.append(f"{c}: the master face went onto {fx} frames, but {ms} more frames show a face that fits {c} and were left as the model drew them")
     for c in chars:      # the normal bar, whatever "id_min" the shot was given to get past the invented face: with the master face on, it has to hold
         ids = (r.get("ids") or {}).get(c) or {}; normal[c] = T["id_close"] if (ids.get("w") or 0) >= T["close_px"] else T["id_medium"]
-        if ids.get("p20") is not None and ids["p20"] < normal[c] and not any(f.startswith(f"{c}: identity") for f in fails):
+        if ids.get("p20") is not None and round(ids["p20"], 2) < round(normal[c], 2) and not any(f.startswith(f"{c}: identity") for f in fails):
             fails.append(f"{c}: identity {ids['p20']:.2f} < {normal[c]:.2f} against the master (a take with the master face put on is held to the normal bar: take \"id_min\" off the shot)")
     try:
         if (cfg.FACEFIX / "glintr100.onnx").exists():
@@ -113,7 +142,7 @@ def judge_face_first(scene, shot, out, r, done):
                 if len(sims[c]) < 4:
                     flags.append(f"{c}: the second face scorer had only {len(sims[c])} frames with the face turned to the camera"); info["second_scorer"][c] = {"n": len(sims[c])}; continue
                 p20 = float(np.percentile(sims[c], 20)); info["second_scorer"][c] = {"p20": round(p20, 3), "mean": round(float(np.mean(sims[c])), 3), "n": len(sims[c]), "need": need}
-                if p20 < need: fails.append(f"{c}: the second face scorer does not agree after the face was put on ({p20:.2f} < {need:.2f})")
+                if round(p20, 2) < round(need, 2): fails.append(f"{c}: the second face scorer does not agree after the face was put on ({p20:.2f} < {need:.2f})")
                 elif ((r.get("ids") or {}).get(c) or {}).get("p20") is None and len(sims[c]) >= 8:
                     # The main check reads a face only from 90 px wide; a child across a room is 50 to 75 px. The second
                     # network has read this face on a second or more of frontal frames and holds the normal bar, so the
@@ -210,12 +239,19 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
             if not ok:
                 log(f"[take] {sid} seed {seed}: render failed"); results.append({"clip": out.name, "ok": False, "fails": ["render failed"], "flags": []}); k += 1; continue
             log(f"[take] {sid} seed {seed}: rendered in {dt:.0f}s")
+        held = None
+        if hold_applies(scene, shot):
+            try: held = hold_take(scene, shot, out, log)
+            except Exception as e: held = {"ok": False, "problem": f"hold step broke ({type(e).__name__}: {e})"}; log(f"[take] {sid}: {held['problem']}")
         ts = turn_spec(shot); done_ff = None
         if ts:
             try: done_ff = face_first(scene, shot, out, ts, log)
             except Exception as e: log(f"[take] {sid}: the master face could not be put on ({type(e).__name__}: {e}); the take is judged as rendered")
         r = qc_take(scene, shot, out)
         if done_ff: r = judge_face_first(scene, shot, out, r, done_ff)
+        if held is not None:
+            r["hold"] = {k: v for k, v in held.items() if k != "again"}
+            if not held.get("ok"): r["fails"] = list(r["fails"]) + [f"camera and room: {held.get('problem', 'the take could not be held on its start still')}"]; r["ok"] = False
         results.append(r)
         with open(scene.D / "qc" / "auto.jsonl", "a") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")

@@ -35,7 +35,13 @@ def people(frame, min_h=0.09, min_area=0.0015):
         extent = a / float(w * h); solid = a / max(1.0, hull)
         if extent > 0.8 and solid > 0.92: continue      # a filled rectangle: a door leaf, a panel, a window
         out.append({"box": [x, y, x + w, y + h], "area": a, "h": round(h / H, 3), "extent": round(extent, 2), "solid": round(solid, 2)})
-    return sorted(out, key=lambda q: q["box"][0])
+    # A hand or forearm that the matte cut loose from its body (an arm in deep shadow, only the hand lit) is not another
+    # person: a small area right beside a far larger one belongs to it (18 Nov 2026: "4 people against 3" at one frame).
+    m_ = 0.016 * W; keep = []
+    for q in out:
+        b = q["box"]; near = [o for o in out if o is not q and o["area"] >= 12 * q["area"] and b[0] - m_ <= o["box"][2] and b[2] + m_ >= o["box"][0] and b[1] <= o["box"][3] and b[3] >= o["box"][1]]
+        if not near: keep.append(q)
+    return sorted(keep, key=lambda q: q["box"][0])
 
 
 def _look(frame):
@@ -151,7 +157,8 @@ def anchor_problems(scene, shot):
     for where, name in pins:
         if not name or name not in scene.spec.get("stills", {}): continue
         sp = scene.spec["stills"][name]; cast = sp.get("chars")
-        if not cast and sp.get("recipe") == "blocking": cast = (scene.still_meta(name) or {}).get("chars_auto")
+        if not cast and sp.get("recipe") in ("blocking", "stage"): cast = (scene.still_meta(name) or {}).get("chars_auto")
+        if cast is None and sp.get("recipe") == "stage": cast = {q["char"]: {} for q in sp.get("people", [])}      # a staged still that is not built yet: whoever it stages
         if cast is None and sp.get("recipe") == "blocking":      # not built yet: who the blocking has in the shot
             cast = {p["char"]: {} for p in (scene.shot(sp["shot"]).get("blocking") or {}).get("people", [])} if any(s["id"] == sp.get("shot") for s in scene.shots) else {}
             meta = scene.still_meta(name)

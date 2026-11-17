@@ -136,6 +136,14 @@ def glint_image(img, gmean):
     return float(_glint(img, max(dets, key=lambda q: q["box"][2] - q["box"][0])["kps"]) @ gmean) if dets else None
 
 
+def face_size(d):
+    """How large a face is, in pixels, as an eye distance that does not shrink when the head turns: the distance
+    between the eyes, or the eye line to the mouth line (about the same on a face seen from the front), whichever is
+    larger. On a head turned 60 degrees the eyes are half as far apart in the picture and the plain eye distance
+    called a real face "too small for this person" (turn shots, 18 Nov 2026: 2 to 57 of 121 frames got their face)."""
+    k = d["kps"]; return max(float(np.linalg.norm(k[1] - k[0])), 0.95 * float(np.linalg.norm((k[3] + k[4]) / 2 - (k[0] + k[1]) / 2)))
+
+
 def by_place(dets, expect, W, H, reach=0.15):
     """Faces told apart by WHERE each person should be (the layout's eye points, normalised), not by what they look
     like: a face the model invented looks like nobody, so a likeness match can hand it to the wrong character.
@@ -143,7 +151,7 @@ def by_place(dets, expect, W, H, reach=0.15):
     character, best fit first."""
     pairs = []
     for i, d in enumerate(dets):
-        ex_, ey_ = (d["kps"][0][0] + d["kps"][1][0]) / 2 / W, (d["kps"][0][1] + d["kps"][1][1]) / 2 / H; ipd = float(np.linalg.norm(d["kps"][1] - d["kps"][0]))
+        ex_, ey_ = (d["kps"][0][0] + d["kps"][1][0]) / 2 / W, (d["kps"][0][1] + d["kps"][1][1]) / 2 / H; ipd = face_size(d)
         for c, e in expect.items():
             dist = float(np.hypot(ex_ - e[0], (ey_ - e[1]) * H / W)); size = 0.0
             if len(e) > 2 and e[2]:      # the layout also says how large the face should be: a doll's face or a face far too big is not this person
@@ -174,26 +182,39 @@ def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print
     tmp = pathlib.Path(dst).with_suffix(".v.mp4")
     ff = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
                            "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
-    prev, n, hit = {}, 0, 0
+    prev, n, hit = {}, 0, 0; per = {c: 0 for c in chars}; seen = 0; last = {}; how = {"place": 0, "followed": 0, "likeness": 0}; missed = {c: 0 for c in chars}
     while True:
         ok, fr = cap.read()
         if not ok:
             break
-        dets = detect_kps(fr); ex = place(n) if place else None
+        dets = detect_kps(fr); ex = place(n) if place else None; seen += bool(dets)
         if ex:      # by place where the layout knows, by likeness (and by the last frame's box) for the rest
-            got = by_place(dets, {c: e for c, e in ex.items() if c in chars}, W, H); rest = [c for c in chars if got.get(c) is None and c not in ex]
+            exp = {c: e for c, e in ex.items() if c in chars}; got = by_place(dets, exp, W, H); how["place"] += sum(v is not None for v in got.values())
+            taken = {id(v) for v in got.values() if v is not None}
+            # Someone the layout knows, whose face is not where it says (they turned or walked further than the dummy):
+            # follow the face on from the frame it was last fixed on, as long as it is still a face of that person's size.
+            for c, e in exp.items():
+                if got.get(c) is not None or c not in last or n - last[c][0] > 12: continue
+                cand = [d for d in dets if id(d) not in taken and _iou(d["box"], last[c][1]["box"]) >= 0.3 and (len(e) < 3 or not e[2] or 0.5 <= face_size(d) / float(e[2]) <= 2.0)]
+                if cand: got[c] = max(cand, key=lambda d: _iou(d["box"], last[c][1]["box"])); taken.add(id(got[c])); how["followed"] += 1
+            rest = [c for c in chars if got.get(c) is None and c not in ex]
             if rest:
-                taken = {id(v) for v in got.values() if v is not None}; got.update(track_assign([d for d in dets if id(d) not in taken], gallery, rest, prev))
+                g2 = track_assign([d for d in dets if id(d) not in taken], gallery, rest, prev); got.update(g2); how["likeness"] += sum(v is not None for v in g2.values())
             for c in chars: got.setdefault(c, None)
         else:
-            got = track_assign(dets, gallery, chars, prev)
+            got = track_assign(dets, gallery, chars, prev); how["likeness"] += sum(v is not None for v in got.values())
         prev = {c: v for c, v in got.items() if v is not None} or prev
+        used_ = {id(v) for v in got.values() if v is not None}; free_ = [d for d in dets if id(d) not in used_]
+        for c, v in got.items():
+            if v is not None: last[c] = (n, v); per[c] = per.get(c, 0) + 1
+            elif free_:      # a face nobody claimed, of a size that fits this person, while this person got none: a frame left unfixed
+                e = (ex or {}).get(c); missed[c] = missed.get(c, 0) + bool([d for d in free_ if e is None or len(e) < 3 or not e[2] or 0.5 <= face_size(d) / float(e[2]) <= 2.0])
         hit += sum(v is not None for v in got.values()); n += 1
         ff.stdin.write(fix_frame(fr, got, srcs, model, detail, detail_scale).tobytes())
     cap.release(); ff.stdin.close(); ff.wait()
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(dst)], check=True)      # no -shortest: the take's sound is a few frames shorter than its picture and would trim it
     tmp.unlink()
-    rep = {"frames": n, "faces_fixed": hit, "seconds": round(time.time() - t, 1), "model": model, "detail": detail, "detail_scale": detail_scale}
+    rep = {"frames": n, "faces_fixed": hit, "by_char": per, "left_unfixed": missed, "frames_with_a_face": seen, "matched_by": how, "seconds": round(time.time() - t, 1), "model": model, "detail": detail, "detail_scale": detail_scale}
     log(f"facefix {pathlib.Path(dst).name}: {rep}"); return rep
 
 

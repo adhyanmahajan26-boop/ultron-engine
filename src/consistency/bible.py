@@ -97,6 +97,32 @@ class Bible:
             raise BibleError(f"no prop master {pid}")
         return p
 
+    FACE_THINGS = ("doll", "puppet", "mask", "portrait", "photograph", "photo of", "statue", "idol", "figurine", "poster", "painting of", "teddy", "mannequin", "toy", " face")
+
+    def prop_has_face(self, pid):
+        """A prop with a face of its own (a doll, a portrait, a mask): a face detector can find it in any picture it is
+        in, and it is nobody of the cast. "has_face": true / false in bible.json decides. Without that: the words of
+        its description (a rag doll's button eyes are no face to the detector in its master picture, and are one in
+        half the frames a video model makes of it: Flat 1104), or a face found in its master picture (the answer is
+        kept in bible/prop_faces.json, by the master's sha)."""
+        spec = self.spec.get("props", {}).get(pid, {})
+        if "has_face" in spec: return bool(spec["has_face"])
+        words = f" {pid} {spec.get('name', '')} {spec.get('desc', '')} ".lower().replace("_", " ")
+        if any(w in words for w in self.FACE_THINGS): return True
+        p = self.M / "_prop" / f"{pid}.png"
+        if not p.exists(): return False
+        cp = self.D / "prop_faces.json"; cache = json.loads(cp.read_text()) if cp.exists() else {}; h = sha(p)
+        if cache.get(pid, {}).get("sha") != h:
+            from . import faces
+            try: n = len([f for f in faces.detect(faces.read(p)) if f["det"] >= 0.5])
+            except Exception: return False
+            cache[pid] = {"sha": h, "has_face": n > 0}; cp.write_text(json.dumps(cache, indent=1))
+        return bool(cache[pid]["has_face"])
+
+    def prop_faces(self, names):
+        """How many faces in a picture may belong to things: the props named that have a face."""
+        return sum(1 for p in (names or []) if self.prop_has_face(p))
+
     def resolve(self, ref):
         """'char:MEERA/night' | 'char:MEERA' (seed) | 'view:MEERA/left' | 'loc:KITCHEN/night' | 'prop:NECKLACE' -> path"""
         kind, _, rest = ref.partition(":")

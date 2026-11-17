@@ -114,10 +114,11 @@ def follow(layout_frames, take_frames):
         fb = cv2.calcOpticalFlowFarneback(g(take_frames[i]), g(take_frames[i + 4]), None, 0.5, 3, 21, 3, 5, 1.2, 0)
         fa, fb = cv2.blur(fa, (9, 9)), cv2.blur(fb, (9, 9)); ma = np.linalg.norm(fa, axis=2); mb = np.linalg.norm(fb, axis=2)
         m = ma > max(0.6, np.percentile(ma, 70))
-        if m.sum() < 40: continue
+        if m.sum() < 40 or float(ma[m].mean()) < 1.0: continue      # under 1 px at 160x90 over 4 frames is drift and flow noise, not a move
         cos = (fa * fb).sum(axis=2)[m] / (ma[m] * mb[m] + 1e-6); moving += 1
         agree += float(np.clip(cos, -1, 1).mean()) * float(ma[m].mean()); wsum += float(ma[m].mean())
-    return {"movement_match": round(agree / wsum, 2) if wsum else None, "moving_steps": moving, "steps": max(0, (n - 4 + 3) // 4)}
+    steps = max(0, (n - 4 + 3) // 4); enough = moving >= max(3, int(0.12 * steps))      # a move in two or three steps of thirty is not a layout to follow
+    return {"movement_match": round(agree / wsum, 2) if (wsum and enough) else None, "moving_steps": moving, "steps": steps, **({} if enough or not moving else {"note": "the layout hardly moves: nothing to follow"})}
 
 
 if __name__ == "__main__":
