@@ -67,6 +67,15 @@ def _tail(scene, shot_id, k=4):
     return fr[max(0, last - k + 1):last + 1] or None
 
 
+def still_camera(frames, still, view=None):
+    """How far a take's camera is from its start still (consistency.hold.moved). view: the tighter view the take was
+    framed to when it was held (consistency.hold.view_of): the still is cut and enlarged the same way first, or a
+    reframed take would measure as a camera that pushed in. -> the summary of hold.camera_path"""
+    from . import hold
+    ref = cv2.resize(still, (frames[0].shape[1], frames[0].shape[0]), interpolation=cv2.INTER_AREA)
+    return hold.moved(frames, hold.apply_view(ref, view) if view else ref)
+
+
 def qc_take(scene, shot, clip, log=None):
     """The take checks, as one heavy CPU job (they queue behind renders instead of running beside them)."""
     from .heavy import heavy
@@ -190,12 +199,14 @@ def _qc_take(scene, shot, clip, log=None):
             fails.append(f"layout: {e}")
     # ---- presence: how many people, the same face twice, size from frame to frame, the look right after the first frame
     looks = None
+    from . import hold as hold_
+    view = hold_.view_of(clip)      # a held take may have been framed tighter: the layout and the still are compared in that view
     try:
         from . import presence, scale as scale_
         metas = [scene.still_meta(shot[k]) or {} for k in ("still", "end_still") if shot.get(k)] + [scene.still_meta(kf["still"]) or {} for kf in shot.get("keyframes", [])]
         seen = [q for m_ in metas for q in (m_.get("blocking") or {}).get("people", [])]; start = (metas[0].get("blocking") or {}).get("people") if metas else None
         expected = len((shot.get("blocking") or {}).get("people", [])) or len({q["char"] for q in seen}) or len(chars)
-        side = scale_.sidecar(scene, shot, make=False)
+        side = scale_.sidecar(scene, shot, make=False, view=view)
         if side and (side.get("_no_control") or side.get("_stale")): side = None      # only a layout clip that drives the take says where people are on every frame
         if side and shot.get("use"):
             a_ = int(shot["use"][0] * cfg.FPS); side = dict(side, frames={str(int(k) - a_): v for k, v in side["frames"].items() if int(k) >= a_})
@@ -210,9 +221,9 @@ def _qc_take(scene, shot, clip, log=None):
         flags.append(f"presence check could not run ({type(e).__name__}: {e})")
     # ---- a locked camera: a shot that starts on a staged still with its people held must show that still's view to the end
     try:
-        from . import takes as takes_, hold as hold_
+        from . import takes as takes_
         if shot.get("locked", takes_.hold_applies(scene, shot)) and shot.get("still"):
-            ref_ = cv2.resize(cv2.imread(str(scene.still_path(shot["still"]))), (frames[0].shape[1], frames[0].shape[0]), interpolation=cv2.INTER_AREA); mv = hold_.moved(frames, ref_); res["camera"] = mv
+            mv = still_camera(frames, cv2.imread(str(scene.still_path(shot["still"]))), view); res["camera"] = mv
             if not mv.get("measured"): flags.append("the camera could not be compared with the start still (too dark or too different)")
             elif abs(mv["scale_far"] - 1.0) > T.get("lock_scale", 0.03) or mv["shift_far"] > T.get("lock_shift", 0.02):
                 fails.append(f"the camera moved though the shot is locked (x{mv['scale_far']} in size, {mv['shift_far'] * 100:.1f}% of the width away from the start still)")
@@ -222,7 +233,7 @@ def _qc_take(scene, shot, clip, log=None):
     # figure (only when the film has a measured plan). It runs after the presence check, which made the looks it uses.
     try:
         from . import scale
-        sc_ = scale.check_take(scene, shot, frames, rows=looks)
+        sc_ = scale.check_take(scene, shot, frames, rows=looks, view=view)
         if sc_ is not None:
             res["scale"] = {k: sc_[k] for k in ("people", "layout", "room", "bodies", "camera", "sized") if k in sc_}; fails += sc_["problems"]; flags += sc_["flags"]
     except Exception as e:      # a broken plan file must not take the other checks down with it

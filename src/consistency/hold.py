@@ -7,9 +7,13 @@ take, before it is judged:
 
 1. The camera is taken back out. Every frame is matched to the start still (features on the background; people are
    outliers and drop out) and warped back onto it, so the room stands still. The thin border this uncovers is filled
-   with what is there in that frame: the room, and where a person of that frame reaches the edge, the take's own edge
-   pixels carried on outward (their clothing going on). Not the still (only when there is no room picture): the still
-   has the people where they started, and a woman who turned and stepped aside had her start pose under her feet.
+   from the room. Not from the still (only when there is no room picture): the still has the people where they
+   started, and a woman who turned and stepped aside had her start pose under her feet. Where a person is cut off by
+   that border (their own pixels run into it, on at least 3 frames), nothing can fill it (the take never rendered her
+   there; her edge pixels carried outward made skin-coloured bars of her hands), so the whole take is framed a little
+   tighter instead: one fixed view, the film's shape, that leaves out every such border, enlarged back to the full
+   picture (at most x1.12; beyond that the take fails). Someone only near a border gets the room beside them. The
+   report says the view, and the checks compare the take with the still in it.
 2. The room is put back where the take changed it. Away from the people, wherever the frame differs clearly from the
    room (an object that was not there, a door frame that became a wall), the room's own pixels are used: the room
    with NOBODY in it, kept beside every staged still. People now, the places the still has them in, and the strip
@@ -33,6 +37,8 @@ from . import cfg, compose
 
 MAX_REPAIR = 0.28      # share of the picture (people left out) that may be put back from the room, as the median over the take. The wide proof take needed 0.16 to 0.18 (a 6 to 9 percent push-in re-imagines every edge, and the people's shadows count too) and is right by eye after it
 MAX_SCALE = (0.80, 1.30)      # a camera that went further than this cannot be taken back without showing it
+MAX_VIEW = 1.12      # the most a held take may be framed tighter so that nobody stands in an uncovered border
+CUT_NEAR, CUT_ALONG, CUT_FRAMES = 2, 8, 3      # someone is cut off by a border where their matte lies within 2 px of it along at least 8 px of its length, on at least 3 frames of the take
 
 
 def _feat(gray, sift):
@@ -99,8 +105,9 @@ def hold_frames(frames, still, room=None, log=print, start_people=None):
     where they were, and they would be in the picture twice (first closer take, 18 Nov 2026: the mother's head stayed
     behind as she leaned forward). start_people: uint8 mask of where the still has people (found with the matte when
     not given). Those places, and where people are now, are never put back: there the take's own pixels stay. The
-    border the warp uncovers comes from the room too, except where a person of THIS frame reaches it: there the
-    frame's own edge pixels, carried outward by the warp, stay (the still would show where they stood at the start)."""
+    border the warp uncovers comes from the room too. Where a person is cut off by it (border_cut), the whole take is
+    framed tighter (one view for every frame, see view_box) so that no such border is left in the picture; report
+    "view", and "cut_by_border" for every side someone touched."""
     H, W = frames[0].shape[:2]; Ms, info = camera_path(frames, still); ref = room if room is not None else still
     if start_people is None:
         q0 = _people(still, fast=False); start_people = q0 if q0 is not None else np.zeros((H, W), np.uint8)
@@ -135,32 +142,87 @@ def hold_frames(frames, still, room=None, log=print, start_people=None):
     # anywhere within a third of a second, and comes and goes over a few frames.
     w = 4; mx = np.stack([CH[max(0, i - w):i + w + 1].max(0) for i in range(n)]).astype(np.float32)
     ker = np.array([1, 2, 3, 4, 3, 2, 1], np.float32); ker /= ker.sum(); pad = np.concatenate([mx[:1]] * 3 + [mx] + [mx[-1:]] * 3); sm = sum(ker[j] * pad[j:j + n] for j in range(7))
-    # ---- the border the warp uncovered (the take never rendered it) is filled with what is there in THIS frame. Not the
-    # still: it has the people where they started (P4_TURN, 18 Nov 2026: a woman cut off at mid-thigh turned and moved
-    # right, and the bottom border showed a strip of her kurta from the still, her back at her start place, under her
-    # body as it was now). Where nobody is, the room (static, so exact; the still only when there is no room picture).
-    # Where a person of this frame reaches the border, the warp has already filled it with the frame's own edge pixels
-    # carried outward (BORDER_REPLICATE): under or beside her that is her clothing going on, and it stays; the room
-    # there would cut her off with a strip of floor.
-    out, rim = [], 0
+    # ---- the border the warp uncovered (the take never rendered it) is filled from the room. Not the still: it has the
+    # people where they started (P4_TURN, 18 Nov 2026: a woman cut off at mid-thigh turned and moved right, and the
+    # bottom border showed a strip of her kurta from the still, her back at her start place, under her body as it was
+    # now). The room is static, so this is exact where nobody is; the still only when there is no room picture. Where a
+    # person of a frame stands in the border nothing fills it right: the room cuts her off with a strip of floor, and her
+    # own edge pixels carried outward (the warp's BORDER_REPLICATE) made skin-coloured bars of her hands (P4_TURN, second
+    # take). There the take is framed tighter instead: every border someone is cut off by is measured here, and cut away
+    # below. Someone only NEAR a border is not cut by it and gets the room beside them, which is what is really there
+    # (P1_NIGHT: the man's head 7 px below the top border, the mother's toes 5 px above the bottom one).
+    out, rim, hits = [], 0, [[], [], [], []]      # per side (top, bottom, left, right): how deep the border is where someone is cut off by it, on each frame they are
     for i in range(n):
         ab = np.clip(1.0 - cv2.GaussianBlur(V[i], (0, 0), 3), 0, 1)      # the border, blending a few pixels into the frame: from the room
-        # Which border pixels came from her: her mask, grown sideways by the same strip the put-back leaves round people
-        # (the frame above the border is the take's own there; it also covers a sleeve the matte missed, P4_TURN frame
-        # 60, and where the matte stops just short of the edge), taken to the frame and back with the same replicate, so
-        # it is carried out exactly as her pixels were, corners too. The matte of the warped frame usually covers the
-        # border under her as well. Softened, so the kept cloth meets the room beside it without a box edge.
+        # Where the border's soft edge reaches into the frame, no room is blended over a person's own pixels: her mask
+        # grown by the strip the put-back leaves round people (it also covers a sleeve the matte missed, P4_TURN first
+        # take frame 60), taken to the frame and back with the warp's own replicate, so it runs out to the edge.
         pg = cv2.dilate(PN[i], np.ones((41, 41), np.uint8)); pe = cv2.warpAffine(cv2.warpAffine(pg, Ms[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), inv[i], (W, H), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
-        keep = np.clip(cv2.GaussianBlur(cv2.bitwise_or(pg, pe).astype(np.float32), (0, 0), 3), 0, 1); ab *= 1 - keep
+        keep = np.clip(cv2.GaussianBlur(cv2.bitwise_or(pg, pe).astype(np.float32), (0, 0), 3), 0, 1)
+        ab *= 1 - keep * V[i]      # (the border itself stays the room's: where someone is cut off by it, it is cut away)
         a = np.clip(cv2.GaussianBlur(sm[i], (0, 0), 4), 0, 1); a[cv2.dilate(P[i], np.ones((9, 9), np.uint8)) > 0] = 0; a = np.clip(cv2.GaussianBlur(a, (0, 0), 1.5), 0, 1 - ab)      # what changed away from people: from the room
-        a *= 1 - keep * (1 - V[i])      # nor is the room put back over her clothing in the border
         out.append(np.clip(st[i].astype(np.float32) * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * (a + ab)[..., None], 0, 255).astype(np.uint8))
-        cx, cy = (inv[i] @ np.float32([[0, W, 0, W], [0, 0, H, H], [1, 1, 1, 1]]))      # how wide the uncovered border is at its widest: where the take's corners land
+        cx, cy = (inv[i] @ np.float32([[0, W, 0, W], [0, 0, H, H], [1, 1, 1, 1]]))      # where the take's corners land: how wide the uncovered border is at its widest on each side
+        wt, wb, wl, wr = [int(np.ceil(v)) + 3 if v > 0 else 0 for v in (max(cy[0], cy[1]), H - min(cy[2], cy[3]), max(cx[0], cx[2]), W - min(cx[1], cx[3]))]      # (+3: the valid mask is eroded by 2, and a pixel of rounding)
         rim = max(rim, int(np.ceil(max(cy[0], cy[1], H - cy[2], H - cy[3], cx[0], cx[2], W - cx[1], W - cx[3], 0))))
+        for e, d_ in enumerate(border_cut(PN[i], V[i], (wt, wb, wl, wr))):
+            if d_: hits[e].append((i, d_))
+    reach = [max(d_ for _, d_ in h) if len(h) >= CUT_FRAMES else 0 for h in hits]      # a cut on one or two frames is a matte blip, not a person
     med = float(np.median(shares)); worst = float(np.max(shares))
-    rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "rim_px": rim, "frames": len(out)}
+    rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "rim_px": rim, "view": None, "frames": len(out)}
+    if any(h for h in hits):
+        rep["cut_by_border"] = {s_: {"frames": len(h), "first": h[0][0], "last": h[-1][0], "deepest_px": max(d_ for _, d_ in h)} for s_, h in zip(("top", "bottom", "left", "right"), hits) if h}
+    if any(reach):
+        view = view_box(reach, W, H); rep["view"] = view; rep["reach"] = dict(zip(("top", "bottom", "left", "right"), reach))
+        if view["zoom"] > MAX_VIEW:
+            return None, dict(rep, ok=False, frames=0, problem=f"someone stands in a border of {max(reach)} px that the camera's drift left uncovered: holding the take would mean cutting in x{view['zoom']:.2f} (more than {MAX_VIEW})")
+        out = [apply_view(f, view) for f in out]
     if not rep["ok"]: rep["problem"] = f"the room changed in {med * 100:.0f}% of the picture away from the people (more than {MAX_REPAIR * 100:.0f}% is not put back): the take wandered from its start still"
     return out, rep
+
+
+def border_cut(people, valid, widths):
+    """Where a person's own pixels are cut off by the uncovered border on one frame: their matte (not grown) within
+    CUT_NEAR px of an uncovered pixel along at least CUT_ALONG px of that side (a speck, or a corner that only touches,
+    does not count). people: uint8 matte; valid: 1 where the frame has its own pixels; widths: how wide the border can
+    be on each side (top, bottom, left, right). -> per side, how deep the border is where they are cut (px), or 0"""
+    H, W = valid.shape; un = valid < 0.5
+    if not un.any(): return [0, 0, 0, 0]
+    ys, xs = np.nonzero((people > 0) & (cv2.dilate(un.astype(np.uint8), np.ones((2 * CUT_NEAR + 1,) * 2, np.uint8)) > 0))
+    if not len(ys): return [0, 0, 0, 0]
+    vb = ~un; wt, wb, wl, wr = widths
+    first, last = vb.argmax(0), H - 1 - vb[::-1].argmax(0); left, right = vb.argmax(1), W - 1 - vb[:, ::-1].argmax(1)
+    tb, lr = (xs >= wl) & (xs < W - wr), (ys >= wt) & (ys < H - wb)      # a side's own stretch, not the corners it shares
+    out = []
+    for m_, along, deep in (((ys < wt) & tb, xs, lambda a: first[a]), ((ys >= H - wb) & tb, xs, lambda a: H - 1 - last[a]), ((xs < wl) & lr, ys, lambda a: left[a]), ((xs >= W - wr) & lr, ys, lambda a: W - 1 - right[a])):
+        u = np.unique(along[m_]); out.append(int(deep(u).max()) if len(u) >= CUT_ALONG else 0)
+    return out
+
+
+def view_box(reach, W, H, margin=2):
+    """The one view a held take is framed to so that nobody is cut off by an uncovered border. reach: how deep the border
+    is where someone is cut off by it (top, bottom, left, right, px; 0 = nobody). The largest rectangle of the film's shape
+    inside what is left, centred in it as far as the shape allows, with `margin` px more off each side that was cut.
+    -> {"x0", "y0", "w", "h", "zoom"} in pixels of the still (zoom = W / w)"""
+    t, b, l, r = [v + margin if v else 0 for v in reach]; aw, ah = W - l - r, H - t - b
+    if aw * H > ah * W: h = float(ah); w = h * W / H
+    else: w = float(aw); h = w * H / W
+    return {"x0": round(l + (aw - w) / 2, 2), "y0": round(t + (ah - h) / 2, 2), "w": round(w, 2), "h": round(h, 2), "zoom": round(W / w, 2)}
+
+
+def apply_view(img, view):
+    """A picture cut to a view (see view_box) and enlarged back to its own size, with the same interpolation the hold
+    uses: a held take's frames, or the still they are compared with."""
+    H, W = img.shape[:2]; sx, sy = W / view["w"], H / view["h"]
+    return cv2.warpAffine(img, np.float32([[sx, 0, -sx * view["x0"]], [0, sy, -sy * view["y0"]]]), (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+
+
+def view_of(clip):
+    """The view a held take was framed to (clips/_raw/<name>.hold.json), or None when it was not reframed or not held."""
+    p = pathlib.Path(clip); j = p.parent / "_raw" / (p.stem + ".hold.json")
+    if not j.exists(): return None
+    try: return json.loads(j.read_text()).get("view") or None
+    except (OSError, ValueError): return None
 
 
 def hold_clip(src, still, dst, log=print, room=None, people=None):
@@ -188,7 +250,8 @@ def hold_clip(src, still, dst, log=print, room=None, people=None):
     ff.stdin.close(); ff.wait()
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(dst)], check=True); tmp.unlink()
     rep["seconds"] = round(time.time() - t, 1)
-    log(f"[hold] {pathlib.Path(dst).name}: camera taken back (it had gone x{rep['scale_far']}, {rep['shift_far'] * 100:.1f}% of the width), {rep['put_back_median'] * 100:.1f}% of the room put back from the still (most {rep['put_back_most'] * 100:.1f}%), {rep['seconds']}s")
+    fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
+    log(f"[hold] {pathlib.Path(dst).name}: camera taken back (it had gone x{rep['scale_far']}, {rep['shift_far'] * 100:.1f}% of the width){fr_}, {rep['put_back_median'] * 100:.1f}% of the room put back{'' if rm is not None else ' from the still'} (most {rep['put_back_most'] * 100:.1f}%), {rep['seconds']}s")
     return rep
 
 

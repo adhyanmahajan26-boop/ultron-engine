@@ -71,10 +71,11 @@ def turn_shot(scene, shot, ts):
     return dict(shot, chars={**given, **{c: dict(given.get(c) or {}, face=True) for c in turn_chars(scene, shot, ts)}})
 
 
-def _place(scene, shot):
-    """Where the layout puts each person's eyes, frame by frame, or None when the shot has no scaled layout."""
+def _place(scene, shot, view=None):
+    """Where the layout puts each person's eyes, frame by frame, or None when the shot has no scaled layout. view: the
+    tighter view a held take was framed to (consistency.hold.view_of): the eyes are where that picture has them."""
     from . import scale
-    side = scale.sidecar(scene, shot, make=False)
+    side = scale.sidecar(scene, shot, make=False, view=view)
     if not side or not side.get("frames") or side.get("_stale"): return None
     if side.get("_no_control") and not side.get("_still"): return None      # nothing drives the take and people move: the layout says nothing after the start
     # (a staged still, or a blocking that stands still, without a layout clip: people stay where the start picture has them, so their places hold)
@@ -92,22 +93,37 @@ def hold_applies(scene, shot):
     return st.get("recipe") == "stage" and shot.get("staging", "held") == "held" and shot.get("camera") != "free" and not shot.get("control") and not shot.get("end_still")
 
 
+def _aside(p):
+    """p renamed to <name>.stale-<unix time>, so nothing is deleted (a name already taken gets a counter). -> new path"""
+    t = int(time.time()); q = p.with_name(f"{p.name}.stale-{t}"); k = 1
+    while q.exists(): q = p.with_name(f"{p.name}.stale-{t}-{k}"); k += 1
+    p.rename(q); return q
+
+
 def hold_take(scene, shot, out, log=print):
     """The rendered take held on its start still: the camera taken back, the room put back where the take changed it.
     The raw render is kept as clips/_raw/<name>.unheld.mp4 and the held clip takes its place. -> report (also kept
-    beside the raw render), with "ok": False when the take had wandered too far to be held (it then fails)."""
+    beside the raw render, with "held_sha", the held clip's sha), with "ok": False when the take had wandered too far to
+    be held (it then fails). A hold that is redone (its record deleted) starts again from the raw render, never from the
+    clip in clips/, which a face swap may have changed since; and a face swap made on the earlier held clip
+    (_raw/<name>.mp4 and <name>.facefix.json) is moved aside (<name>.stale-<unix time>), so face_first swaps the new one."""
     from . import hold
     rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True); raw = rawd / (out.stem + ".unheld.mp4"); rp = rawd / (out.stem + ".hold.json")
     if raw.exists() and rp.exists(): return dict(json.loads(rp.read_text()), again=True)
+    src = raw if raw.exists() else out
     sp = scene.still_path(shot["still"]); rm = sp.with_name(f"{shot['still']}.room.png")
     if not rm.exists():      # a still staged before the room picture was kept: it is the plate (cut to the still's frame), nothing is generated
         from . import stage
         import cv2
         cv2.imwrite(str(rm), stage.room(scene, scene.spec["stills"][shot["still"]], shot["still"])[0])
-    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(out, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"))
+    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"))
     if rep.get("ok") and tmp.exists():
-        out.replace(raw); tmp.replace(out); rep["raw"] = f"_raw/{raw.name}"
-        log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}, {rep['put_back_median'] * 100:.0f}% of the room put back); raw render kept as clips/_raw/{raw.name}")
+        if not raw.exists(): out.replace(raw)
+        tmp.replace(out); rep["raw"] = f"_raw/{raw.name}"; rep["held_sha"] = sha(out)
+        for old in (rawd / out.name, rawd / (out.stem + ".facefix.json")):      # a face swap of the previous held clip: it would be taken as done ("again") and the new clip left unswapped
+            if old.exists(): log(f"[take] {shot['id']}: the face swap of the earlier hold moved aside as clips/_raw/{_aside(old).name}")
+        fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
+        log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}, {rep['put_back_median'] * 100:.0f}% of the room put back{fr_}); raw render kept as clips/_raw/{raw.name}")
     else:
         tmp.unlink(missing_ok=True); log(f"[take] {shot['id']}: could not be held on its start still: {rep.get('problem')}")
     rp.write_text(json.dumps(rep, indent=1)); return rep
@@ -125,7 +141,15 @@ def face_first(scene, shot, out, ts, log=print):
         why = (f"the turn switch found nobody to put the master face on: the start picture {shot.get('still')} has nobody turned away from the camera "
                "or facing it (a face that is only small does not count). Name them on the shot: \"turn\": [\"NAME\"]")
         log(f"[take] {shot['id']}: {why}"); return {"chars": [], "faces_fixed": 0, "problem": why}
-    raw = out.parent / "_raw" / out.name; raw.parent.mkdir(exist_ok=True); rp = raw.parent / (out.stem + ".facefix.json")
+    from . import hold
+    raw = out.parent / "_raw" / out.name; raw.parent.mkdir(exist_ok=True); rp = raw.parent / (out.stem + ".facefix.json"); hp = raw.parent / (out.stem + ".hold.json")
+    held = json.loads(hp.read_text()).get("held_sha") if hp.exists() else None
+    if raw.exists() and held and sha(raw) != held:      # the swap was made on the clip of an EARLIER hold (the hold was redone since): moved aside, the new held clip is swapped
+        gone = [_aside(p_).name for p_ in (raw, rp) if p_.exists()]
+        log(f"[take] {shot['id']}: the face swap was made on an earlier hold of this take: moved aside as {', '.join(gone)}")
+        if sha(out) != held:
+            why = f"the take {out.name} is not the clip its hold made (held_sha in {hp.name}): hold it again (delete clips/_raw/{hp.name})"
+            log(f"[take] {shot['id']}: {why}"); return {"chars": chars, "faces_fixed": 0, "problem": why}
     if raw.exists():      # done on an earlier run: the saved record is used only when it is the swap the shot asks for now
         old = json.loads(rp.read_text()) if rp.exists() else None
         if old and old.get("chars") == chars and old.get("model") == ts["model"] and float(old.get("detail", -1)) == float(ts["detail"]):
@@ -135,7 +159,7 @@ def face_first(scene, shot, out, ts, log=print):
         log(f"[take] {shot['id']}: the master face is put on again: {why}")
         back = out.with_suffix(".unfixed.mp4"); shutil.copyfile(raw, back); back.replace(out)      # the take back to the raw render (copied: the raw stays as it is)
     tmp = out.with_suffix(".ffx.mp4")
-    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot))
+    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot, hold.view_of(out)))
     if not raw.exists(): out.replace(raw)      # the first time the take itself becomes the raw; a raw that exists is never written over
     tmp.replace(out)
     rec = {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "frames": rep["frames"], "faces_fixed": rep["faces_fixed"],
@@ -173,7 +197,8 @@ def judge_face_first(scene, shot, out, r, done):
             fails.append(f"{c}: identity {ids['p20']:.2f} < {normal[c]:.2f} against the master (a take with the master face put on is held to the normal bar: take \"id_min\" off the shot)")
     try:
         if (cfg.FACEFIX / "glintr100.onnx").exists():
-            means = {c: ff.glint_gallery(scene.bible.gallery_images(c)) for c in chars}; place = _place(scene, shot); cap = cv2.VideoCapture(str(out)); W, H = int(cap.get(3)), int(cap.get(4)); sims = {c: [] for c in chars}; prev = {}; i = 0
+            from . import hold
+            means = {c: ff.glint_gallery(scene.bible.gallery_images(c)) for c in chars}; place = _place(scene, shot, hold.view_of(out)); cap = cv2.VideoCapture(str(out)); W, H = int(cap.get(3)), int(cap.get(4)); sims = {c: [] for c in chars}; prev = {}; i = 0
             while True:
                 ok, fr = cap.read()
                 if not ok: break

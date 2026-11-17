@@ -294,14 +294,38 @@ def blocking_sha(blocking):
     return hashlib.sha1(json.dumps(blocking, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def sidecar(scene, shot, make=True):
+def sidecar(scene, shot, make=True, view=None):
     """Where the layout puts everyone in a shot, frame by frame: the projection file of its layout clip, or, for a shot
     that has a "blocking" but is rendered without the clip, the projection of the blocking itself (written on the spot
     by a dry blockout run: numbers only, a second or two). Marks on the result:
       "_stale"       the layout clip was made from an older blocking than the scene file has now
       "_no_control"  the take is not driven by the layout: only where the blocking is still (no moves) or on the first
                      frames (the start picture is frame 0 of the blocking) does it say where people must be
+      "_view"        view: the take was framed tighter when it was held (consistency.hold, {"x0", "y0", "w", "h",
+                     "zoom"} in pixels of the still): the record is moved into that view, so a take is compared with
+                     where people stand in ITS picture (a copy; nothing is written)
     -> dict or None"""
+    side = _sidecar(scene, shot, make)
+    return in_view(side, view) if (side and view) else side
+
+
+def in_view(side, view):
+    """A layout record moved into a held take's tighter view: eye and feet (shares), top_y and feet_y as the picture
+    cut to the view and enlarged back to full size has them, ipd_px enlarged by the zoom. -> a deep copy"""
+    import copy
+    out = copy.deepcopy(side); W, H = (out.get("size") or [1024, 576])[:2]; x0, y0, w, h = (float(view[k]) for k in ("x0", "y0", "w", "h"))
+    fx = lambda x: (x * W - x0) / w; fy = lambda y: (y * H - y0) / h
+    for sn in (out.get("frames") or {}).values():
+        for v in (sn.get("people") or {}).values():
+            for k in ("eye", "feet"):
+                if v.get(k) is not None: v[k] = [fx(v[k][0]), fy(v[k][1])] + list(v[k][2:])
+            for k in ("top_y", "feet_y"):
+                if v.get(k) is not None: v[k] = fy(v[k])
+            if v.get("ipd_px") is not None: v["ipd_px"] = v["ipd_px"] * W / w
+    out["_view"] = dict(view); return out
+
+
+def _sidecar(scene, shot, make=True):
     bl = shot.get("blocking"); now = blocking_sha(bl) if bl else None
     if shot.get("control"):
         from . import layout
@@ -330,18 +354,19 @@ def sidecar(scene, shot, make=True):
     return side
 
 
-def check_take(scene, shot, frames, rows=None):
+def check_take(scene, shot, frames, rows=None, view=None):
     """-> {"ok", "problems", "flags", "people": ..., "layout": ..., "room": ..., "bodies": ..., "camera": ...} or None when
     the film has no plan. rows: person areas per sampled frame (presence), for the check by whole figure.
     A shot that has a layout is never passed unsized: when no face and no figure could be measured, that is a
     problem, not a silent skip (17 Nov 2026: an oversized child went through three accepted takes whose scale record
-    was empty because every face was small or turned away)."""
+    was empty because every face was small or turned away). view: the tighter view a held take was framed to
+    (consistency.hold.view_of): the layout is moved into it."""
     plan = load_plan(scene.P)
     if plan is None:
         return None
     T = scene.T; g = scene.bible.gallery(); chars = scene.shot_chars(shot); out = {"camera": camera_for(plan, shot), "problems": [], "flags": []}
     pp = people(frames, g, chars, plan, T); out["people"] = pp["pairs"]; out["problems"] += pp["problems"]; out["flags"] += pp["flags"]
-    side = sidecar(scene, shot); loose = None
+    side = sidecar(scene, shot, view=view); loose = None
     if side and side.get("_stale"):
         out["problems"].append(f"the layout clip of {shot['id']} was made from an older blocking than the scene file has now: sizes cannot be judged against it. Render the layout again (blockout shot {scene.id} {shot['id']}), then re-shoot")
         side = None
