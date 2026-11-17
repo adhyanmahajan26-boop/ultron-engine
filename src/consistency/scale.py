@@ -70,7 +70,9 @@ def height_of(plan, cid):
 
 
 def eye_m(h, posture="standing", seat=0.45):
-    return 0.936 * h if posture == "standing" else seat + 0.456 * h
+    if posture == "standing": return 0.936 * h
+    if posture == "lying": return seat + 0.10
+    return seat + 0.456 * h      # sitting, sitting_up
 
 
 def ipd_m(h):
@@ -179,10 +181,10 @@ def plate_view(scene, shot):
         if rec is None or os.path.getmtime(plate) < rec.get("at", 0): return None
     elif rec.get("sha") != sha(plate):
         return None      # the plate was changed by hand since: its camera is not known any more
-    sp = pathlib.Path(scene.P) / "blockouts" / "scaled" / f"{rec['room']}__{rec['view']}.scale.json"
-    if not sp.exists():
-        return None
-    cam = json.loads(sp.read_text()).get("frame", {}).get("cam")
+    cam = rec.get("cam")      # the camera the plate was adopted with; older adoptions read the view's current projection
+    if not cam:
+        sp = pathlib.Path(scene.P) / "blockouts" / "scaled" / f"{rec['room']}__{rec['view']}.scale.json"
+        cam = json.loads(sp.read_text()).get("frame", {}).get("cam") if sp.exists() else None
     return (plate, cam) if cam else None
 
 
@@ -263,6 +265,13 @@ def check_still(scene, spec, img):
         return None
     seven = [img, img, img, img, img, img, img]; g = scene.bible.gallery(); chars = spec.get("chars", {})
     pp = people(seven, g, chars, plan, dict(scene.T), step=2); out = {"pairs": pp["pairs"], "problems": pp["problems"], "flags": pp["flags"]}
+    sp = spec.get("_sidecar")
+    if sp and pathlib.Path(sp).exists():      # a still made from a blocking: every face against the dummy it stands for, and against the room
+        side = json.loads(pathlib.Path(sp).read_text()); sn = side["frames"]["0"]; side = dict(side, frames={str(i): sn for i in range(7)}); T = dict(scene.T)
+        la = against_layout(seven, side, g, [c for c, v in chars.items() if v.get("face", True)], T); out["layout"] = la["people"]; out["problems"] += la["problems"]; out["flags"] += la["flags"]
+        rm = room(seven, g, chars, plan, T, lambda i, f: {"cam": sn["cam"], "M": None, "eyes_m": {c: v["eye_m"] for c, v in sn["people"].items() if "eye_m" in v}}, step=2)
+        out["room"] = rm["people"]; out["problems"] += rm["problems"]; out["flags"] += rm["flags"]
+        return out
     pv = plate_view(scene, spec)
     if pv:      # the still stands on a plate from the blockout: how tall is each person against the room
         from .sets import Sets

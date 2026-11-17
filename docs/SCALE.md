@@ -182,3 +182,41 @@ until `bible lock --by NAME` is run again. That lock is provisional; a person's 
 - **Look text names surfaces, not things.** "Daylight through the windows" made two windows appear in a view without
   one; "white light switches" made fifteen switch boards. Write "daylight from out of view"; leave out anything that
   is not in every view of the room. Things belong in the plan as openings or furniture with their own `look`.
+
+## Stills straight from the blocking (17 Nov 2026)
+
+A still with people used to be a chain of hand-tuned compose steps (crop, scale, x, y per person), tied to nothing:
+three head-and-shoulders cut-outs lined up on the bottom edge, everyone the same height. Now a still can BE a frame
+of the shot's blocking:
+
+```json
+"stills": {"D01_START": {"recipe": "blocking", "shot": "D01", "frame": "0"},
+           "OPEN1_END": {"recipe": "blocking", "shot": "OPEN1", "frame": "last"}}
+```
+`python -m consistency.blockout <film> still <SCENE> <SHOT> [--frame 0|last|N]` shows the base and the report without
+building the still. What happens:
+1. That frame of the blocking is rendered in grey, with one mask per person (as far as furniture, door frames and
+   nearer people leave them visible) and one of everything in front of them.
+2. The camera at that frame must stand on a room view whose plate was adopted from the blockout. If it only looks
+   elsewhere from the same spot, the plate is turned to match (exact). A camera that has travelled has no plate: use
+   the first frame, or add a view at that position, plate, replate and adopt it.
+3. Each person is laid onto the plate at the dummy's feet and height: a STANDING person seen from the front or the
+   back is pasted from the full-length master of their costume, behind whatever stands in front of them; anyone
+   sitting, lying or seen from the side, and anyone without a full-length master, goes on as the grey dummy. A door
+   that stands differently from the plate (open in the shot, closed in the plate) goes on in grey too.
+4. One edit makes it real: pasted people only get the room's light and a contact shadow, each grey dummy becomes its
+   character (full-length master as the reference, look, costume, posture and how they are turned in words), the grey
+   door becomes the real door in that state. Nothing else may change.
+5. The still's checks include the scale block against the dummies (`layout`, `room`). Faces under about 20 px between
+   the eyes, turned away or lying are judged by eye; the still's cast and those flags come from the blocking itself.
+The shot then uses that still (and `end_still`) together with its `control` clip: frame 0 of both is the same layout.
+
+Full-length masters: `python -m consistency.bible <film> bodies [CHAR] [--costume day]` makes `body_<costume>.png`
+and `body_<costume>_back.png` with cut-outs from each costume's key master. Every costume must say what is worn below
+the waist (`"legs"` in bible.json). Without them a person's legs and shoes are invented by the edit, per shot.
+
+Dummy postures in a blocking: `standing`, `sitting` (on an edge, shins down), `sitting_up` (legs stretched out, as in
+bed), `lying` (on the back at `seat_m`; `facing` is where the top of the head points). `facing` is in the room: 180
+looks at the front camera, 0 at the back wall, 90 toward the left wall, 270 toward the right wall; the report's
+`toward_deg` says how each person ends up turned to THIS camera (0 facing it, 180 back to it). Check it with `--dry`
+on `blockout shot` before rendering: a family walking in from the right wall faces 90, not 180.

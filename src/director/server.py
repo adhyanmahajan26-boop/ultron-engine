@@ -117,7 +117,7 @@ def guide() -> dict:
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
         ],
         "scene_file_fields": {
-            "stills.<NAME>": {"recipe": "compose | edit (default) | as-is (use_ref_as_is)", "refs": ["char:MEERA/night", "loc:KITCHEN/night", "still:OTHER", "frame:T02:last"],
+            "stills.<NAME>": {"recipe": "compose | edit (default) | as-is (use_ref_as_is) | blocking (\"shot\": ID, \"frame\": 0|last|N: people placed by the scaled set, never by hand; needs the shot's \"blocking\" and an adopted plate)", "refs": ["char:MEERA/night", "loc:KITCHEN/night", "still:OTHER", "frame:T02:last"],
                               "compose fields": "char, plate, crop [x0,y0,x1,y1], scale, x, y, gain, tint, prompt (small relight edit), then [one change each]",
                               "chars": {"MEERA": {"face": True}}, "hands": {"max": 2, "expected": False, "count": 2}, "id_min": 0.5, "why": "reason"},
             "shots[]": {"id": "T01", "kind": "talk | beat | action | bridge | scare | insert", "still": "NAME", "end_still": "NAME (bridge / scare)", "frames": "8k+1, 24 fps",
@@ -137,7 +137,7 @@ def guide() -> dict:
             "creator": ["beat_reel", "add_captions", "thumbnail", "carousel", "ad_variations", "dub_transcribe", "dub_render", "enhance", "restyle", "motion_transfer"],
             "sets": ["watch_set", "watch_room", "add_room_view"],
             "finish": ["finish_takes", "finish_check"],
-            "scale": ["watch_scale", "blockout_build", "blockout_plate", "blockout_shot", "replate_room", "adopt_plate"],
+            "scale": ["watch_scale", "blockout_build", "blockout_plate", "blockout_shot", "blockout_still", "bible_bodies", "replate_room", "adopt_plate"],
         },
         "also_available": "The content-studio MCP has the raw generators (generate_image, edit_image, generate_video, generate_music, generate_speech, lipsync, transcribe) and the Studio web UI runs on port 8790.",
     }
@@ -510,6 +510,24 @@ def blockout_shot(film: str, scene: str, shot: str, dry: bool = False) -> dict:
     when, any camera move), with a dummy of each character's real height. Returns the "control" path to put on the shot
     and where each face should land; dry=True writes only those numbers so the framing can be judged before rendering."""
     return _run(["-m", "consistency.blockout", _film(film), "shot", scene, shot, *(["--dry"] if dry else [])], timeout=900)
+
+
+@mcp.tool()
+def blockout_still(film: str, scene: str, shot: str, frame: str = "0", variant: str = "") -> dict:
+    """The base of a still straight from a shot's blocking, with nobody placed by hand: the room's adopted photo plate
+    for that camera, every standing person pasted from their full-length master at the dummy's feet and height (front
+    or back as they stand to the camera, behind furniture that is in front of them), everyone else and any door that
+    moved laid on in grey. frame "0", "last" or a number. Returns the base picture, the edit prompt and who was placed
+    how. To use it, give the scene a still {"recipe": "blocking", "shot": SHOT, "frame": ...} and build it."""
+    return _run(["-m", "consistency.blockout", _film(film), "still", scene, shot, "--frame", str(frame), *(["--variant", variant] if variant else [])], timeout=600)
+
+
+@mcp.tool()
+def bible_bodies(film: str, characters: list[str] | None = None, costume: str = "", force: bool = False) -> dict:
+    """Full-length standing masters, front and back, per costume: what a whole person is placed from in a still (the
+    other masters are head and shoulders). Each costume needs "legs" in bible.json (what is worn below the waist and on
+    the feet). New masters: show the character sheets to a person, then renew the bible lock. Background job (GPU)."""
+    return _job("bodies", ["-m", "consistency.bible", _film(film), "bodies", *(characters or []), *(["--costume", costume] if costume else []), *(["--force"] if force else [])], " ".join(characters or ["all"]))
 
 
 @mcp.tool()

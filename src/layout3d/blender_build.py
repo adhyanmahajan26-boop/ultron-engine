@@ -82,7 +82,8 @@ def door_leaf(room, o, side, size):
     for q in parts:
         mw = q.matrix_world.copy(); q.parent = piv; q.matrix_parent_inverse = piv.matrix_world.inverted(); q.matrix_world = mw
     sign = SWING[(side, hinge)] * (-1 if o.get("swing") == "out" else 1)
-    DOORS.append({"at": (wx, wy), "names": [o["id"], f"{room}/{o['id']}"], "pivot": piv, "sign": sign, "open": float(o.get("open", 0.0))})
+    DOORS.append({"at": (wx, wy), "names": [o["id"], f"{room}/{o['id']}"], "pivot": piv, "sign": sign, "open": float(o.get("open", 0.0)), "parts": parts,
+                  "hole": (room, u, v, (o["width"], 0.02) if along_x else (0.02, o["width"]), o["height"])})
     piv.rotation_euler[2] = math.radians(sign * float(o.get("open", 0.0)))
 
 
@@ -222,32 +223,52 @@ def check_plan():
 
 
 def eye_z(h, posture="standing", seat=0.45):
-    return 0.936 * h if posture == "standing" else seat + 0.456 * h
+    if posture == "standing": return 0.936 * h
+    if posture == "lying": return seat + 0.10
+    return seat + 0.456 * h      # sitting, sitting_up
+
+
+PARTS = {}      # character -> the objects its dummy is made of (for the per-person masks of a still)
 
 
 def dummy(name, room, x, y, h, posture="standing", facing=180.0, seat=0.45):
-    """A plain human dummy of exactly height h (standing). facing: degrees in the room, 180 = toward the front camera."""
+    """A plain human dummy of exactly height h. facing: degrees in the room, 180 = toward the front camera.
+    posture: standing | sitting (on an edge: thighs forward, shins down) | sitting_up (legs stretched out in front, as
+    in bed or on the floor) | lying (flat on its back at seat height; facing is where the top of the head points)."""
     wx, wy = to_world(room, x, y); root = bpy.data.objects.new(name, None); sc.collection.objects.link(root)
-    root.location = (wx, wy, 0); root.rotation_euler[2] = math.radians(SET["rooms"][room].get("rot", 0) + facing + 90)
+    root.location = (wx, wy, 0); root.rotation_euler[2] = math.radians(SET["rooms"][room].get("rot", 0) + facing + 90); PARTS[name] = []
     def part(kind, loc, scale, rot=(0, 0, 0)):
         if kind == "sphere": bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5, location=loc)
         elif kind == "cyl": bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=1, location=loc)
         else: bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
-        o = bpy.context.object; o.scale = scale; o.rotation_euler = rot; o.parent = root; o.name = f"{name}_{kind}"; return paint(o, TONE["person"])
-    r = h / 15.0      # head radius: the head is 1/7.5 of the height
+        o = bpy.context.object; o.scale = scale; o.rotation_euler = rot; o.parent = root; o.name = f"{name}_{kind}"; PARTS[name].append(o); return paint(o, TONE["person"])
+    r = h / 15.0; Q = math.radians(90)      # head radius: the head is 1/7.5 of the height. Local +x is where the dummy faces.
+    eye_local = (0.0, 0.0)
     if posture == "standing":
         leg = 0.47 * h; part("cyl", (0, 0.045 * h, leg / 2), (0.085 * h, 0.085 * h, leg)); part("cyl", (0, -0.045 * h, leg / 2), (0.085 * h, 0.085 * h, leg))
         part("box", (0, 0, leg + 0.17 * h), (0.13 * h, 0.25 * h, 0.34 * h)); part("cyl", (0, 0, h - 2 * r - 0.01 * h), (0.06 * h, 0.06 * h, 0.04 * h))
         part("sphere", (0, 0, h - r), (2 * r * 0.82, 2 * r * 0.78, 2 * r))
-        for s in (1, -1): part("cyl", (0, s * 0.16 * h, leg + 0.17 * h), (0.055 * h, 0.055 * h, 0.33 * h))
+        for s_ in (1, -1): part("cyl", (0, s_ * 0.16 * h, leg + 0.17 * h), (0.055 * h, 0.055 * h, 0.33 * h))
         top = h
-    else:
+    elif posture == "lying":      # on the back: head toward local +x, feet toward -x, resting on a surface at seat height
+        z = seat + 0.065 * h; top = seat + 2 * r
+        part("sphere", (0.5 * h - r, 0, seat + r * 0.95), (2 * r, 2 * r * 0.78, 2 * r * 0.82)); part("box", (0.5 * h - 2 * r - 0.17 * h, 0, z), (0.34 * h, 0.25 * h, 0.13 * h))
+        for s_ in (1, -1):
+            part("cyl", (0.5 * h - 2 * r - 0.34 * h - 0.235 * h, s_ * 0.045 * h, seat + 0.045 * h), (0.085 * h, 0.085 * h, 0.47 * h), (0, Q, 0))
+            part("cyl", (0.5 * h - 2 * r - 0.17 * h, s_ * 0.16 * h, seat + 0.03 * h), (0.055 * h, 0.055 * h, 0.33 * h), (0, Q, 0))
+        eye_local = (0.5 * h - r, 0.0)
+    else:      # sitting, sitting_up: the torso upright on the seat
         top = seat + 0.52 * h
-        part("box", (0, 0, seat + 0.17 * h), (0.13 * h, 0.25 * h, 0.34 * h)); part("sphere", (0, 0, top - r), (2 * r * 0.82, 2 * r * 0.78, 2 * r))
-        for s in (1, -1):
-            part("cyl", (0.12 * h, s * 0.045 * h, seat + 0.03 * h), (0.09 * h, 0.09 * h, 0.25 * h), (0, math.radians(90), 0))
-            part("cyl", (0, s * 0.16 * h, seat + 0.17 * h), (0.055 * h, 0.055 * h, 0.3 * h))
+        part("box", (0, 0, seat + 0.17 * h), (0.13 * h, 0.25 * h, 0.34 * h)); part("cyl", (0, 0, top - 2 * r - 0.01 * h), (0.06 * h, 0.06 * h, 0.04 * h)); part("sphere", (0, 0, top - r), (2 * r * 0.82, 2 * r * 0.78, 2 * r))
+        for s_ in (1, -1):
+            part("cyl", (0, s_ * 0.16 * h, seat + 0.17 * h), (0.055 * h, 0.055 * h, 0.3 * h))
+            if posture == "sitting_up":      # both legs straight out in front, on the surface
+                part("cyl", (0.235 * h, s_ * 0.045 * h, seat + 0.045 * h), (0.09 * h, 0.09 * h, 0.47 * h), (0, Q, 0))
+            else:      # thighs forward to the knee, shins down to the floor (or as far as a leg reaches)
+                part("cyl", (0.12 * h, s_ * 0.045 * h, seat + 0.03 * h), (0.09 * h, 0.09 * h, 0.25 * h), (0, Q, 0))
+                shin = min(0.25 * h, seat + 0.03 * h); part("cyl", (0.245 * h, s_ * 0.045 * h, seat + 0.03 * h - shin / 2), (0.08 * h, 0.08 * h, shin))
     root["height_m"] = h; root["top_m"] = top; root["eye_m"] = eye_z(h, posture, seat); root["ipd_m"] = STD["ipd_adult_m"] if h >= 1.4 else STD["ipd_child_m"]
+    root["eye_x"] = eye_local[0]; root["posture"] = posture
     return root
 
 
@@ -269,11 +290,19 @@ def snapshot(people, refs, room=None):
     bpy.context.view_layer.update(); W = sc.render.resolution_x; out = {"people": {}, "refs": {}}
     cam = sc.camera; f_px = cam.data.lens / cam.data.sensor_width * W
     fw = cam.matrix_world.to_quaternion() @ Vector((0.0, 0.0, -1.0))      # the camera itself: focal length in frame widths, tilt (down is positive), height
-    out["cam"] = {"f": round(f_px / W, 5), "pitch_deg": round(-math.degrees(math.asin(max(-1.0, min(1.0, fw.z)))), 3), "height_m": round(cam.matrix_world.translation.z, 3)}
-    for cid, root in people.items():
-        p = root.matrix_world.translation; eye = project((p.x, p.y, root["eye_m"])); top = project((p.x, p.y, root["top_m"])); feet = project((p.x, p.y, 0.0))
-        out["people"][cid] = {"eye": eye[:2], "top_y": top[1], "feet_y": feet[1], "dist_m": eye[2], "ipd_px": round(f_px * root["ipd_m"] / max(eye[2], 0.05), 2), "in_front": eye[2] > 0, "eye_m": round(float(root["eye_m"]), 3)}
     cpos = cam.matrix_world.translation
+    out["cam"] = {"f": round(f_px / W, 5), "pitch_deg": round(-math.degrees(math.asin(max(-1.0, min(1.0, fw.z)))), 3), "height_m": round(cpos.z, 3),
+                  "pos": [round(cpos.x, 4), round(cpos.y, 4), round(cpos.z, 4)], "forward": [round(fw.x, 6), round(fw.y, 6), round(fw.z, 6)]}
+    for cid, root in people.items():
+        p = root.matrix_world.translation; ew = root.matrix_world @ Vector((float(root.get("eye_x", 0.0)), 0.0, float(root["eye_m"])))      # the eyes (a lying dummy's head is not over its middle)
+        eye = project((ew.x, ew.y, ew.z)); top = project((p.x, p.y, root["top_m"])); feet = project((p.x, p.y, 0.0))
+        face_dir = root.matrix_world.to_quaternion() @ Vector((1.0, 0.0, 0.0)); to_cam = Vector((cpos.x - p.x, cpos.y - p.y, 0.0)); n = to_cam.length or 1.0
+        toward = math.degrees(math.acos(max(-1.0, min(1.0, (face_dir.x * to_cam.x + face_dir.y * to_cam.y) / n))))      # 0 = facing the camera, 180 = back to it
+        out["people"][cid] = {"eye": eye[:2], "top_y": top[1], "feet_y": feet[1], "feet": feet[:2], "dist_m": eye[2], "feet_dist_m": feet[2], "ipd_px": round(f_px * root["ipd_m"] / max(eye[2], 0.05), 2), "in_front": eye[2] > 0,
+                              "eye_m": round(float(root["eye_m"]), 3), "posture": root.get("posture", "standing"), "toward_deg": round(toward, 1)}
+        if root.get("posture") == "lying":      # which way a lying body runs in the picture: where its head end and its foot end land
+            hh = float(root["height_m"]) / 2; z = float(root["eye_m"]); a_ = root.matrix_world @ Vector((hh, 0.0, z)); b_ = root.matrix_world @ Vector((-hh, 0.0, z))
+            out["people"][cid]["lies"] = {"head": project((a_.x, a_.y, a_.z))[:2], "feet": project((b_.x, b_.y, b_.z))[:2]}
     for rid, ref in refs.items():
         pts, size = ref[0], ref[1]; normal = ref[2] if len(ref) > 2 else None
         pr = [project(q) for q in pts]
@@ -332,10 +361,10 @@ if do == "plate":
     frm = v.get("cam", [w / 2, 0.35]); look = v.get("look", [w / 2, d]); hgt = v.get("height_m", CAM["height_m"]); lens = v.get("lens_mm", CAM["lens_mm"])
     camera(room, frm, look, hgt, lens); sc.frame_start = sc.frame_end = 1; set_doors(job.get("doors"), room)
     name = f"{room}__{job.get('view', 'front')}"; snap = snapshot({}, refs_for(room), room)
-    json.dump({"room": room, "view": job.get("view", "front"), "camera": {"lens_mm": lens, "height_m": hgt, "from": frm, "look": look}, "frame": snap, "size": list(job.get("size", [1024, 576]))}, open(os.path.join(out, name + ".scale.json"), "w"), indent=1)
+    json.dump({"room": room, "view": job.get("view", "front"), "camera": {"lens_mm": lens, "height_m": hgt, "from": frm, "look": look}, "frame": snap, "doors": {dr["names"][1]: round(math.degrees(dr["pivot"].rotation_euler[2]) * dr["sign"], 1) for dr in DOORS}, "size": list(job.get("size", [1024, 576]))}, open(os.path.join(out, name + ".scale.json"), "w"), indent=1)
     if not job.get("dry"):
         sc.render.filepath = os.path.join(out, name + ".png"); bpy.ops.render.render(write_still=True)
-elif do == "shot":
+elif do in ("shot", "still"):
     b = job["blocking"]; room = b["room"]; w, d = SET["rooms"][room]["size"]; n = int(job["frames"]); sc.frame_start, sc.frame_end = 1, n
     c0 = b.get("camera", {}); view = SET["rooms"][room].get("views", {}).get(c0.get("view", "front"), {})
     frm = c0.get("from", view.get("cam", [w / 2, 0.35])); look = c0.get("look", view.get("look", [w / 2, d])); hgt = c0.get("height_m", view.get("height_m", CAM["height_m"])); lens = c0.get("lens_mm", view.get("lens_mm", CAM["lens_mm"]))
@@ -350,17 +379,48 @@ elif do == "shot":
         h = float(p.get("height_m", plan["people"][p["char"]]["height_m"])); root = dummy(p["char"], room, p["at"][0], p["at"][1], h, p.get("posture", "standing"), p.get("facing", 180.0), p.get("seat_m", 0.45))
         people[p["char"]] = root; key(root, 1, root.location[:]); rz0 = root.rotation_euler[2]; root.keyframe_insert("rotation_euler", frame=1)
         for mv in p.get("moves", []):      # {"frame": 150, "at": [x, y], "facing": 90}; "hold": frame keeps the pose until then
-            f = int(mv["frame"]); wx, wy = to_world(room, *mv.get("at", p["at"])); key(root, f, (wx, wy, 0))
+            f = int(mv["frame"]); wx, wy = to_world(room, *mv.get("at", p["at"]))
+            if "hold" in mv: root.keyframe_insert("location", frame=int(mv["hold"])); root.keyframe_insert("rotation_euler", frame=int(mv["hold"]))
+            key(root, f, (wx, wy, 0))
             if "facing" in mv:
                 root.rotation_euler[2] = math.radians(SET["rooms"][room].get("rot", 0) + mv["facing"] + 90); root.keyframe_insert("rotation_euler", frame=f)
     set_doors(b.get("doors"), room, animate=True)
-    refs = refs_for(room); frames = {}
-    for f in sorted(set(list(range(1, n + 1, 4)) + [n])):
-        sc.frame_set(f); frames[str(f - 1)] = snapshot(people, refs, room)
-    json.dump({"room": room, "frames_total": n, "size": list(job.get("size", [1024, 576])), "camera": {"lens_mm": lens, "height_m": hgt}, "frames": frames,
-               "people": {c: {"height_m": r["height_m"], "ipd_m": r["ipd_m"]} for c, r in people.items()}}, open(os.path.join(out, job["name"] + ".scale.json"), "w"), indent=1)
-    if not job.get("dry"):
-        fd = os.path.join(out, job["name"] + "_frames"); os.makedirs(fd, exist_ok=True); sc.render.filepath = os.path.join(fd, "f_"); bpy.ops.render.render(animation=True)
+    refs = refs_for(room)
+    if do == "shot":
+        frames = {}
+        for f in sorted(set(list(range(1, n + 1, 4)) + [n])):
+            sc.frame_set(f); frames[str(f - 1)] = snapshot(people, refs, room)
+        json.dump({"room": room, "frames_total": n, "size": list(job.get("size", [1024, 576])), "camera": {"lens_mm": lens, "height_m": hgt}, "frames": frames,
+                   "people": {c: {"height_m": r["height_m"], "ipd_m": r["ipd_m"]} for c, r in people.items()}}, open(os.path.join(out, job["name"] + ".scale.json"), "w"), indent=1)
+        if not job.get("dry"):
+            fd = os.path.join(out, job["name"] + "_frames"); os.makedirs(fd, exist_ok=True); sc.render.filepath = os.path.join(fd, "f_"); bpy.ops.render.render(animation=True)
+    else:      # one frame of the shot as a still: the grey picture, where everyone is, and masks to lay people and doors onto the room's photo plate
+        fi = max(0, min(n - 1, int(job.get("frame", 0)))); sc.frame_set(fi + 1); snap = snapshot(people, refs, room); name = job["name"]
+        doors_now = {dr["names"][1]: round(math.degrees(dr["pivot"].rotation_euler[2]) * dr["sign"], 1) for dr in DOORS}
+        json.dump({"room": room, "frame": fi, "frames_total": n, "size": list(job.get("size", [1024, 576])), "camera": {"lens_mm": lens, "height_m": hgt}, "frames": {"0": snap}, "doors": doors_now,
+                   "people": {c: {"height_m": r["height_m"], "ipd_m": r["ipd_m"]} for c, r in people.items()}}, open(os.path.join(out, name + ".scale.json"), "w"), indent=1)
+        if not job.get("dry"):
+            sc.render.filepath = os.path.join(out, name + ".grey.png"); bpy.ops.render.render(write_still=True)
+            meshes = [o for o in sc.objects if o.type == "MESH"]; mine = {c: set(PARTS.get(c, [])) for c in people}; everyone = set().union(*mine.values()) if mine else set()
+            sh.light = "FLAT"; sh.show_object_outline = False; sh.show_cavity = False; sh.color_type = "OBJECT"
+            if sc.world is None: sc.world = bpy.data.worlds.new("w")
+            sc.world.color = (0.0, 0.0, 0.0); clip0 = cam.data.clip_end
+            def flat(path, white, hidden=(), clip_end=None):      # white where `white` objects show, black elsewhere; hidden objects are not there at all
+                for o in meshes:
+                    o.color = (1, 1, 1, 1) if o in white else (0, 0, 0, 1); o.hide_render = o in hidden
+                cam.data.clip_end = clip_end or clip0; sc.render.filepath = path; bpy.ops.render.render(write_still=True)
+            for c in people:
+                pp = snap["people"][c]
+                if not pp["in_front"]: continue
+                flat(os.path.join(out, f"{name}.mask_{c}.png"), mine[c])      # the dummy as far as it is seen (furniture, frames and nearer people cover it)
+                near = pp["feet_dist_m"] - 0.25      # everything of the room nearer than the person: what must stay in front of a pasted figure
+                if near > cam.data.clip_start + 0.05: flat(os.path.join(out, f"{name}.occ_{c}.png"), set(meshes) - everyone, hidden=everyone, clip_end=near)
+            want = job.get("plate_doors", {}); moved = [dr for dr in DOORS if abs(doors_now[dr["names"][1]] - float(want.get(dr["names"][1], 0.0))) > 1.0]
+            if moved:      # doors that stand differently from the plate: the leaf where it is now, and the doorway it left
+                holes = []
+                for dr in moved:
+                    hr, hu, hv, (hw, hd), hh = dr["hole"]; q = box(dr["names"][1].replace("/", "_") + "_hole", hr, hu, hv, 0.0, hw, hd, hh, tone="leaf"); holes.append(q); meshes.append(q)
+                flat(os.path.join(out, f"{name}.mask_doors.png"), set(holes) | {q for dr in moved for q in dr["parts"]}, hidden=everyone)
 json.dump(measure, open(os.path.join(out, job["set"] + ".measure.json"), "w"), indent=1)
 if do == "build" or job.get("save"): bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, job["set"] + ".blend"))
 print("BLOCKOUT_OK " + json.dumps({"do": do, "out": out}))

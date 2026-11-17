@@ -77,7 +77,10 @@ class Scene:
         for key in ("still", "end_still"):
             n = shot.get(key)
             if n and n in self.spec["stills"]:
-                for c, v in self.spec["stills"][n].get("chars", {}).items():
+                sp_ = self.spec["stills"][n]; given = sp_.get("chars")
+                if not given and sp_.get("recipe") == "blocking":      # a still made from a blocking: its cast is whoever the blocking put in view
+                    given = (self.still_meta(n) or {}).get("chars_auto", {})
+                for c, v in (given or {}).items():
                     chars.setdefault(c, dict(v))
         for c, v in shot.get("chars", {}).items():
             chars[c] = dict(chars.get(c, {}), **v)

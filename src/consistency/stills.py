@@ -66,7 +66,7 @@ def check_still(scene, img_path, spec, log=None):
             fails.append(f"{c}: looks as much like another cast member ({others:.2f}) as like the master ({f['sim']:.2f})")
     for c, v in chars.items():
         if not v.get("face", True):
-            flags.append(f"{c}: seen from behind, identity is checked by eye on the scene sheet")
+            flags.append(f"{c}: {v.get('why', 'seen from behind')}, identity is checked by eye on the scene sheet")
     big_extras = [f for f in extras if f["w"] >= T["small_px"]]
     allowed = sum(1 for v in chars.values() if not v.get("face", True))   # a back-view character may show a sliver of face
     if len(big_extras) > allowed and not spec.get("crowd"):
@@ -94,7 +94,7 @@ def check_still(scene, img_path, spec, log=None):
     score = (min(sims) if sims else 0.6) - 0.05 * len(flags) - 0.5 * len(fails) - (0.5 * loc if loc is not None else 0)
     torso = {c: continuity.torso_sig(im, got[c]["box"]) for c in facing if got.get(c)}
     return {"ok": not fails, "score": round(float(score), 3), "fails": fails, "flags": flags, "ids": ids,
-            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs), "scale": ({k: scale_rep[k] for k in ("pairs", "room") if scale_rep.get(k)} if scale_rep else None)}
+            "hands": hstat, "location_dist": loc, "torso": torso, "faces": len(fs), "scale": ({k: scale_rep[k] for k in ("pairs", "layout", "room") if scale_rep.get(k)} if scale_rep else None)}
 
 
 def _candidates(scene, name, refs, prompt, spec, tries, log, tag):
@@ -133,6 +133,10 @@ def build_still(scene, name, force=False, log=print):
                optional "then" steps (one small change each). Use this whenever a face must be recognisable.
       as-is    use_ref_as_is: a frame of an accepted take becomes the next start frame.
       dim      the first ref made darker or brighter by plain image maths ("gain": 0.12): the start of a light reveal.
+      blocking the still IS a frame of a shot's blocking ("shot": "D01", "frame": "0" | "last" | N): the room's adopted
+               plate for that camera with every person laid on at the dummy's place and height (pasted from the
+               full-length master when one exists, otherwise a grey dummy), then one edit that makes them real. No
+               hand placing; the scale block is checked against the dummies. See docs/SCALE.md.
     Every step is checked against the master gallery; a failing step ends the chain and the still is not written."""
     spec = scene.spec["stills"][name]; out = scene.still_path(name); meta_p = out.with_suffix(".json")
     if not force and scene.still_ok(name)[0]:
@@ -141,7 +145,21 @@ def build_still(scene, name, force=False, log=print):
     style = scene.bible.spec.get("style", ""); keep = " ".join(scene.bible.chars[c]["keep"] for c in spec.get("chars", {}))
     tries = spec.get("candidates", scene.T["still_candidates"]); prov, rows, best = [], [], None; extra_meta = {}
     mid = dict(spec, hands=dict(spec.get("hands", {}), expected=False)) if spec.get("then") else spec
-    if recipe in ("as-is", "dim"):
+    blk = None
+    if recipe == "blocking":
+        from . import blockout
+        blk = blockout.still(scene.P, scene.id, spec["shot"], spec.get("frame", "0"), spec.get("variant"), log=lambda *a_: None)
+        spec = dict(spec, chars=spec.get("chars") or blk["chars"], hands=spec.get("hands") or {"max": 99, "expected": False}, _sidecar=blk["sidecar"],
+                    prompt=(blk["prompt"] + " " + spec.get("prompt", "")).strip()); mid = spec
+        keep = " ".join(scene.bible.chars[c]["keep"] for c, v in spec["chars"].items() if v.get("face", True))
+        prov.append({"ref": f"blocking:{spec['shot']}:{blk['frame']}", "file": blk["base"], "sha": sha(blk["base"]), "plate": blk["plate"], "view": f"{blk['room']}/{blk['view']}"})
+        extra_meta["blocking"] = {k: blk[k] for k in ("frame", "room", "view", "plate", "people", "doors", "sidecar")}; extra_meta["chars_auto"] = blk["chars"]
+        log(f"[still] {name}: from the blocking of {spec['shot']} frame {blk['frame']} on {blk['room']}/{blk['view']}: " + ", ".join(f"{q['char']} {q['mode']}" for q in blk["people"]) + (f"; doors {[q['id'] for q in blk['doors']]}" if blk["doors"] else ""))
+    if blk is not None and not blk["edit"]:      # nobody in view and no door moved: the still is the plate itself
+        tmp = out.with_name(f"{name}.asis.cand0.png"); import shutil as _sh; _sh.copy(blk["base"], tmp)
+        res = check_still(scene, tmp, spec); best = (res, tmp, None, "plate"); rows.append({"step": "plate", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
+        log(f"[still] {name} plate as it is: {'PASS' if res['ok'] else 'FAIL'} {res['fails'] or ''}")
+    elif recipe in ("as-is", "dim"):
         p, pv = resolve(scene, spec["refs"][0]); prov.append(pv)
         tmp = out.with_name(f"{name}.asis.cand0.png"); imagegen.fit(p, tmp)
         if recipe == "as-is" and spec["refs"][0].startswith("frame:") and spec.get("handoff", True) is not False:
@@ -174,6 +192,8 @@ def build_still(scene, name, force=False, log=print):
             anchor = check_still(scene, base, dict(spec, hands={"max": 9}, id_min=scene.T["still_id"]))
             log(f"[still] {name}: master cut-out on the plate, identity {anchor['ids']}")
             rows.append({"step": "composite", "ids": anchor["ids"]}); refs = [base]
+        elif blk is not None:
+            refs = [pathlib.Path(blk["base"])] + [pathlib.Path(x) for x in blk["refs"]]
         else:
             if not spec.get("refs"):
                 raise BibleError(f"still {name} has no refs: every still must be an edit of locked masters (no text-to-image)")

@@ -64,3 +64,10 @@ The picture model copies the grey picture and invents what it leaves open. Rejec
 - a piece of furniture does not read as what it is.
 Then, on every remade plate, count doors, handles and furniture against the grey picture and the report's `in_view`
 line. One extra door, handle, bench or window is a reject: run `replate` again, do not adopt.
+
+## People in a still: never place them by hand (17 Nov 2026)
+Give the shot a `"blocking"`, then make its still from it: `"stills": {"X": {"recipe": "blocking", "shot": "ID", "frame": "0"}}`
+(`"last"` for an end still). The room plate must be adopted from the blockout and the characters need full-length
+masters (`bible bodies`, each costume with `"legs"`), or standing people fall back to grey dummies that the edit has to
+draw. Preview with `blockout still <SCENE> <SHOT>`: look at the base picture and at `people[].mode` and `toward_deg`
+before spending an edit. Old `compose` stills (crop, scale, x, y) are only for close-ups of one face.

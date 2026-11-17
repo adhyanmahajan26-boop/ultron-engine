@@ -17,6 +17,8 @@ usage: python -m consistency.blockout <film> build
        python -m consistency.blockout <film> plate <ROOM> [view] [--dry] [--open FRONT_DOOR=85]
        python -m consistency.blockout <film> shot <SCENE> <SHOT> [--dry]        -> prints the "control" path for the shot
        python -m consistency.blockout <film> layout <NAME> <blocking.json> [--frames 121] [--dry]   the same from a file
+       python -m consistency.blockout <film> still <SCENE> <SHOT> [--frame 0|last|N] [--variant night]
+                                             the base of a still: the room's plate with everyone laid on where the blocking has them
        python -m consistency.blockout <film> replate <ROOM> [view] [--tries 2] [--seed N] [--look text|plate] [--style-from loc:ID]
        python -m consistency.blockout <film> adopt <ROOM> [view] [--attempt N] [--no-variants]
        python -m consistency.blockout <film> status
@@ -352,7 +354,8 @@ def adopt(film, room, view="front", variant="master", log=print, force=False, va
         b.build_locations(log)      # a new master from its seed; every missing variant as an edit of the master
         made = sorted(p.name for p in (b.M / "_loc" / lid).glob("*.png") if p.name not in before)
     master = Bible(film).location(lid, variant)
-    ad = scale.adopted(film); ad[f"{lid}/{variant}"] = {"room": room, "view": view, "sha": sha(master), "at": at}; (d / "adopted.json").write_text(json.dumps(ad, indent=1))
+    sp = d / f"{room}__{view}.scale.json"; sj = json.loads(sp.read_text()) if sp.exists() else {}      # the camera and the doors this plate was made with: the view may be changed in the plan later
+    ad = scale.adopted(film); ad[f"{lid}/{variant}"] = {"room": room, "view": view, "sha": sha(master), "at": at, "cam": sj.get("frame", {}).get("cam"), "doors": sj.get("doors", {})}; (d / "adopted.json").write_text(json.dumps(ad, indent=1))
     rep = {"location": lid, "new_location": is_new, "variant": variant, "master": str(master), "made": made, "old_kept": kept,
            "look_at": [str(p) for p in sorted((Bible(film).M / "_loc" / lid).glob("*.png"))],
            "next": [f"look at every picture under look_at (a variant is a new picture: count its doors and handles too)",
@@ -361,6 +364,139 @@ def adopt(film, room, view="front", variant="master", log=print, force=False, va
                     "rebuild the scene stills that use this plate (stills --force) and re-shoot their shots"]}
     rep["next"] = [x for x in rep["next"] if x]
     log("JSON:" + json.dumps(rep)); return rep
+
+
+# ---------------------------------------------------------------- a still straight from the blocking
+def _M(fwd):
+    """World -> camera rows (right, down, forward) of a camera with no roll that looks along fwd."""
+    f = np.array(fwd, float); f /= np.linalg.norm(f); r = np.cross(f, [0.0, 0.0, 1.0]); r /= np.linalg.norm(r); return np.stack([r, -np.cross(r, f), f])
+
+
+def _turn_plate(img, cam_plate, cam_now, W, H):
+    """The plate as a camera sees it that stands in the same place but looks elsewhere or through another lens (exact:
+    nothing moves against anything else when a camera only turns). -> (picture, share of the frame the plate covers)"""
+    K0 = np.array([[cam_plate["f"] * W, 0, W / 2], [0, cam_plate["f"] * W, H / 2], [0, 0, 1.0]]); K1 = np.array([[cam_now["f"] * W, 0, W / 2], [0, cam_now["f"] * W, H / 2], [0, 0, 1.0]])
+    Hm = K1 @ _M(cam_now["forward"]) @ _M(cam_plate["forward"]).T @ np.linalg.inv(K0)
+    return cv2.warpPerspective(img, Hm, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE), float((cv2.warpPerspective(np.full((H, W), 255, np.uint8), Hm, (W, H)) > 127).mean())
+
+
+def _plate_cam(film, room, view, lid, variant):
+    """The camera and door state an adopted plate was made with (kept at adoption; older adoptions fall back to the
+    view's current projection)."""
+    ad = scale.adopted(film); rec = ad.get(f"{lid}/{variant}") or ad.get(f"{lid}/master")
+    if rec is None:
+        raise ValueError(f"the plate of {room}/{view} ({lid}) was not made from the blockout, so its camera is unknown and nobody can be placed on it: replate and adopt it first")
+    cam = rec.get("cam")
+    if not cam or "pos" not in cam:
+        sp = _dir(film) / f"{room}__{view}.scale.json"; cam = json.loads(sp.read_text()).get("frame", {}).get("cam") if sp.exists() else None
+        if not cam or "pos" not in cam:
+            raise ValueError(f"the projection of {room}/{view} is from an older build: run `blockout {film} plate {room} {view} --dry` once (it only rewrites the numbers)")
+    return cam, rec.get("doors", {})
+
+
+def still(film, scene_id, shot_id, frame="0", variant=None, log=print):
+    """One frame of a shot's blocking as the base of a still: the room's adopted photo plate for that camera, with every
+    person laid on at the dummy's place and size. A standing person whose full-length master exists is pasted from it
+    (front or back as they stand to the camera), behind whatever furniture or door frame is in front of them; everyone
+    else, and any door that stands differently from the plate, is laid on in grey for the still's one edit to turn
+    into the real thing. Positions and heights are exact by construction.
+    frame: "0" | "last" | N. -> report {"base", "sidecar", "prompt", "refs", "chars", "people", "doors", "edit", ...}"""
+    from .scene import Scene
+    from .bible import Bible
+    sc_ = Scene(film, scene_id); sh = sc_.shot(shot_id); b = sc_.bible; bl = sh.get("blocking")
+    if not bl:
+        raise ValueError(f"{shot_id} has no \"blocking\": say who stands where in the room, in metres (docs/SCALE.md)")
+    n = int(sh["frames"]); fi = 0 if str(frame) in ("0", "first", "start") else n - 1 if str(frame) in ("last", "end") else max(0, min(n - 1, int(frame)))
+    room = bl["room"]; d = _dir(film) / "stills"; d.mkdir(exist_ok=True); name = f"{scene_id}_{shot_id}_f{fi}"; W, H = cfg.W, cfg.H
+    _run(film, {"do": "still", "blocking": bl, "frames": n, "frame": fi, "name": name, "out": str(d), "dry": True}, log)      # numbers first: which plate is this camera on
+    side = json.loads((d / f"{name}.scale.json").read_text()); cam = side["frames"]["0"]["cam"]; _, r = _plan_room(film, room); best = None
+    for vw in r.get("views", {"front": {}}):
+        lid = _loc_of(film, room, vw)
+        try: pc, pdoors = _plate_cam(film, room, vw, lid, "master")
+        except ValueError: continue
+        off = float(np.linalg.norm(np.array(pc["pos"]) - np.array(cam["pos"]))); ang = float(np.degrees(np.arccos(np.clip(np.dot(pc["forward"], cam["forward"]), -1, 1))))
+        if off < 0.06 and (best is None or ang < best[0]): best = (ang, vw, lid, pc, pdoors)
+    if best is None:
+        raise ValueError(f"at frame {fi} the camera of {shot_id} stands where no adopted plate of {room} was made (views: {list(r.get('views', {}))}). A still needs the camera on a room view: "
+                         f"use the shot's first frame, or add a view at this camera position to the plan, then plate, replate and adopt it")
+    ang, vw, lid, pc, pdoors = best; var = variant or (sc_.spec.get("location", "").partition("/")[2] or "master")
+    if not (b.M / "_loc" / lid / f"{var}.png").exists(): var = "master"
+    plate_p = b.location(lid, var); plate = cv2.resize(cv2.imread(str(plate_p)), (W, H), interpolation=cv2.INTER_AREA); cover = 1.0
+    if ang > 0.2 or abs(pc["f"] - cam["f"]) > 0.005 * pc["f"]:
+        plate, cover = _turn_plate(plate, pc, cam, W, H)
+        if cover < 0.9:
+            raise ValueError(f"the camera of {shot_id} looks {ang:.0f} degrees away from the {room}/{vw} plate: only {cover:.0%} of the frame is covered by it. Add a view for this camera to the plan")
+    _run(film, {"do": "still", "blocking": bl, "frames": n, "frame": fi, "name": name, "out": str(d), "plate_doors": pdoors}, log)
+    side = json.loads((d / f"{name}.scale.json").read_text()); sn = side["frames"]["0"]
+    grey = cv2.imread(str(d / f"{name}.grey.png")); grey = cv2.cvtColor(cv2.cvtColor(grey, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32); base = plate.astype(np.float32)
+    amb = float(cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY).mean()); mean_bgr = plate.reshape(-1, 3).mean(0)
+    def lay(mask_path):
+        if not pathlib.Path(mask_path).exists(): return None
+        m = cv2.imread(str(mask_path), 0)
+        return None if m is None else (m.astype(np.float32) / 255.0)[..., None]
+    doors = []; md = lay(d / f"{name}.mask_doors.png")
+    if md is not None and float(md.mean()) > 0.0005:
+        base[:] = base * (1 - md) + grey * md; _, rr = _plan_room(film, room)
+        for o in rr.get("openings", []):
+            now = [v for k, v in side["doors"].items() if k.endswith("/" + o["id"])]
+            if o.get("kind", "door") == "door" and now and abs(now[0] - float(pdoors.get(f"{room}/{o['id']}", 0.0))) > 1.0:
+                doors.append({"id": o["id"], "open_deg": now[0], "look": o.get("look") or "a door"})
+    people = []; refs = []; chars = {}
+    for c, pp in sorted(sn["people"].items(), key=lambda kv: -kv[1].get("feet_dist_m", kv[1]["dist_m"])):      # far ones first, so nearer people cover them
+        m = lay(d / f"{name}.mask_{c}.png")
+        if not pp["in_front"] or m is None or float((m > 0.5).sum()) < 60:
+            people.append({"char": c, "mode": "not in view"}); continue
+        cos = sc_.cast.get(c) if isinstance(sc_.cast.get(c), str) else None; posture = pp.get("posture", "standing"); toward = pp.get("toward_deg", 0.0)
+        cut = None
+        if posture == "standing" and cos and (toward < 50 or toward > 130): cut = b.body(c, cos, back=toward > 130)
+        x0 = y0 = x1 = y1 = None
+        if cut is not None:      # the locked full-length master, scaled to the dummy's height, feet on the dummy's feet
+            fg = cv2.imread(str(cut), cv2.IMREAD_UNCHANGED); ys, xs = np.where(fg[..., 3] > 40); fg = fg[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            th = max(8, int(round((pp["feet_y"] - pp["top_y"]) * H))); k = th / fg.shape[0]; fg = cv2.resize(fg, (max(2, int(round(fg.shape[1] * k))), th), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LANCZOS4)
+            left = int(round(pp["feet"][0] * W - fg.shape[1] / 2)); top = int(round(pp["feet_y"] * H)) - th
+            X0, Y0, X1, Y1 = max(0, left), max(0, top), min(W, left + fg.shape[1]), min(H, top + th)
+            if X1 > X0 and Y1 > Y0:
+                sub = fg[Y0 - top:Y1 - top, X0 - left:X1 - left].astype(np.float32); al = sub[..., 3:4] / 255.0
+                occ = lay(d / f"{name}.occ_{c}.png")
+                if occ is not None: al = al * (1 - occ[Y0:Y1, X0:X1])      # the bed, the door frame, the sofa stay in front
+                lum = float((cv2.cvtColor(sub[..., :3].astype(np.uint8), cv2.COLOR_BGR2GRAY) * al[..., 0]).sum() / max(1.0, float(al.sum())))
+                gain = float(np.clip(amb / max(20.0, lum) * 1.1, 0.12, 1.15)); rgb = sub[..., :3] * gain; rgb = rgb * 0.75 + rgb * (mean_bgr / (mean_bgr.mean() + 1e-6)) * 0.25      # roughly into the room's light; the edit finishes it
+                base[Y0:Y1, X0:X1] = base[Y0:Y1, X0:X1] * (1 - al) + np.clip(rgb, 0, 255) * al; x0, y0, x1, y1 = X0, Y0, X1, Y1
+        mode = ("master front" if toward < 50 else "master back") if x0 is not None else "grey dummy"
+        if x0 is None:
+            base[:] = base * (1 - m) + grey * m; ys, xs = np.where(m[..., 0] > 0.5); x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+            ref = (b.M / c / f"body_{cos}{'_back' if toward > 130 else ''}.png") if cos else None
+            if ref is None or not ref.exists(): ref = (b.M / c / f"costume_{cos}.png") if cos and (b.M / c / f"costume_{cos}.png").exists() else b.seed(c)
+            refs.append(ref)
+        people.append({"char": c, "mode": mode, "posture": posture, "toward_deg": toward, "costume": cos, "eye": pp["eye"], "eye_distance_px": pp["ipd_px"], "box": [x0, y0, x1, y1], "dist_m": pp["dist_m"],
+                       "ref": len(refs) + 1 if mode == "grey dummy" else None})
+        big = pp["ipd_px"] >= 20; front = toward < 70 and posture != "lying"
+        chars[c] = {"face": bool(big and front), "posture": posture, **({} if big and front else {"why": "lying down" if posture == "lying" else "turned away from the camera" if not front else f"too small in this frame (about {pp['ipd_px']:.0f} px between the eyes)"})}
+        if pp.get("lies"):      # a lying body: where its head end is in the picture
+            dx = (pp["lies"]["head"][0] - pp["lies"]["feet"][0]) * W; dy = (pp["lies"]["head"][1] - pp["lies"]["feet"][1]) * H
+            people[-1]["head_side"] = ("left" if dx < 0 else "right") if abs(dx) > abs(dy) else ("far" if dy < 0 else "near")
+    out = d / f"{name}.base.png"; cv2.imwrite(str(out), np.clip(base, 0, 255).astype(np.uint8))
+    # the one edit: what each grey thing is, and that everything else stays
+    seen = sorted([q for q in people if q["mode"] != "not in view"], key=lambda q: q["box"][0]); parts = []; POSE = {"standing": "standing", "sitting": "sitting on the edge with the feet down", "sitting_up": "sitting up with the legs stretched out", "lying": "lying flat on the back"}
+    def turned(t): return "facing the camera" if t < 35 else "turned three-quarters toward the camera" if t < 70 else "seen from the side" if t < 110 else "turned three-quarters away from the camera" if t < 145 else "seen from behind, back to the camera"
+    dummies = [q for q in seen if q["mode"] == "grey dummy"]; pasted = [q for q in seen if q["mode"] != "grey dummy"]
+    if dummies:
+        parts.append(f"The picture is a real room with {len(dummies)} grey mannequin{'s' if len(dummies) != 1 else ''} in it. Replace each grey mannequin with the real person described, exactly where the mannequin is, exactly as large, in the same pose, turned the same way, feet and body touching the same things. From left to right:")
+        for k, q in enumerate(dummies):
+            ch = b.chars[q["char"]]; cs = (ch.get("costumes", {}).get(q["costume"], {}) if q["costume"] else {}); wear = ", ".join(x for x in (cs.get("desc"), cs.get("legs")) if x)
+            how = ("lying flat on the back, " + {"far": "head away from the camera and feet toward it", "near": "head toward the camera and feet away from it", "left": "head at the left, feet at the right", "right": "head at the right, feet at the left"}[q.get("head_side", "far")]) if q["posture"] == "lying" else f"{POSE.get(q['posture'], q['posture'])}, {turned(q['toward_deg'])}"
+            parts.append(f"mannequin {k + 1} is {ch['who']} ({ch.get('look', '')}), {how}" + (f", wearing {wear}" if wear else "") + f"; this is the person in picture {q['ref']}.")
+        parts.append("No grey mannequin part may remain.")
+    if pasted:
+        parts.append(f"{'The other ' if dummies else 'The '}{len(pasted)} {'person is' if len(pasted) == 1 else 'people are'} already in place and at the right size: keep {'them' if len(pasted) != 1 else 'that person'} exactly where they are, the same size, the same face, the same clothes; "
+                     "only make them belong in the room: the room's light and colour on them, a soft contact shadow at the feet, no cut-out edge.")
+    for q in doors:
+        parts.append(f"The grey door is {q['look']}, standing open by about {abs(q['open_deg']):.0f} degrees exactly as the grey shape shows; through the doorway only a dark corridor is seen." if abs(q["open_deg"]) > 1 else f"The grey door is {q['look']}, closed.")
+    parts.append("Change nothing else: the room, the furniture, the doors and the camera stay exactly as they are; add no other person and no other object.")
+    rep = {"name": name, "scene": scene_id, "shot": shot_id, "frame": fi, "room": room, "view": vw, "plate": str(plate_p), "plate_turned_deg": round(ang, 2), "plate_cover": round(cover, 3), "base": str(out),
+           "sidecar": str(d / f"{name}.scale.json"), "people": people, "doors": doors, "chars": chars, "refs": [str(x) for x in refs], "edit": bool(dummies or pasted or doors),
+           "prompt": " ".join(parts) if (dummies or pasted or doors) else "", "next": "put a still with recipe \"blocking\" on the scene (\"shot\", \"frame\"), build it, and use it as the shot's still or end_still"}
+    (d / f"{name}.still.json").write_text(json.dumps(rep, indent=1)); log("JSON:" + json.dumps(rep)); return rep
 
 
 def status(film):
@@ -380,12 +516,13 @@ if __name__ == "__main__":
     if len(a) < 2:
         print(__doc__); sys.exit(2)
     opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
-    pos = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in ("--variant", "--tries", "--frames", "--open", "--look", "--style-from", "--seed", "--attempt")]
+    pos = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in ("--variant", "--tries", "--frames", "--open", "--look", "--style-from", "--seed", "--attempt", "--frame")]
     try:
         if a[1] == "build": r = build(a[0]); sys.exit(0 if r["ok"] else 1)
         elif a[1] == "plate": plate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", "--dry" in a, doors={k: float(v) for k, v in (x.split("=") for x in opt("--open", "").split(",") if "=" in x)})
         elif a[1] == "shot": shot(a[0], pos[0], pos[1], "--dry" in a)
         elif a[1] == "layout": layout(a[0], pos[0], pos[1], opt("--frames", 121), "--dry" in a)
+        elif a[1] == "still": still(a[0], pos[0], pos[1], opt("--frame", "0"), opt("--variant"))
         elif a[1] == "replate": replate(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), int(opt("--tries", 2)), look=opt("--look", "text"), style_from=opt("--style-from"), seed=opt("--seed"))
         elif a[1] == "adopt": adopt(a[0], pos[0], pos[1] if len(pos) > 1 else "front", opt("--variant", "master"), force="--force" in a, variants="--no-variants" not in a, attempt=opt("--attempt"))
         elif a[1] == "status": print("JSON:" + json.dumps(status(a[0])))
