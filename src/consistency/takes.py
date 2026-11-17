@@ -14,6 +14,7 @@ from .scene import Scene
 from .shotqc import qc_take
 from . import stills as stills_mod
 from . import layout
+from . import finish as finish_mod
 
 
 SOFT = ("checked by eye", "clothing colours change", "possible extra hand in 1/")      # properties of the shot (or a one-frame blip), not worth another take
@@ -131,6 +132,12 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         rec = {"id": sid, "status": "accepted", "take": best["clip"], "sha": sha(take), "qc": best, "takes": slim, "rejected": sorted(rejected)}
         unflag(scene, sid)
         log(f"[take] {sid}: ACCEPTED {best['clip']} (flags for review: {best['flags']})")
+        if finish_mod.steps_for(scene, shot):      # the realism pass runs only on the approved take, and is scored on its own
+            fin = finish_mod.run(scene, shot, take, log=log)
+            if fin:
+                rec["finished"] = fin
+                if fin.get("ok"):
+                    link.unlink(missing_ok=True); link.symlink_to(fin["clip"])
     else:
         rec = {"id": sid, "status": "blocked", "why": f"no take passed QC in {len(results)} takes", "takes": slim, "rejected": sorted(rejected)}
         flag(scene, sid, rec["why"], slim)

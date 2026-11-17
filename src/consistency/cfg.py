@@ -25,6 +25,7 @@ INSIGHT_ROOT = str(AVATAR / "latentsync-mlx/checkpoints/auxiliary")
 WHISPER = str(AVATAR / "models/whisper-turbo")
 LTX_RUNNER = LTX / "ltx-2-mlx-xoc"
 LTX_PACK = LTX / "pack"
+FACEFIX = _p("ULTRON_FACEFIX", HOME / "jstest/work/facefix/models")     # face swap / check ONNX models (consistency.facefix)
 MLX_API = os.environ.get("ULTRON_MLX_API", "http://127.0.0.1:11234")
 EDIT_MODEL = "ddalcu/Mage-Flow-Edit-Turbo-MLX-Serve-8bit"
 T2I_MODEL = "ddalcu/Qwen-Image-2.1-MLX-Serve-8bit"
@@ -64,6 +65,7 @@ T = {
     "lunge_growth": 1.3,     # scare with an end frame: the face must end at least this much larger than it started
     # chained joins: B's first frames against A's last frames (ratios; 1.0 = identical), and the finished-file join check
     "handoff_sharp": (0.84, 1.18), "handoff_luma": (0.85, 1.18), "handoff_chroma": 1.5,      # brightness: sanity only, the edit levels it
+    "finish_id_drop": 0.05, "drift_pos": 0.02, "drift_size": (0.9, 1.1), "drift_shape": 0.035, "drift_mouth": 0.5, "drift_lost": 0.1,      # finished clip against its own take
     "layout_match": 0.35, "layout_match_flag": 0.55,      # a take with a layout clip must follow its movement
     "join_ratio": 2.0, "join_sharp": 0.08, "join_luma": 0.03, "join_chroma": 0.8, "join_sound_db": 6.0,
 }

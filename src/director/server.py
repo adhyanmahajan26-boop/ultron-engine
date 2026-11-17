@@ -110,6 +110,7 @@ def guide() -> dict:
             "Joins: continuous (chained) and character cuts are fine; same person + same framing = jump cut; a change of state with nothing in between = skipped action; never cut during physical contact.",
             "For a long unbroken shot chain takes: each shot's still is frame:<previous shot>:last. Each take is at most 10 s (241 frames). The runner tunes each start frame so detail carries across, the edit levels brightness and eases a jerky start in; after assemble run watch_final.",
             "Exact movement or camera: put a grey layout clip on the shot (\"control\"). A Blender blockout gives the true room and camera path; footage with control_from 'footage' copies a performance onto another character. QC checks the take follows it.",
+            "Realism and weak faces: approve the take first, then finish it (finish_takes: facefix, or refine + facefix). The finish is scored on its own against the unfinished take; never lower the identity bar to let a finished clip through.",
             "Places: a house is a set with rooms (SET/ROOM), exits and items (bible/sets.json). Shoot a room only from its locked views; watch_room tells you whether a frame is that room and what is out of place.",
             "One heavy job at a time is enforced for you. Launch long runs through these tools (they run in the background).",
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
@@ -132,6 +133,7 @@ def guide() -> dict:
             "film language": ["cinema_options", "cinema_brief", "angle_reshoot"],
             "creator": ["beat_reel", "add_captions", "thumbnail", "carousel", "ad_variations", "dub_transcribe", "dub_render", "enhance", "restyle", "motion_transfer"],
             "sets": ["watch_set", "watch_room", "add_room_view"],
+            "finish": ["finish_takes", "finish_check"],
         },
         "also_available": "The content-studio MCP has the raw generators (generate_image, edit_image, generate_video, generate_music, generate_speech, lipsync, transcribe) and the Studio web UI runs on port 8790.",
     }
@@ -446,6 +448,31 @@ def motion_transfer(driver: str, out: str, action: str, film: str = "", char: st
     args = ["-m", "creator.motion", str(Path(driver).expanduser()), str(Path(out).expanduser()), "--action", action, "--gap", str(gap), "--seconds", str(seconds), "--background", background, "--audio", audio]
     args += (["--film", _film(film), "--char", char] if film and char else ["--face", str(Path(face).expanduser())])
     return _job("motion", args, out)
+
+
+# ── finish: realism and identity on an approved take ─────────────────────────
+@mcp.tool()
+def finish_takes(film: str, scene: str, shots: list[str], steps: str = "facefix", mode: str = "redraw", prompt: str = "look", pin: bool = False,
+                 model: str = "hyperswap", detail: float = 0.5, variant: str = "", redo: bool = False) -> dict:
+    """Finish ACCEPTED takes: steps "facefix" (master identity swapped back onto the faces, CPU) and / or "refine,facefix"
+    (Refine Details pass for real skin, then the swap; the refine is a GPU render). With `variant` the result is written
+    beside the take for comparison and the shot is not changed; without it the finished clip becomes the shot if it passes
+    its checks (identity vs master and a second scorer, and drift against the unfinished take: position, size, shape,
+    mouth). mode redraw|single, prompt look|story: read skills/studio-finish/SKILL.md first. Background job; each shot's
+    result is a JSON line in the job log."""
+    args = ["-m", "consistency.finish", _film(film), scene, *shots, "--steps", steps, "--mode", mode, "--prompt", prompt, "--model", model, "--detail", str(detail)]
+    if pin: args.append("--pin")
+    if variant: args += ["--variant", variant]
+    if redo: args.append("--redo")
+    return _job("finish", args, f"{scene} {' '.join(shots)} {steps}" + (f" [{variant}]" if variant else ""))
+
+
+@mcp.tool()
+def finish_check(film: str, unfinished: str, finished: str, characters: str) -> dict:
+    """Compare a finished clip with its unfinished take: per character the face position, size, shape and mouth-movement
+    match, the fine detail inside the face before and after, and identity on a second, independent face network.
+    characters: comma-separated bible ids, e.g. "NAINA,KABIR"."""
+    return _run(["-m", "consistency.finish", "check", str(Path(unfinished).expanduser()), str(Path(finished).expanduser()), _film(film), characters], timeout=600)
 
 
 # ── sets: the house ──────────────────────────────────────────────────────────

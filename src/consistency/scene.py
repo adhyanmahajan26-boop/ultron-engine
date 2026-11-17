@@ -97,4 +97,9 @@ class Scene:
         p = self.D / "clips" / r["take"]
         if not p.exists() or sha(p) != r["sha"]:
             return None, dict(r, status="stale", why="take file changed after QC")
+        fin = r.get("finished")      # a finished clip that passed its checks IS the shot: review, edit and chained shots read it
+        if fin and fin.get("ok") and fin.get("clip"):
+            fp = self.D / "clips" / fin["clip"]
+            if fp.exists() and sha(fp) == fin["sha"]:
+                return fp, dict(r, take=fin["clip"], sha=fin["sha"], raw_take=r["take"], raw_sha=r["sha"])
         return p, r
