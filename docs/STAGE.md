@@ -182,7 +182,12 @@ crept it re-imagined its edges: a framed picture grew on a wall, a glass appeare
 the room did not stay the room. So a take on a staged still with held people is held before it is judged:
 
 1. every frame is matched to the start still (background features; people drop out as outliers) and warped back, so
-   the camera stands still; the thin border this uncovers is filled from the still;
+   the camera stands still. The border this uncovers is filled from the room with nobody in it. Where a person is
+   actually cut off by that border (their own pixels reach it on three frames or more: hands or a kurta at the bottom
+   edge of a knees-up shot), nothing can be filled in under them, so the whole take is framed a little tighter
+   instead, by one fixed amount, until nobody stands in an uncovered border (`hold.view` in the record; the first
+   turn shot needed x1.07). Over x1.12 the take fails. The checks read that view, so sizes, places and the camera are
+   judged against the still as the tighter framing shows it;
 2. away from the people, wherever a frame clearly differs from **the room with nobody in it** (`stills/<NAME>.room.png`,
    kept when the still is staged), the room's pixels are used. Never the still's: the still has the people where they
    started, and in the first closer take the mother's head stayed behind as she leaned forward. People now, the
@@ -194,6 +199,10 @@ Where the take agrees with the still its own pixels stay: it still looks like vi
 `camera` (where the camera is after: it must be within 3 percent in size and 2 percent of the width of the still, or
 the take fails). A take that needs more than 28 percent of its room put back has wandered too far and fails (the wide proof take needed 16).
 `"camera": "free"` on the shot switches all of this off (a push-in you asked for).
+
+Prompt for such a take: say what stays as well as what moves, and never name a thing you only want to hear. "A wall
+clock ticking" in the sound line put a wall clock on the wall behind her; "the wall behind her stays bare and dark"
+and "deep night silence" did not.
 
 What it does not do: something the model grows right beside a person (within about 20 px) stays, because that strip is
 the person's. In the wide proof take a pale shape grows at the door's edge next to the boy's sleeve in the last second.
