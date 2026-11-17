@@ -15,8 +15,9 @@ Order of work (decided with Addy, 17 Nov 2026):
   3. score the finished clip SEPARATELY from the approval:
        identity   the same master check as the take, and it may not fall more than `finish_id_drop` below the take
        second     an independent face network (glintr100), so the swapper is not graded by the network it was built on
-       drift      finished against unfinished, frame by frame: same place, same size, same face shape, same mouth
-                  movement, no face lost. Skin texture hardly moves these numbers; a re-drawn face or broken lip-sync does.
+       drift      finished against unfinished, frame by frame: same place, same size, same face shape, no face lost,
+                  and the same mouth movement for whoever SPEAKS in the shot (for silent characters a changed mouth is
+                  a note for the eye, not a failure). Skin texture hardly moves these numbers; a re-drawn face or broken lip-sync does.
        detail     fine detail inside the face before and after (reported; softer than the take is flagged)
      A finished clip that fails is kept on disk but never used: the approved take stays the shot.
 The finished clip, when it passes, IS the shot from then on: the review, the edit and any shot chained to it read it
@@ -26,7 +27,7 @@ In a scene file (shot, or scene-wide):  "finish": ["refine", "facefix"],
   optional "finish_opts": {"mode": "redraw", "prompt": "look", "pin": false, "strength": 1.0, "model": "hyperswap", "detail": 0.5}
 
 usage: python -m consistency.finish <film> <SCENE> [SHOT ...] [--steps refine,facefix] [--mode redraw|single] [--prompt look|story]
-                                    [--pin] [--strength 1.0] [--model hyperswap|inswapper] [--detail 0.5] [--redo]
+                                    [--pin] [--strength 1.0] [--model hyperswap|inswapper] [--detail 0.5] [--detail-scale 40] [--redo]
                                     [--variant NAME]      A/B test: writes <take>_fin_<NAME>.mp4 and prints the report,
                                                           the shot's record is NOT changed
        python -m consistency.finish check <unfinished.mp4> <finished.mp4> <film> CHAR[,CHAR]
@@ -42,7 +43,7 @@ from .heavy import heavy
 
 REFINE_LORA = cfg.LTX / "extra25" / "ltx-2.5-22b-ic-lora-refine-details-1.0.safetensors"
 LOOK = "sharp photographic detail, crisp natural texture, fine surface detail, clean edges, natural film grain, high resolution footage"
-DEFAULTS = {"mode": "redraw", "prompt": "look", "pin": False, "strength": 1.0, "model": "hyperswap", "detail": 0.5}
+DEFAULTS = {"mode": "redraw", "prompt": "look", "pin": False, "strength": 1.0, "model": "hyperswap", "detail": 0.5, "detail_scale": 40.0}
 
 
 def steps_for(scene, shot):
@@ -61,6 +62,16 @@ def _frames(p):
         if not ok: break
         out.append(f)
     cap.release(); return out
+
+
+def speakers(shot, chars):
+    """Characters whose lips must stay in sync: the shot's speaker when it has a spoken line (a speaker id may carry a
+    suffix, e.g. MEERA_POSSESSED); every character when a line has no speaker named; nobody when nothing is said."""
+    if not shot.get("line"):
+        return set()
+    sp = shot.get("speaker") or ""; sp = [sp] if isinstance(sp, str) else list(sp)
+    hit = {c for c in chars for x in sp if x and (x == c or x.startswith(c + "_") or c.startswith(x))}
+    return hit or set(chars)
 
 
 def _chained(scene, shot):
@@ -100,7 +111,7 @@ def facefix(scene, shot, clip, out, o, log=print):
     if not (cfg.FACEFIX / ff.MODELS[o["model"]][0]).exists():
         raise ValueError(f"face model {ff.MODELS[o['model']][0]} is not in {cfg.FACEFIX}")
     chars = [c for c, v in scene.shot_chars(shot).items() if v.get("face", True)]
-    ff.fix_clip(clip, out, scene.bible.gallery(), chars, o["model"], float(o["detail"]), log)
+    ff.fix_clip(clip, out, scene.bible.gallery(), chars, o["model"], float(o["detail"]), log, detail_scale=float(o.get("detail_scale", 40.0)))
     return out
 
 
@@ -185,6 +196,7 @@ def check(scene, shot, raw, fin, steps=()):
             probs.append(f"{c}: identity fell from {a:.2f} to {b:.2f} against the master (allowed drop {T['finish_id_drop']})")
         if a is not None and b is None:
             probs.append(f"{c}: face no longer measurable in the finished clip")
+    talkers = speakers(shot, chars)
     fr, ff_ = _frames(raw), _frames(fin)
     if abs(len(fr) - len(ff_)) > 1: probs.append(f"finished clip has {len(ff_)} frames, the take has {len(fr)}")
     dr = drift(fr, ff_, g, chars)
@@ -194,7 +206,9 @@ def check(scene, shot, raw, fin, steps=()):
         if d["pos_p90"] is not None and d["pos_p90"] > T["drift_pos"]: probs.append(f"{c}: face moved {d['pos_p90'] * 100:.1f}% of the frame width from where the take has it (allowed {T['drift_pos'] * 100:.0f}%)")
         if d["size"] is not None and not T["drift_size"][0] <= d["size"] <= T["drift_size"][1]: probs.append(f"{c}: face size x{d['size']:.2f} of the take")
         if d["shape_p90"] is not None and d["shape_p90"] > T["drift_shape"]: probs.append(f"{c}: face shape or expression changed (landmarks off by {d['shape_p90']:.3f}, allowed {T['drift_shape']})")
-        if d["mouth"] is not None and d["mouth"] < T["drift_mouth"]: probs.append(f"{c}: mouth movement no longer follows the take (match {d['mouth']:.2f} < {T['drift_mouth']}): lip-sync at risk")
+        if d["mouth"] is not None and d["mouth"] < T["drift_mouth"]:
+            if c in talkers: probs.append(f"{c}: mouth movement no longer follows the take (match {d['mouth']:.2f} < {T['drift_mouth']}): lip-sync at risk")
+            else: notes.append(f"{c} (not speaking in this shot): mouth moves differently from the take (match {d['mouth']:.2f}): look at the expression")
     det = {"take": face_detail(fr, g, chars), "finished": face_detail(ff_, g, chars)}
     for c in chars:
         a, b = det["take"].get(c), det["finished"].get(c)
@@ -271,11 +285,12 @@ if __name__ == "__main__":
         rep = {"drift": drift(raw, fin, b.gallery(), chars), "face_detail": {"take": face_detail(raw, b.gallery(), chars), "finished": face_detail(fin, b.gallery(), chars)},
                "second_scorer": second_scores(b, [a[1], a[2]], chars)}
         print("JSON:" + json.dumps(rep, ensure_ascii=False)); sys.exit(0)
-    sc = Scene(a[0], a[1]); flags = {"--steps", "--mode", "--prompt", "--strength", "--model", "--detail", "--variant"}
+    sc = Scene(a[0], a[1]); flags = {"--steps", "--mode", "--prompt", "--strength", "--model", "--detail", "--detail-scale", "--variant"}
     shots = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] not in flags] or [s["id"] for s in sc.shots if steps_for(sc, s)]
     over = {k: v for k, v in {"mode": opt("--mode"), "prompt": opt("--prompt"), "model": opt("--model")}.items() if v}
     if opt("--strength"): over["strength"] = float(opt("--strength"))
     if opt("--detail") is not None: over["detail"] = float(opt("--detail"))
+    if opt("--detail-scale") is not None: over["detail_scale"] = float(opt("--detail-scale"))
     if "--pin" in a: over["pin"] = True
     steps = opt("--steps").split(",") if opt("--steps") else None; bad = 0
     for sid in shots:

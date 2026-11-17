@@ -32,20 +32,28 @@ each take right after it is accepted. MCP: `finish_takes`, `finish_check`.
 width, size 0.9-1.1, landmark shape within 0.035); the mouth still moves with the take (0.5 or more); no face lost.
 `notes` are for the eye, e.g. "the finished face is softer than the take". Look at the clip before trusting a pass.
 
-## What is known (17 Nov 2026, Flat 1104 shot E03, two parents in a dark doorway)
-| Finish | Naina / Kabir vs master | Face detail N / K | Moves like the take | Cost |
+## What is known (17 Nov 2026, Flat 1104 shot E03: two parents in a dark doorway, Kabir speaks, Naina is silent)
+Face match against the master (20th percentile), fine detail inside the face, same take, same seed.
+| Finish | Naina / Kabir | Face detail N / K | Cost | Notes |
 |---|---|---|---|---|
 | none (the take) | 0.43 / 0.58 | 17 / 35 | - | - |
-| facefix, detail 0.5 | 0.63 / 0.60 | 14 / 22 | yes (mouth 0.97-0.99) | 36 s CPU + 33 s checks |
-| refine redraw, story prompt | 0.21 / 0.27 | 33 / 37 | mostly (mouth 0.59) | 2.6 min GPU; fails: other people |
-| refine redraw (story) + facefix 0.5 | 0.64 / 0.74 | 21 / 20 | mostly | 2.6 min GPU + 35 s CPU |
-| refine single + first frame pinned | 0.43 / 0.55 | 19 / 36 | yes | 7-9 min GPU; adds almost nothing |
-Untested: refine with the rendering-only ("look") prompt, which is what the add-on's card asks for; facefix at detail
-0.8-1.0 on top of a refine; close-ups.
+| facefix, detail 0 | 0.67 / 0.61 | 16 / 23 | 38 s CPU | strongest identity, smoothest skin |
+| facefix, detail 0.5 | 0.62 / 0.60 | 16 / 28 | 39 s CPU | |
+| facefix, detail 1.0 | 0.56 / 0.59 | 17 / 33 | 39 s CPU | keeps the take's skin; movement and lip-sync unchanged |
+| facefix, detail 1.0, detail_scale 25 | 0.51 / 0.58 | 17 / 34 | 40 s CPU | coarser folds return, less identity |
+| refine redraw, story prompt (no swap) | 0.21 / 0.27 | 33 / 37 | 2.6 min GPU | fails: other, older people |
+| refine redraw (look) + facefix | 0.67 / 0.78 at detail 0.5, 0.59 / 0.70 at 0.8 | measured before the detail fix | 2.5 min GPU + 40 s | Naina's held breath becomes a gasp (her mouth match 0.31-0.35) |
+| refine redraw (story) + facefix 0.8 | 0.55 / 0.64 | measured before the detail fix | same | same gasp |
+| refine single + first frame pinned | 0.43 / 0.55 | 19 / 36 | 7-9 min GPU | adds almost nothing |
+The facefix rows are after the detail fix of 17 Nov (commit after bd128ab): before it `--detail` had no measurable effect.
+Refine + facefix needs re-measuring with the fixed detail setting; close-ups are untested.
 
 ## Rules
-- The swap softens skin. `--detail` lays the clip's own fine detail back over the face: higher keeps more skin and less
-  of the master's identity. Test 0.5, 0.8, 1.0.
+- The swap softens skin. `--detail` (0..1) lays the clip's own fine detail back over the swapped face, in the frame, for
+  everything finer than face width / `--detail-scale` (default 40). More detail = more of the take's skin and a little
+  less of the master's identity. Start at 1.0 for a take, try 0.5-0.8 after a refine.
+- The mouth check fails a finish only for the character who SPEAKS in the shot (lip-sync). For silent characters a
+  changed mouth is a note: look at the expression and let the person judge it.
 - `refine` in `redraw` mode re-draws faces: it must be followed by `facefix`, and it is refused on a chained shot
   (the join would break). On chained shots use `facefix` alone or `--mode single`.
 - Finish a shot BEFORE rendering shots that are chained to it: they start on the finished frame.

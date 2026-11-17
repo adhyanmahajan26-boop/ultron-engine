@@ -7,7 +7,7 @@ optionally lay the clip's own fine detail (high frequencies) back over the swapp
 
 CPU / CoreML only; no GPU and no diffusion. Models live in cfg.FACEFIX (FaceFusion's public ONNX exports).
 
-usage: python -m consistency.facefix <in.mp4> <out.mp4> <FILM_DIR> CHAR[,CHAR] [--model hyperswap|inswapper] [--detail 0..1]
+usage: python -m consistency.facefix <in.mp4> <out.mp4> <FILM_DIR> CHAR[,CHAR] [--model hyperswap|inswapper] [--detail 0..1] [--detail-scale 40]
 """
 import json, pathlib, subprocess, sys, time
 import numpy as np, cv2, onnxruntime as ort
@@ -62,19 +62,29 @@ def _detail(swapped, orig, mask, amount, sigma):
     return swapped + amount * (lo + hi - swapped) * mask[..., None]
 
 
-def fix_frame(frame, got, srcs, model, detail):
-    out = frame.astype(np.float32); H, W = frame.shape[:2]
+def fix_frame(frame, got, srcs, model, detail, detail_scale=40.0):
+    """Swap every matched face, then lay the clip's OWN fine detail back over it.
+
+    The detail is carried in frame space, after the paste: inside the face mask the result keeps the swap's coarse
+    structure (who it is) and takes everything finer than face_width / detail_scale from the original frame (skin, pores,
+    fine folds, grain), times `detail`. Doing this in the swapper's 256 px crop, as before, resampled the detail twice and
+    lost it: the setting had no measurable effect. A smaller detail_scale (25) brings back coarser folds too, and with
+    them some of the unswapped face."""
+    orig = frame.astype(np.float32); out = orig.copy(); H, W = frame.shape[:2]
     for cid, f in got.items():
         if f is None or cid not in srcs:
             continue
         y, crop, mask, M = _swap(frame, f["kps"], srcs[cid], model)
-        size = y.shape[0]
-        if detail > 0:
-            y = _detail(y, crop, mask, detail, size / 64.0)
         Mi = cv2.invertAffineTransform(M)
         yb = cv2.warpAffine(y, Mi, (W, H), borderMode=cv2.BORDER_REPLICATE)
         mb = cv2.warpAffine(mask, Mi, (W, H))[..., None]
         out = out * (1 - mb) + yb * mb
+        if detail > 0:
+            x0, y0, x1, y1 = f["box"]; fw = max(8.0, x1 - x0); pad = 0.35 * fw
+            a, b, c, d = int(max(0, x0 - pad)), int(max(0, y0 - pad)), int(min(W, x1 + pad)), int(min(H, y1 + pad))
+            sig = max(1.0, fw / float(detail_scale)); o, pz = orig[b:d, a:c], out[b:d, a:c]
+            hp_o = o - cv2.GaussianBlur(o, (0, 0), sig); hp_p = pz - cv2.GaussianBlur(pz, (0, 0), sig)
+            out[b:d, a:c] = pz + float(detail) * mb[b:d, a:c] * (hp_o - hp_p)
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
@@ -108,7 +118,7 @@ def track_assign(dets, gallery, chars, prev):
     return got
 
 
-def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print):
+def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0):
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     srcs = {c: source_vec(gallery, c, model) for c in chars if c in gallery.mean}
@@ -122,11 +132,11 @@ def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print)
             break
         got = track_assign(detect_kps(fr), gallery, chars, prev); prev = {c: v for c, v in got.items() if v is not None} or prev
         hit += sum(v is not None for v in got.values()); n += 1
-        ff.stdin.write(fix_frame(fr, got, srcs, model, detail).tobytes())
+        ff.stdin.write(fix_frame(fr, got, srcs, model, detail, detail_scale).tobytes())
     cap.release(); ff.stdin.close(); ff.wait()
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(dst)], check=True)      # no -shortest: the take's sound is a few frames shorter than its picture and would trim it
     tmp.unlink()
-    rep = {"frames": n, "faces_fixed": hit, "seconds": round(time.time() - t, 1), "model": model, "detail": detail}
+    rep = {"frames": n, "faces_fixed": hit, "seconds": round(time.time() - t, 1), "model": model, "detail": detail, "detail_scale": detail_scale}
     log(f"facefix {pathlib.Path(dst).name}: {rep}"); return rep
 
 
@@ -172,4 +182,5 @@ if __name__ == "__main__":
     b = Bible(pathlib.Path(a[2]))
     model = a[a.index("--model") + 1] if "--model" in a else "hyperswap"
     detail = float(a[a.index("--detail") + 1]) if "--detail" in a else 0.0
-    print(json.dumps(fix_clip(a[0], a[1], b.gallery(), a[3].split(","), model, detail)))
+    scale = float(a[a.index("--detail-scale") + 1]) if "--detail-scale" in a else 40.0
+    print(json.dumps(fix_clip(a[0], a[1], b.gallery(), a[3].split(","), model, detail, detail_scale=scale)))

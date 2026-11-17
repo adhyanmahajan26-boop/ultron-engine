@@ -14,7 +14,8 @@ Steps
   take's first frame pinned (keeps faces, adds little). `prompt: look` uses only rendering words, as the add-on's card
   requires; `prompt: story` adds the shot prompt (the 17 Nov test). The take's own sound is put back.
 - `facefix`: every face is matched to the shot's characters (tracked from frame to frame), aligned, and replaced by the
-  character's master identity (`model: hyperswap | inswapper`); `detail` 0..1 lays the clip's own fine detail back.
+  character's master identity (`model: hyperswap | inswapper`); `detail` 0..1 lays the clip's own fine detail back
+  (in frame space, everything finer than face width / `detail_scale`, default 40).
   CPU / CoreML, about 35 s for 97 frames.
 
 Checks (`finish.check`), all against the UNFINISHED take as well as the master
@@ -26,7 +27,7 @@ Checks (`finish.check`), all against the UNFINISHED take as well as the master
 | position | face centre within 2% of the frame width (90th percentile) | `drift_pos` |
 | size | face width 0.9-1.1 of the take | `drift_size` |
 | shape | five landmarks, normalised to the face box, within 0.035 | `drift_shape` |
-| mouth | mouth-patch movement correlates 0.5+ with the take (only judged when the mouth moves) | `drift_mouth` |
+| mouth | for the shot's speaker: mouth-patch movement correlates 0.5+ with the take (lip-sync). For silent characters a mismatch is a note, not a failure | `drift_mouth` |
 | lost | face found in 90%+ of the frames where the take has it | `drift_lost` |
 | detail | reported; softer than the take is a note for the eye | - |
 
