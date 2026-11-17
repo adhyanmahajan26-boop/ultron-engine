@@ -97,3 +97,17 @@ Put `"control": "<grey clip>"` on a shot and the take follows that clip's camera
 start still sets the look. Use a Blender blockout for true room geometry and camera paths; use footage with
 `"control_from": "footage"` to copy a performance onto another character. The start still must be a checked scene still
 showing the blockout's first-frame view. QC adds a layout check (movement match, fail under 0.35).
+
+## Presence and sound (17 Nov 2026)
+A take can pass identity and still be wrong: a person twice, a grey mannequin left in, a head that pops in, a look
+change after frame 0, clipped or missing sound. Read `docs/PRESENCE_AND_SOUND.md`. These now fail the take or still
+on their own; do not work round them. The usual causes and fixes:
+- "N people ... but the shot has M": the shot pins one person with too many pictures (start + middle + end). Keep the
+  start and one more; give the path to the layout clip.
+- "the grey mannequin was not painted": rebuild the still (another attempt); never `paste_only` a still that has a
+  grey dummy or door in it.
+- "changes look right after the first frame": the start picture and the plate disagree about the light (a day plate
+  under a night shot, a still made before a plate was regraded). Rebuild the still on the right variant.
+- "a pop at the start" / "size wanders": the start picture and the layout clip disagree; make the still from the
+  blocking (`recipe: blocking`) so frame 0 of both is the same layout.
+- Sound: the edit levels every clip and fills silence; a clipped take must be re-shot.

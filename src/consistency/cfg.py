@@ -65,7 +65,8 @@ T = {
     "lunge_growth": 1.3,     # scare with an end frame: the face must end at least this much larger than it started
     # chained joins: B's first frames against A's last frames (ratios; 1.0 = identical), and the finished-file join check
     "handoff_sharp": (0.84, 1.18), "handoff_luma": (0.85, 1.18), "handoff_chroma": 1.5,      # brightness: sanity only, the edit levels it
-    "scale_pair_m": 0.15, "scale_pair_flag_m": 0.09, "scale_ratio": (0.78, 1.28), "scale_pos": 0.08, "scale_room_m": 0.20, "scale_room_flag_m": 0.12,      # proportions: people against each other and against the scaled layout
+    "scale_pair_m": 0.15, "scale_pair_flag_m": 0.09, "scale_ratio": (0.78, 1.28), "scale_pos": 0.08, "scale_room_m": 0.20, "scale_room_flag_m": 0.12,
+    "start_pop_L": 14.0, "start_pop_C": 9.0, "pop_size": (0.72, 1.4), "size_jump": 1.6, "layout_size": (0.6, 1.6), "twin_sim": 0.34,      # presence: look and size right after the first frame, size from frame to frame, the same face twice      # proportions: people against each other and against the scaled layout
     "finish_id_drop": 0.05, "drift_pos": 0.02, "drift_size": (0.95, 1.05), "drift_face": (0.95, 1.05), "drift_face_note": 0.025, "drift_frame": (0.985, 1.015), "drift_frame_shift": 0.012, "lights_min_px": 20, "lights_dimmed": 0.5, "lights_dimmed_note": 0.2, "drift_luma": (0.88, 1.14), "drift_shape": 0.035, "drift_mouth": 0.5, "drift_lost": 0.1,      # finished clip against its own take
     "layout_match": 0.35, "layout_match_flag": 0.55,      # a take with a layout clip must follow its movement
     "join_ratio": 2.0, "join_sharp": 0.08, "join_luma": 0.03, "join_chroma": 0.8, "join_sound_db": 6.0,

@@ -14,7 +14,7 @@ import numpy as np, soundfile as sf
 from . import cfg
 from .scene import Scene
 from .review import gate
-from . import cuts, joinfix
+from . import cuts, joinfix, sound
 
 W, H, SR = 1920, 1080, 48000
 POST = "unsharp=5:5:0.5:5:5:0,noise=alls=6:allf=t,vignette=PI/4.8,format=yuv420p"
@@ -135,11 +135,24 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
         return float(np.percentile(20 * np.log10(np.sqrt((m ** 2).mean(axis=1)) + 1e-7), 20))
     XF = int(0.12 * SR); prev_tail = None
     T0 = {}
-    for e in EDL:
-        if e["k"] != "clip": continue
-        T0[e["c"]] = e["t"]; y = load(e["src"], e["i"], e["len"])
+    # Every take brings its sound at whatever level the video model gave it (dialogue near full scale, footsteps 30 to
+    # 50 dB under it, some takes silent). Each clip is levelled to its place first, and a clip with no sound gets the
+    # room tone of its nearest neighbour that has some, so the track never drops to nothing.
+    clips_e = [e for e in EDL if e["k"] == "clip"]; raw = {}
+    for e in clips_e:
+        y = load(e["src"], e["i"], e["len"])
         if e["speed"] != 1.0 and len(y):
             idx = np.clip((np.arange(int(len(y) / e["speed"])) * e["speed"]).astype(int), 0, len(y) - 1); y = y[idx]
+        if not len(y): y = np.zeros((int(e["len"] / max(e["speed"], 1e-6) * SR), 2))      # a take with no sound track at all
+        raw[id(e)] = y
+    grains = [sound.room_tone(raw[id(e)], SR) if not sound.measure(raw[id(e)][: 6 * SR], SR)["silent"] else None for e in clips_e]; sound_rep = []
+    for k, e in enumerate(clips_e):
+        near = sorted((abs(j - k), j) for j, g_ in enumerate(grains) if g_ is not None); tone = grains[near[0][1]] if near else None
+        y, info = sound.level(raw[id(e)], SR, bool(e["line"]), tone); raw[id(e)] = y.astype(np.float64)
+        sound_rep.append({"clip": e["c"], "lufs_in": info["in"]["lufs"], "peak_in_db": info["in"]["peak_db"], "gain_db": info.get("gain_db"), "filled": info.get("filled"), "problem": info.get("problem")})
+    for e in EDL:
+        if e["k"] != "clip": continue
+        T0[e["c"]] = e["t"]; y = raw[id(e)]
         cin, cout = e.get("join_in") == "continuous", e.get("join_out") == "continuous"; at = e["t"]
         if cin and prev_tail is not None and len(y) > SR:      # carry the room tone level across, easing back over 1.5 s
             fa, fb = prev_tail, floor_db(y[: int(0.8 * SR)])
@@ -150,7 +163,7 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
         if ext and len(y) > 3 * (XF + ext): y = np.concatenate([y[1:ext + 1][::-1], y])
         if cin and len(y) > 3 * XF: y = np.concatenate([y[1:XF + 1][::-1], y]); at -= XF / SR      # mirrored lead-in / tail: the two takes
         if cout and len(y) > 3 * XF: y = np.concatenate([y, y[-XF - 1:-1][::-1]])                    # overlap in sound only
-        put(mix, y, at, 0 if e["line"] else -4, 2 * XF / SR if cin else 0.02, 2 * XF / SR if cout else 0.06, power=cin or cout)
+        put(mix, y, at, 0, 2 * XF / SR if cin else 0.02, 2 * XF / SR if cout else 0.06, power=cin or cout)      # already levelled
     m = ed.get("music")
     if m:
         y = load(scene.P / m["file"], m.get("offset", 0.0), total + 0.5); put(bed, y[: int(total * SR)], 0.0, m.get("gain", -18), 1.5, 0.4)
@@ -184,11 +197,20 @@ def build(scene, final=False, tag="cut", log=print, edit=None):
     log(f"[edit] wrote {out} ({dur(out):.1f}s, {sum(1 for e in EDL if e['k'] == 'clip')} shots)")
     # the finished file is checked join by join; a final cut with a visible join is not delivered
     aud = cuts.audit_final(out, EDL, log); (work / "joins.json").write_text(json.dumps(aud, ensure_ascii=False, indent=1))
+    # the finished sound: clipping, dead air and overall level, plus what each take's own sound was like
+    black = [(e["t"], e["t"] + e["d"]) for e in EDL if e["k"] != "clip"] + [tuple(x) for x in ed.get("silence_ok", [])]
+    snd = sound.audit(out, allow_silence=black); snd["clips"] = sound_rep
+    snd["problems"] += [f"{r['clip']}: {r['problem']}" for r in sound_rep if r.get("problem")]; snd["ok"] = not snd["problems"]
+    (work / "sound.json").write_text(json.dumps(snd, ensure_ascii=False, indent=1))
+    log("[edit] sound: " + ", ".join(f"{r['clip']} {r['gain_db']:+.0f} dB" if r["gain_db"] is not None else f"{r['clip']} room tone" for r in sound_rep) + f" | finished {snd['lufs']} LUFS, true peak {snd['true_peak_db']} dBTP")
+    bad_why = []
     if not aud["ok"]:
-        log("[edit] JOIN CHECK FAILED on the finished file:\n  " + "\n  ".join(aud["problems"]))
-        if final:
-            bad = out.with_name(out.stem + "_REJECTED.mp4"); out.replace(bad)
-            raise SystemExit(f"FINAL REFUSED: visible joins. The file was kept as {bad.name} for inspection only.")
+        log("[edit] JOIN CHECK FAILED on the finished file:\n  " + "\n  ".join(aud["problems"])); bad_why.append("visible joins")
+    if not snd["ok"]:
+        log("[edit] SOUND CHECK FAILED on the finished file:\n  " + "\n  ".join(snd["problems"])); bad_why.append("sound")
+    if bad_why and final:
+        bad = out.with_name(out.stem + "_REJECTED.mp4"); out.replace(bad)
+        raise SystemExit(f"FINAL REFUSED: {' and '.join(bad_why)}. The file was kept as {bad.name} for inspection only.")
     return out
 
 

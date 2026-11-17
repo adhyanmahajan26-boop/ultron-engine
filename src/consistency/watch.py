@@ -222,8 +222,11 @@ def final(film, scene_id, tag):
     sc = Scene(film, scene_id); w = sc.D / "final" / f"work_{tag}"; v = sc.D / "final" / f"{sc.id}_{tag}_1080p.mp4"
     if not v.exists() or not (w / "edl.json").exists():
         return {"what": "final", "ok": False, "summary": f"no finished edit with tag '{tag}'", "problems": [f"{v.name} not found"], "next_actions": ["assemble(film, scene, tag=...)"]}
-    r = cuts.audit_final(v, json.loads((w / "edl.json").read_text()), log=lambda *_: None); (w / "joins.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
-    return {"what": "final", "ok": r["ok"], "file": str(v), "summary": f"{len(r['joins'])} joins, {len(r['problems'])} problem(s), {len(r['repeats'])} repeated frame(s)", "problems": r["problems"],
+    edl = json.loads((w / "edl.json").read_text()); r = cuts.audit_final(v, edl, log=lambda *_: None); (w / "joins.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
+    from . import sound      # the finished sound as well: clipping, dead air, overall level
+    snd = sound.audit(v, allow_silence=[(e["t"], e["t"] + e["d"]) for e in edl if e["k"] != "clip"]); r["problems"] = list(r["problems"]) + [f"sound: {x}" for x in snd["problems"]]; r["ok"] = r["ok"] and snd["ok"]
+    return {"what": "final", "ok": r["ok"], "file": str(v), "summary": f"{len(r['joins'])} joins, {len(r['problems'])} problem(s), {len(r['repeats'])} repeated frame(s); sound {snd['lufs']} LUFS, true peak {snd['true_peak_db']} dBTP", "problems": r["problems"],
+            "sound": {k: snd[k] for k in ("lufs", "true_peak_db", "clipped", "silences")},
             "joins": [{k: j.get(k) for k in ("a", "b", "kind", "time", "ratio", "sharp", "luma", "sound_db", "problems", "notes")} for j in r["joins"]],
             "next_actions": ["a jump or a detail step on a continuous join: re-run takes for the second shot (its start frame is re-tuned automatically), then assemble again"] if r["problems"] else [], "look_at": [str(v)]}
 

@@ -83,6 +83,12 @@ def check_still(scene, img_path, spec, log=None):
         loc = continuity.background_dist(continuity.background_sig(im, [f["box"] for f in fs]), ref_sig)
         if loc is not None and loc > T["location_dist"]:
             flags.append(f"location differs from the {spec['location']} master (distance {loc:.2f})")
+    if spec.get("_report") and not spec.get("allow_grey"):      # a blocking still: nothing grey may be left (a mannequin nobody painted, a grey door)
+        try:
+            from . import presence
+            fails += [f"{x}: the still would start a take with it in the picture" for x in presence.grey_left(im, spec["_report"])]
+        except Exception as e:
+            flags.append(f"grey check could not run ({type(e).__name__}: {e})")
     scale_rep = None      # proportions between the people in the picture (only when the film has a measured plan)
     try:
         from . import scale
@@ -151,11 +157,11 @@ def build_still(scene, name, force=False, log=print):
     if recipe == "blocking":
         from . import blockout
         blk = blockout.still(scene.P, scene.id, spec["shot"], spec.get("frame", "0"), spec.get("variant"), log=lambda *a_: None)
-        spec = dict(spec, chars=spec.get("chars") or blk["chars"], hands=spec.get("hands") or {"max": 99, "expected": False}, _sidecar=blk["sidecar"],
+        spec = dict(spec, chars=spec.get("chars") or blk["chars"], hands=spec.get("hands") or {"max": 99, "expected": False}, _sidecar=blk["sidecar"], _report=blk,
                     prompt=(blk["prompt"] + " " + spec.get("prompt", "")).strip()); mid = spec
         keep = " ".join(scene.bible.chars[c]["keep"] for c, v in spec["chars"].items() if v.get("face", True))
         prov.append({"ref": f"blocking:{spec['shot']}:{blk['frame']}", "file": blk["base"], "sha": sha(blk["base"]), "plate": blk["plate"], "view": f"{blk['room']}/{blk['view']}"})
-        extra_meta["blocking"] = {k: blk[k] for k in ("frame", "room", "view", "plate", "people", "doors", "sidecar")}; extra_meta["chars_auto"] = blk["chars"]
+        extra_meta["blocking"] = {k: blk[k] for k in ("frame", "room", "view", "plate", "people", "doors", "sidecar", "name", "edit_base")}; extra_meta["chars_auto"] = blk["chars"]
         log(f"[still] {name}: from the blocking of {spec['shot']} frame {blk['frame']} on {blk['room']}/{blk['view']}: " + ", ".join(f"{q['char']} {q['mode']}" for q in blk["people"]) + (f"; doors {[q['id'] for q in blk['doors']]}" if blk["doors"] else ""))
     post = None
     if blk is not None and blk.get("pastes"):      # pasted people go on after the edit, so no edit can re-scale them
@@ -166,8 +172,7 @@ def build_still(scene, name, force=False, log=print):
         # Nothing grey in the picture (nobody to draw, no door moved): the still is the plate with its pasted people, no
         # edit at all. "paste_only" (Opus thread, 17 Nov) forces that even when something grey is left: it is then flagged.
         tmp = out.with_name(f"{name}.asis.cand0.png"); import shutil as _sh; _sh.copy(blk["base"], tmp)
-        res = check_still(scene, tmp, spec); left = [q["char"] for q in blk["people"] if q["mode"] == "grey dummy"] + [q["id"] for q in blk["doors"]]
-        if blk["edit"] and left: res["flags"] = list(res["flags"]) + [f"paste_only: still grey in the picture, not drawn by any edit: {', '.join(left)}"]
+        res = check_still(scene, tmp, spec)      # with paste_only and something grey left, the grey check inside fails it: say so, or "allow_grey": true
         best = (res, tmp, None, "plate"); rows.append({"step": "plate", "n": 0, **{k: res[k] for k in ("ok", "score", "fails", "flags", "ids")}})
         log(f"[still] {name} plate and pasted people as they are: {'PASS' if res['ok'] else 'FAIL'} {res['fails'] or ''}")
     elif recipe in ("as-is", "dim"):

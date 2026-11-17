@@ -84,6 +84,13 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
                 rec = {"id": sid, "status": "blocked", "why": f"still {n}: {why}", "takes": []}
                 rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
                 log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
+    if not shot.get("anchors_ok"):      # one person pinned by three pictures comes out twice: refuse before a render is spent ("anchors_ok": "why" overrides)
+        from . import presence
+        ap = presence.anchor_problems(scene, shot)
+        if ap:
+            rec = {"id": sid, "status": "blocked", "why": "pictures: " + "; ".join(ap), "takes": []}
+            rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
+            log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
     if shot.get("control"):
         try:
             layout.prepare(scene, shot, log)

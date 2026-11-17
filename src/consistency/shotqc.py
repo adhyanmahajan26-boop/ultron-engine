@@ -195,6 +195,34 @@ def _qc_take(scene, shot, clip, log=None):
             res["scale"] = {k: sc_[k] for k in ("people", "layout", "room", "camera") if k in sc_}; fails += sc_["problems"]; flags += sc_["flags"]
     except Exception as e:      # a broken plan file must not take the other checks down with it
         flags.append(f"scale check could not run ({type(e).__name__}: {e})")
+    # ---- presence: how many people, the same face twice, size from frame to frame, the look right after the first frame
+    try:
+        from . import presence, scale as scale_
+        metas = [scene.still_meta(shot[k]) or {} for k in ("still", "end_still") if shot.get(k)] + [scene.still_meta(kf["still"]) or {} for kf in shot.get("keyframes", [])]
+        seen = [q for m_ in metas for q in (m_.get("blocking") or {}).get("people", [])]; start = (metas[0].get("blocking") or {}).get("people") if metas else None
+        expected = len((shot.get("blocking") or {}).get("people", [])) or len({q["char"] for q in seen}) or len(chars)
+        side = scale_.sidecar(scene, shot)
+        if side and shot.get("use"):
+            a_ = int(shot["use"][0] * cfg.FPS); side = dict(side, frames={str(int(k) - a_): v for k, v in side["frames"].items() if int(k) >= a_})
+        pr = presence.check_take(frames, g, chars, T, expected=max(1, expected), kind=kind, side=side, empty_start=bool(start is not None and all(q.get("mode") == "not in view" for q in start)))
+        res["presence"] = pr["people"]; fails += pr["problems"]; flags += pr["flags"]
+        for key in ("still", "end_still"):      # a picture built before the grey check existed may still carry an unpainted mannequin into the take
+            m_ = scene.still_meta(shot[key]) if shot.get(key) else None; b_ = (m_ or {}).get("blocking")
+            if b_ and b_.get("sidecar") and not scene.spec["stills"].get(shot[key], {}).get("allow_grey"):
+                rp = pathlib.Path(str(b_["sidecar"]).replace(".scale.json", ".still.json"))
+                if rp.exists(): fails += [f"{'start' if key == 'still' else 'end'} picture {shot[key]}: {x}. Rebuild the still" for x in presence.grey_left(str(scene.still_path(shot[key])), rp)]
+    except Exception as e:
+        flags.append(f"presence check could not run ({type(e).__name__}: {e})")
+    # ---- the take's own sound: damaged or missing sound fails here, before the take can reach a cut
+    try:
+        from . import sound
+        y_, sr_ = sound.read(clip); sm = sound.measure(y_, sr_); res["sound"] = {k: sm[k] for k in ("lufs", "peak_db", "clipped", "silent")}
+        if sm["clipped"] > 0.0005 * max(1, len(y_)): fails.append(f"the sound is clipped ({sm['clipped']} samples at full scale)")
+        if sm["silent"]:
+            if shot.get("line"): fails.append("a dialogue shot with no sound")
+            else: flags.append("the take has no sound: the edit lays room tone under it")
+    except Exception as e:
+        flags.append(f"sound check could not run ({type(e).__name__}: {e})")
     if kind == "bridge":      # a slow move must not contain a hard jump of its own
         loc = np.array([np.median(d[max(0, k - 6):k + 7]) for k in range(len(d))]) + 1e-6
         hard = [int(k) for k, x in enumerate(d) if 2 <= k < len(d) - 2 and x > max(4.0 * loc[k], 6.0)]
