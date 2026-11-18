@@ -84,6 +84,15 @@ FIT_S = (0.40, 1.12)    # the fit's scale: shrinking is harmless, enlarging soft
 FIT_UP = 1.35
 FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights
 FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose centre is "where the feet are" across
+# Sitters (19 Nov 2026, round 2): anyone who sits on something is sized by the HEAD over the floor point "at" (under the
+# front of the seat), as feet-off sitters were: a table hid NAINA's legs in CAFE_TWO, her figure ended at the tabletop
+# and a good drawing read x4.77 "feet 230 px above" on all four tries. The place check is across only: the figure's
+# centre within SIT_X x the target's width of "at". The gate is wider (seat heights are estimates and people slouch:
+# FOREST_SIT's NAINA on the bench read 0.90 and 0.905, good, and was redrawn twice); no fit. The cut always holds the
+# target box and the floor point (CAFE_TWO tries 1 and 3 had their bottom edge 60 px above "at").
+SIT_GATE = (0.88, 1.12); SIT_X = 0.6
+SAME_CUT_PX = 4         # cuts that differ by this much or less on every edge are the same cut (FOREST_SIT tries 0 and 1: 2 px apart, both paid for)
+GROW = 1.5; GROW_MIN_FIT = 0.45      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.45 (about span / (0.86 x side)); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
 GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling", "sitting_floor", "free")      # people who touch the ground: fitted; a sitter's place is fixed by the seat (checked only), a feet-off sitter's feet hang anywhere
 # Free poses (18 Nov 2026), for animals and for people: "posture": "free" with "pose" (words: "stands on all four legs",
 # "crawls on hands and knees") and "tall_m" (metres from the ground to the top of the figure in that pose). The top is
@@ -130,6 +139,10 @@ CLOSE = 0.15
 # other people grown by 20 px and pixels over 235 left out): daylight figures 0.16 to 0.79 of the ring's 75th percentile,
 # FOREST NAINA 3.1, ISHAAN 2.5, KITCHEN MAAJI 6.9, Flat 1104 night B02 4.1, B01 1.8, B03 1.8, B04 1.7. The old cap (3 x the
 # 90th percentile of all the surroundings + 12) is far too loose where a window or the sky is bright.
+# Contact shadow (19 Nov 2026, round 2): figures the edit drew no shadow under read as stickers (STREET_TWO, STREET_WALK,
+# A01_FAMILY, FOREST_SIT_B); a soft ellipse under the feet, tried by picture maths on those stills, grounds them without
+# looking painted. Only where the plate is darkened there by less than CS_MIN already (contact_shadow).
+CS_ROWS = 0.06; CS_LIFT = 0.01; CS_HALF_W = 0.62; CS_MIN_W = 8; CS_HALF_H = 0.03; CS_MIN_H = 3; CS_SIGMA = 0.018; CS_MIN_SIG = 2.0; CS_MIN = 0.12; CS_DEPTH = 0.22
 RING = 0.6; RING_OTHERS_PX = 20; RING_HOT = 235; CAP_K = 1.8; CAP_ADD = 12.0
 # No colour from the plate (18 Nov 2026): an ambient Lab tint (a = 0.35 x darkness toward the ring's median a, b) was
 # tried and dropped: in B04_TURN and B02_WINDOW it turned the boy's blue pyjamas grey-green, because a dark room's ring
@@ -187,10 +200,24 @@ def _crop_for(t, W, H, scale=1.0):
     edge, feet just above the bottom edge). scale: the correction factor from an earlier try. W, H: the picture the
     person is staged on (the plate at film size, or the whole plate enlarged for a closer "frame": see canvas())."""
     side = max(t["span"] / 0.86, t["width"] / 0.8) * scale; cy = (t["top"] + t["bottom"]) / 2
+    if t["posture"] == "sitting": side = max(side, max(t["span"], t["width"]) * 1.04)      # a sitter's cut holds the whole target box and the floor point "at", whatever a size correction says (19 Nov 2026)
     side = max(side, MIN_SIDE * W / cfg.W)      # never a cut so small that it is a blur when blown up: the edit paints a new room over a blur (MIN_SIDE is px of a 1024-wide plate, so it grows with an enlarged plate)
     x0, y0, x1, y1 = t["cx"] - side / 2, cy - side / 2, t["cx"] + side / 2, cy + side / 2
     X0, Y0, X1, Y1 = int(max(0, x0)), int(max(0, y0)), int(min(W, x1)), int(min(H, y1))
     return [X0, Y0, X1, Y1], {"top": y0 < -2, "bottom": y1 > H + 2, "left": x0 < -2, "right": x1 > W + 2}
+
+
+def same_cut(b1, b2):
+    """Two cuts within SAME_CUT_PX on every edge: the same picture to the edit."""
+    return max(abs(u - v) for u, v in zip(b1, b2)) <= SAME_CUT_PX
+
+
+def grown(t, W, scale_k):
+    """The cut factor after "the edit painted a new place" (19 Nov 2026): the side x GROW about the target, at most
+    span / (0.86 x GROW_MIN_FIT) so the fit stays at or above GROW_MIN_FIT. -> the new scale for _crop_for, or None
+    when the cut cannot grow."""
+    base_side = max(t["span"] / 0.86, t["width"] / 0.8); cur = max(base_side * scale_k, MIN_SIDE * W / cfg.W); new = min(GROW * cur, t["span"] / (0.86 * GROW_MIN_FIT))
+    return None if new <= cur + SAME_CUT_PX else new / base_side
 
 
 def _size(w, h, long=1024):
@@ -366,7 +393,7 @@ def _ratio(got, t, person, cal, box, k, clipped, H, eh):
     X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; top_f, bot_f = Y0 + gy0 / ky, Y0 + gy1 / ky
     cut_bottom = clipped["bottom"] and gy1 >= eh - 4 and t["bottom"] > H      # only when the feet SHOULD be below the plate: a cut that merely runs out of plate below feet that are inside it (AT_WINDOW: 42 px) still measures the whole figure
     figbox = [round(X0 + gx0 / kx), round(top_f), round(X0 + gx1 / kx), round(bot_f)]
-    if t.get("feet_off"):      # feet that do not reach the ground hang anywhere (a bicycle 0.15 m, a 1.2 m wall 0.65 m, a car seat hides them): the head's height above the known ground point below the seat is the size. Read from the lowest drawn point a figure drawn exactly right read x1.21 on a 1.2 m wall (18 Nov 2026)
+    if t.get("feet_off") or t["posture"] == "sitting":      # every sitter since 19 Nov 2026 (the furniture hides legs); feet that do not reach the ground hang anywhere (a bicycle 0.15 m, a 1.2 m wall 0.65 m, a car seat hides them): the head's height above the known ground point below the seat is the size. Read from the lowest drawn point a figure drawn exactly right read x1.21 on a 1.2 m wall (18 Nov 2026)
         return float((t["bottom"] - top_f) / max(1.0, t["bottom"] - t["top"])), figbox
     if cut_bottom:      # the feet are below the plate's own bottom edge: the head's height above that edge is all that can be compared (weak: the edit may squeeze the whole figure in)
         return float((H - top_f) / max(1.0, H - t["top"])), figbox
@@ -516,16 +543,16 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     sig_mates = {o: s_ for o, s_ in sig_mates.items() if s_ is not None}
     if mates and not sig_mates: rec["clothes_check"] = "no full-length master cut-out of " + (cid if sig_own is None else "the others") + ": not checked"
     closest = max(((overlap_share(target_box(t), b_), o) for o, b_ in drawn), default=(0.0, None))
-    alone = bool(others and closest[0] <= CLOSE); sent = set(); seated = t["posture"] == "sitting" and not t["feet_off"]; fittable = t["posture"] in GROUNDED
+    alone = bool(others and closest[0] <= CLOSE); sent = []; seated = t["posture"] == "sitting"; fittable = t["posture"] in GROUNDED; gate = SIT_GATE if seated else GATE
     alone_why = ("" if not others else f"alone: nobody already drawn is close (largest overlap of the target boxes {closest[0]:.0%}" + (f", {closest[1]})" if closest[1] else ")") if alone
                  else f"with the people already drawn: its target box overlaps {closest[1]}'s by {closest[0]:.0%} (over {CLOSE:.0%})")
     rec["drawn_with_others"] = bool(others and not alone); rec["alone_why"] = alone_why
     for n in range(tries):
         box, clipped = _crop_for(t, W, H, scale_k); X0, Y0, X1, Y1 = box; cw, ch = X1 - X0, Y1 - Y0
         if cw < 48 or ch < 48: rec["problem"] = f"{cid} would be too small or outside the picture here"; break
-        if (tuple(box), alone) in sent:      # the edit is deterministic: the same cut is the same picture again (STREET_TWO, FOREST_TWO: four tries, one picture)
-            rec["tries"].append({"n": n, "crop": box, "alone": alone, "not_sent": True, "why": f"the same cut as an earlier try: the edit would return the same picture"}); log(f"[stage] {cid} try {n}: the same cut as an earlier try, not sent again"); break
-        sent.add((tuple(box), alone))
+        if any(a_ == alone and same_cut(b_, box) for b_, a_ in sent):      # the edit is deterministic: the same cut is the same picture again (STREET_TWO, FOREST_TWO: four tries, one picture), and one a few px off nearly so (FOREST_SIT: 2 px)
+            rec["tries"].append({"n": n, "crop": box, "alone": alone, "not_sent": True, "why": f"the same cut as an earlier try (within {SAME_CUT_PX} px on every edge): the edit would return the same picture"}); log(f"[stage] {cid} try {n}: the same cut as an earlier try, not sent again"); break
+        sent.append((list(box), alone))
         # Alone: after a try in someone else's clothes the edit gets the cut of the room with NOBODY in it, and the
         # prompt does not ask to keep the people already there; the figure is laid in as always (far ones first).
         ew, eh = _size(cw, ch); before = cv2.resize((room if alone else base)[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
@@ -534,7 +561,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         q = {"n": n, "crop": box, "alone": alone, **({"alone_why": alone_why} if alone_why else {}), "prompt": pr}; rec["tries"].append(q)
         try: imagegen.edit([bp, ref], pr, ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
         except Exception as e:
-            q.update(error=str(e)[:160], why="the edit failed"); sent.discard((tuple(box), alone)); continue      # nothing came back: the same cut may be sent again
+            q.update(error=str(e)[:160], why="the edit failed"); sent.pop(); continue      # nothing came back: the same cut may be sent again
         after = cv2.resize(cv2.imread(str(ap)), (ew, eh)); tin = [(t["cx"] - t["width"] / 2 - X0) * kx, (t["top"] - Y0) * ky, (t["cx"] + t["width"] / 2 - X0) * kx, (t["bottom"] - Y0) * ky]
         tk = cv2.resize(taken[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_NEAREST); tkm = np.zeros_like(tk) if alone else tk      # alone: nobody else is in this cut
         got = measure(before, after, tin, tkm)
@@ -543,7 +570,11 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         q["room_kept"] = round(got.get("room_kept", 1.0), 2)
         if got.get("room_kept", 1.0) < ROOM_KEPT:      # a person in a room that is not this room cannot be laid onto this room
             q["why"] = f"the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f})"; log(f"[stage] {cid} try {n}: the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f}): thrown away, the next cut is wider")
-            scale_k *= 1.3; continue
+            # S3: the next cut is LARGER (each edge outward, the side x1.5 about the target), up to where the fit would
+            # still keep the figure at 0.45 or more; a cut that cannot grow is the end
+            g_ = grown(t, W, scale_k)
+            if g_ is None: q["why"] += ": the cut cannot grow further"; break
+            scale_k = g_; continue
         try:      # one person was asked for: two faces in the new figure means the edit drew two. Not for someone with no readable face (18 Nov 2026): the face network is not asked
             if not reads: raise LookupError("no readable face")
             gx0, gy0, gx1, gy1 = got["box"]; mx_, my_ = 0.06 * (gx1 - gx0), 0.06 * (gy1 - gy0); want_f = t["ipd_px"] * ky
@@ -555,7 +586,8 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         if len(twice) >= 2:
             q.update(two_people=True, why="the edit drew two people where one was asked for"); log(f"[stage] {cid} try {n}: the edit drew two people where one was asked for: thrown away"); scale_k *= 0.94; continue
         ratio, figbox = _ratio(got, t, person, cal, box, (kx, ky), clipped, H, eh)
-        e = (Y0 + got["box"][3] / ky - t["bottom"]) / max(1.0, t["span"]); in_band = BAND[0] <= e <= BAND[1]; in_gate = GATE[0] <= ratio <= GATE[1]
+        e = (Y0 + got["box"][3] / ky - t["bottom"]) / max(1.0, t["span"]); in_band = BAND[0] <= e <= BAND[1]; in_gate = gate[0] <= ratio <= gate[1]
+        dx = (figbox[0] + figbox[2]) / 2 - t["cx"]; across = abs(dx) <= SIT_X * t["width"]      # a sitter: where the figure is across, not its lowest row
         cut_off = clipped["bottom"] and (t["bottom"] > H or got["box"][3] >= eh - 4)      # the plate's own bottom edge cuts the figure: its lowest row says nothing, today's logic
         q.update(size=f"{ew}x{eh}", figure=figbox, size_x=round(ratio, 3), e=round(e, 3))
         if sig_mates:
@@ -567,13 +599,20 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 log(f"[stage] {cid} try {n}: figure x{ratio:.2f}, but in {near[1]}'s clothes ({near[0]:.2f} against own {d_own:.2f}): thrown away, the next try is drawn alone"); alone = True; alone_why = f"alone: try {n} was in {near[1]}'s clothes"
                 if not in_gate: scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))
                 continue
-        if in_gate and (in_band or not ((fittable or seated) and not cut_off)):      # as before 18 Nov 2026, to the byte
+        if seated:      # a sitter (19 Nov 2026): sized by the head, placed across, never fitted
+            if not across:
+                q["why"] = f"not seated where \"at\" says ({abs(dx):.0f} px to the {'right' if dx > 0 else 'left'})"; log(f"[stage] {cid} try {n}: {q['why']}: thrown away")
+                scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7)); continue
+            if in_gate:
+                q["why"] = f"accepted: the head's height over \"at\" is inside {gate[0]} to {gate[1]} and the figure is where \"at\" says across"; log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands (accepted)")
+                best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None); break
+            q["why"] = f"x{ratio:.2f}: outside {gate[0]} to {gate[1]}"; log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands")
+            if best is None or abs(np.log(ratio)) < abs(np.log(best[0])): best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None)
+            scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7)); continue
+        if in_gate and (in_band or not (fittable and not cut_off)):      # as before 18 Nov 2026, to the byte
             q["why"] = "accepted: the size is inside the gate" + (f" and the feet where \"at\" puts them (e {e:+.2f})" if not cut_off else ""); log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands (accepted)")
             best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None); break
         log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands, feet {e:+.2f} of its height from \"at\"")
-        if seated and not cut_off and not in_band:
-            px = (Y0 + got["box"][3] / ky) - t["bottom"]; q["why"] = f"not seated where \"at\" says (feet {abs(px):.0f} px {'below' if px > 0 else 'above'})"; log(f"[stage] {cid} try {n}: {q['why']}: thrown away")
-            scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7)); continue
         if fittable and not cut_off:
             f = _fit(got, t, person, cal, box, (kx, ky), clipped, H, eh); q["fit"] = {k_: f[k_] for k_ in ("scale", "shift_px", "ratio_before", "e_before", "ratio_after", "drawn_x")}
             if f["ok"]:
@@ -581,7 +620,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 best = (f["ratio_after"], before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, f["figure"], f); break
             q["why"] = f"x{ratio:.2f} with the feet {e:+.2f} of its height from \"at\", and no fit: {f['why']}"; log(f"[stage] {cid} try {n}: no fit ({f['why']})")
         else: q["why"] = f"x{ratio:.2f}: outside {GATE[0]} to {GATE[1]}"
-        if (in_band or cut_off or not (fittable or seated)) and (best is None or abs(np.log(ratio)) < abs(np.log(best[0]))): best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None)      # a figure drawn away from "at" is never kept as the best of the tries
+        if (in_band or cut_off or not fittable) and (best is None or abs(np.log(ratio)) < abs(np.log(best[0]))): best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None)      # a figure drawn away from "at" is never kept as the best of the tries
         scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))      # too large by x: a crop larger by x makes the same drawing that much smaller in the room
     if best is None or not LIMIT[0] <= best[0] <= LIMIT[1]:
         small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE * W / cfg.W; nsent = sum(1 for q in rec["tries"] if not q.get("not_sent"))
@@ -716,7 +755,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     alpha = np.maximum(got["soft"], cv2.GaussianBlur(cv2.erode(fig, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2)); alpha = np.clip(cv2.GaussianBlur(alpha, (0, 0), 1.2), 0, 1)
     mode = shadow_mode(person); sh = shadow_of(before, toned, fig) if mode is not False else np.ones(fig.shape, np.float32)
     if mode is True:      # the shadow is kept where the person touches the room: the floor under the feet (and the seat of a sitter)
-        fys = np.nonzero(fig)[0]; feet_row = (t["bottom"] - Y0) * ky if ((clipped["bottom"] and t["bottom"] > H) or t["feet_off"]) else float(fys.max())      # feet below the plate: the band may lie below the cut, and then there is no shadow at all. Feet off: the ground below the seat, lifted by the seat (kept from just above the seat down)
+        fys = np.nonzero(fig)[0]; feet_row = (t["bottom"] - Y0) * ky if ((clipped["bottom"] and t["bottom"] > H) or t["feet_off"] or t["posture"] == "sitting") else float(fys.max())      # feet below the plate: the band may lie below the cut, and then there is no shadow at all. Feet off: the ground below the seat, lifted by the seat (kept from just above the seat down)
         sh = 1.0 - (1.0 - sh) * contact_band(sh.shape[0], feet_row, cal.ppm(t["ground_y"]) * H * ky, float(person.get("seat_m", 0.45)) if t["posture"] == "sitting" else 0.0)
     edge = np.zeros(fig.shape, np.float32); m_ = max(8, int(0.07 * min(fig.shape))); edge[m_:-m_, m_:-m_] = 1.0; edge = cv2.GaussianBlur(edge, (0, 0), m_ / 2.0); sh = 1.0 - (1.0 - sh) * edge      # no shadow reaches the edge of the cut
     ys, xs = np.nonzero(fig); top_rows = ys <= ys.min() + 0.13 * (ys.max() - ys.min() + 1); head_x = float(X0 + xs[top_rows].mean() / kx)
@@ -724,16 +763,61 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     if fit is None:
         small = cv2.resize(lit, (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32); al = cv2.resize(alpha, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]; sh = cv2.resize(sh, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]
         free = (1.0 - cv2.resize(np.clip(cv2.GaussianBlur(cv2.dilate(tk, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 8) * 2.0, 0, 1), (cw, ch)))[..., None]      # nobody's shadow is painted over a person who is already there, fading out softly: the hard hole left a pale band 1 px outside them and a dip at 2 px (KABIR's right shoulder in A01: 141 then 126)
-        reg = out[Y0:Y1, X0:X1]; reg = reg * (1 - free * (1 - sh)); out[Y0:Y1, X0:X1] = reg * (1 - al) + small * al
+        reg_box = [X0, Y0, X1, Y1]
     else:
         small = warp(lit.astype(np.float32), 0); al = warp(alpha, 0)[..., None]; sh = warp(sh.astype(np.float32), 1.0)[..., None]; d_ = max(1, int(round(5 / kx))) | 1
         free = (1.0 - np.clip(cv2.GaussianBlur(cv2.dilate(taken[V0:V1, U0:U1], np.ones((d_, d_), np.uint8)).astype(np.float32), (0, 0), max(0.5, 8 / kx)) * 2.0, 0, 1))[..., None]
-        reg = out[V0:V1, U0:U1]; reg = reg * (1 - free * (1 - sh)); out[V0:V1, U0:U1] = reg * (1 - al) + small * al
-        head_x = bx + s_ * (head_x - ax); rec["fit"] = {k_: fit[k_] for k_ in ("scale", "shift_px", "move", "ratio_before", "e_before", "drawn_x")}
+        reg_box = [U0, V0, U1, V1]; head_x = bx + s_ * (head_x - ax); rec["fit"] = {k_: fit[k_] for k_ in ("scale", "shift_px", "move", "ratio_before", "e_before", "drawn_x")}
+    cs = contact_shadow(mask, taken, t, sh[..., 0], free[..., 0], reg_box, kx, view) if (mode is not False and not t["feet_off"]) else None
+    if cs is not None:
+        rec["contact_shadow"] = {"added": cs["added"], "was": cs["was"], **({"why": cs["why"]} if cs.get("why") else {})}
+        if cs["added"]: small, al, sh, free, reg_box = cs["small_al_sh_free"](small, al, sh, free)
+    else: rec["contact_shadow"] = {"added": False, "was": None, "why": "\"shadow\": false" if mode is False else "feet off the ground"}
+    x0r, y0r, x1r, y1r = reg_box; reg = out[y0r:y1r, x0r:x1r]; reg = reg * (1 - free * (1 - sh)); out[y0r:y1r, x0r:x1r] = reg * (1 - al) + small * al
     rec["head_x"] = round(head_x, 1); rec["room_kept"] = next((q.get("room_kept") for q in rec["tries"] if q["n"] == n), None)
     rec.update(ok=True, size_x=round(ratio, 3), used_try=n, face_swapped=bool(swapped), figure=figbox, crop=box)
     if rec.get("prop_problem"): rec["problem"] = rec["prop_problem"]
     return np.clip(out, 0, 255).astype(np.uint8), rec, mask
+
+
+def contact_shadow(mask, taken, t, sh, free, reg_box, kx, view=None):
+    """A minimum contact shadow (19 Nov 2026; round 2: STREET_TWO, STREET_WALK, A01_FAMILY and FOREST_SIT_B stood
+    without one where the edit drew none, and read as stickers). In picture px: an ellipse under the feet (the centre
+    of the figure's lowest CS_ROWS rows, at its lowest row minus CS_LIFT of its height; half-width CS_HALF_W x the width
+    of those rows, half-height CS_HALF_H of its height; a sitter whose legs are hidden: at the floor point "at"). If
+    the plate is darkened there by less than CS_MIN on average (the person's own shadow map, after the contact band),
+    a soft ellipse of that shape (Gaussian edge, sigma CS_SIGMA of the height) darkens the PLATE by up to CS_DEPTH at
+    its centre: under the figure's own alpha (so never the figure) and never over another person (free). Not for feet
+    outside the picture. mask: the figure's mask in the picture; sh, free: the layer laid at reg_box. -> None when not
+    applicable, else {"added", "was", "why", "small_al_sh_free": (small, al, sh, free) -> the same grown to the
+    ellipse, with the shadow in sh, and the new box}"""
+    H, W = mask.shape; ys, xs = np.nonzero(mask)
+    if len(ys) < 50: return {"added": False, "was": None, "why": "no figure"}
+    vb = (view[1] + view[3]) if view is not None else H
+    if t["bottom"] > min(H, vb) + 2 or ys.max() >= H - 2: return {"added": False, "was": None, "why": "feet outside the picture"}
+    fh = float(ys.max() - ys.min() + 1); low = ys >= ys.max() - CS_ROWS * fh; wl = float(xs[low].max() - xs[low].min() + 1)
+    hidden = t["posture"] == "sitting" and ys.max() < t["bottom"] - (-BAND[0]) * t["span"]      # a sitter whose legs the furniture hides: under the floor point
+    cx, cy = (t["cx"], t["bottom"]) if hidden else (float(xs[low].mean()), float(ys.max()) - CS_LIFT * fh)
+    a, b_ = max(CS_MIN_W, CS_HALF_W * wl), max(CS_MIN_H, CS_HALF_H * fh); sig = max(CS_MIN_SIG, CS_SIGMA * fh); pad = int(np.ceil(3 * sig))
+    U = [int(max(0, min(reg_box[0], cx - a - pad))), int(max(0, min(reg_box[1], cy - b_ - pad))), int(min(W, max(reg_box[2], cx + a + pad + 1))), int(min(H, max(reg_box[3], cy + b_ + pad + 1)))]
+    yy, xx = np.mgrid[U[1]:U[3], U[0]:U[2]].astype(np.float32); ell = (((xx - cx) / a) ** 2 + ((yy - cy) / b_) ** 2) <= 1.0
+    sub = lambda m_: m_[U[1]:U[3], U[0]:U[2]]
+    def pad_to(arr, fill):
+        o_ = np.full((U[3] - U[1], U[2] - U[0]) + arr.shape[2:], fill, np.float32); o_[reg_box[1] - U[1]:reg_box[3] - U[1], reg_box[0] - U[0]:reg_box[2] - U[0]] = arr; return o_
+    d_ = max(1, int(round(5 / kx))) | 1
+    free_plate = 1.0 - np.clip(cv2.GaussianBlur(cv2.dilate(sub(taken), np.ones((d_, d_), np.uint8)).astype(np.float32), (0, 0), max(0.5, 8 / kx)) * 2.0, 0, 1)      # outside the laid layer: as the fit path makes it
+    inl = np.zeros(ell.shape, bool); inl[reg_box[1] - U[1]:reg_box[3] - U[1], reg_box[0] - U[0]:reg_box[2] - U[0]] = True
+    fr = np.where(inl, pad_to(free, 1.0), free_plate); dark = fr * (1.0 - pad_to(sh, 1.0))
+    look = ell & (sub(mask) == 0) & (sub(taken) == 0)
+    if look.sum() < 10: return {"added": False, "was": None, "why": "the ellipse under the feet is covered"}
+    was = float(dark[look].mean())
+    if was >= CS_MIN: return {"added": False, "was": round(was, 3)}
+    g = cv2.GaussianBlur(ell.astype(np.float32), (0, 0), sig); g /= max(1e-6, float(g.max())); g *= (sub(taken) == 0)      # never on another person's own pixels (their soft "free" edge would let 4 percent through)
+
+    def grow(small, al, sh2, free2):
+        sm = pad_to(small, 0.0); al_ = pad_to(al, 0.0); sh_ = pad_to(sh2, 1.0); fr_ = np.where(inl, pad_to(free2[..., 0], 1.0), free_plate)[..., None]
+        return sm, al_, sh_ * (1.0 - CS_DEPTH * g)[..., None], fr_, U
+    return {"added": True, "was": round(was, 3), "small_al_sh_free": grow}
 
 
 def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
@@ -749,7 +833,7 @@ def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
     out = {"size": [W, H], "source": "stage", "calib": {"horizon_y": cal.yh, "cam_height_m": cal.hc}, "people": {}, "frames": {"0": {"cam": None, "people": {}}}}
     for p, r in zip(people, recs):
         if not r.get("ok"): continue
-        cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; lv = t["level_m"]; off = t["feet_off"]
+        cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; lv = t["level_m"]; off = t["feet_off"] or posture == "sitting"      # every sitter as a feet-off one since 19 Nov 2026: "at" is the floor point (ground_y), feet_y the drawn extent (the furniture may hide the legs)
         x0, top, x1, bot = r["figure"]; cut = bot >= (H if bottom is None else bottom) - 3
         fp = p["at"][1] if ((t["raise_m"] - lv) or cut or off) else bot / H      # the row of the feet in the picture (the floor row the person stands on when there is no level); feet off: "at", the ground below the seat
         low = bot / H if (off and not cut) else fp      # the lowest row of the figure: feet_y. A feet-off sitter's figure ends where it was drawn (scale._wanted / bodies compare top_y to feet_y with the figure found in the picture); the ground below the seat is kept as "ground_y"
