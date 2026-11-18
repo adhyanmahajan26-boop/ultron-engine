@@ -574,9 +574,13 @@ def bible_bodies(film: str, characters: list[str] | None = None, costume: str = 
 
 
 @mcp.tool()
-def accept_bodies(film: str, characters: list[str] | None = None, costume: str = "") -> dict:
+def accept_bodies(film: str, characters: list[str] | None = None, costume: str = "", pick: int = -1, view: str = "", by: str = "") -> dict:
     """After a person approved the WAITING full-length pictures on the character sheets: make them masters. Until then
-    they sit in bible/pending and no still uses them. Afterwards renew the bible lock."""
+    they sit in bible/pending and no still uses them. Afterwards renew the bible lock. pick N (with one character, one
+    costume and `by`, the person's name): accept candidate N of a build by eye, also one that failed its score
+    (bible/pending/<CHAR>/body_<costume>[_back].cand<N>.png; view "back" for a back one); the state records who."""
+    if pick >= 0:
+        return _run(["-m", "consistency.bible", _film(film), "accept-bodies", *(characters or []), *(["--costume", costume] if costume else []), "--pick", str(pick), *(["--view", view] if view else []), *(["--by", by] if by else [])], timeout=600)
     return _run(["-m", "consistency.bible", _film(film), "accept-bodies", *(characters or []), *(["--costume", costume] if costume else [])], timeout=600)
 
 
