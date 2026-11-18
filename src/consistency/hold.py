@@ -37,7 +37,14 @@ more, and more every second it moves. The ratio near scale / far scale is measur
 its RATE (Theil-Sen slope over all measured frames, at least 6 spanning 15) decides: near things growing or shrinking
 more than 5 percent a second against far ones fail the take ("render again"; real takes, 18 Nov 2026: the forest dolly
 about 7 percent a second, the good A03 push-ins 2.4 to 2.8, P01 under 1). The rate, not the ratio at the end: on most
-real takes the near matches die after frame 27 to 39 as the ground slides. The horizon is the location's calibration
+real takes the near matches die after frame 27 to 39 as the ground slides. A camera that rises or tracks sideways
+changes no size: the near ground SLIDES past the far background instead (FOREST_LAB F02, round 2: the bench 81 px down
+by frame 80, the trunks within 1 px; it passed). So the middle of the near band is mapped by the near fit and by the
+far fit on every measured frame, and the distance between the two must not grow by more than 1.5 percent of the
+picture's height a second (Theil-Sen slope; F02 3.4, F01 2.6, the good push-ins up to 1.26). Where alive covers most
+of the picture (a forest, "all"), these passes keep living keypoints: trunks, benches and ground are all there is to
+measure from. A camera that PULLED BACK (under x0.92) fails too: taking it back enlarges the picture and blurs it
+(STREET_LAB S02: x0.8354, the car's sharpness 1215 in the still, 365 held at the end). The horizon is the location's calibration
 carried through the still's "frame" (0.5 H when the plate has none, and the report says so). A second, independent net,
 always applied: a room that changes more and more, the share put back over the last third more than 0.17 above the
 first third's and over 0.20, fails the take ("put_back_first_third", "_last_third"; good takes climbed up to 0.13, the
@@ -66,15 +73,17 @@ import numpy as np, cv2
 from . import cfg, compose
 
 MAX_REPAIR = 0.28      # share of the picture (people left out) that may be put back from the room, as the median over the take. The wide proof take needed 0.16 to 0.18 (a 6 to 9 percent push-in re-imagines every edge, and the people's shadows count too) and is right by eye after it
-MAX_SCALE = (0.80, 1.30)      # a camera that went further than this cannot be taken back without showing it
+MAX_SCALE = (0.92, 1.30)      # a camera that went further than this cannot be taken back without showing it. Below 0.92 it pulled back: taking it back enlarges the picture and blurs it (STREET_LAB S02, round 2, 18 Nov 2026: x0.8354, enlarged x1.2, the car's sharpness 1215 in the still, 920 held at frame 0, 365 at frame 120; it passed). Above 1.30 a push-in, which shrinks the frame and loses nothing (was 0.80 to 1.30)
 MAX_VIEW = 1.12      # the most a held take may be framed tighter so that nobody stands in an uncovered border
 CUT_NEAR, CUT_ALONG, CUT_FRAMES = 2, 8, 3      # someone is cut off by a border where their matte lies within 2 px of it along at least 8 px of its length, on at least 3 frames of the take
 TRAVEL_RATE_MAX = 0.05      # near things growing (or shrinking) more than 5 percent a second against far things: the camera travelled through the place and cannot be taken back. FOREST_LAB F01 (18 Nov 2026) dollied along the path, the near bench and the boy grew x1.2 while the one-fit camera read x1.0208: the hold put the room's bench back beside the take's own, two benches, and the take passed. The near/far ratio is measured only on the first 27 to 39 frames of most takes (near matches die as the ground slides), so its RATE decides, not its value at the end. Real takes, 18 Nov 2026, ratio per frame: F01 about 0.003 (7 percent a second, bad); A03 x3 about 0.001 (2.4 to 2.8 percent a second, good: the room stands still, the boy keeps his size); P01 about 0.0003 (under 1, good)
+SLIDE_RATE_MAX = 0.015      # the near ground sliding more than 1.5 percent of the picture's height a second against the far background (the middle of the near band mapped by the near fit and by the far fit; Theil-Sen slope of the distance): the camera moved through the place, as a dolly, a rise or a sideways track. FOREST_LAB F02 (round 2, 18 Nov 2026) rose: the bench slid 81 px down by frame 80 while the trunks held within 1 px, its scale rate read -0.0018 and alive "all" put nothing back, and it passed. SIFT-only, 18 Nov 2026, percent of the height a second: F02 3.40, F01 2.62 (bad); A03 1.03, 1.26, 1.01, P01 0.14, P02 0.00, T02 0.01 (good)
 TRAVEL_RATE_MIN = (6, 15)      # the rate needs at least 6 measured frames spanning at least 15 frames; otherwise it is null
 FAR_BELOW, NEAR_BELOW = 0.10, 0.30      # the camera is fitted again on the still's keypoints above the horizon + 0.10 H (far) and below the horizon + 0.30 H (near), people left out
 TRAVEL_INLIERS, TRAVEL_LATE = 12, 3      # a half counts on a frame with at least 12 inliers; "travel" (the last third's median ratio, for information only) needs 3 such frames in the last third
 CLIMB, CLIMB_END = 0.17, 0.20      # always, travel measured or not (a second, independent net): the share put back over the last third of the take more than 0.17 above the first third's, and over 0.20, is a camera or a place that drifted. Real replays, 18 Nov 2026, first -> last third: F01 0.034 -> 0.248 (bad, +0.21); A03 0.174 -> 0.286, 0.176 -> 0.308, 0.178 -> 0.308, P01 0.076 -> 0.181 (good, up to +0.13). 0.12 / 0.18 failed two good takes (A03 up to +0.132)
 ALIVE_SIGMA = 0.02      # in a living part of the picture (leaves, water, a fire, a screen) the frame and the room are compared blurred at 2 percent of the width: a mass that changed survives it, leaves and ripples do not. STREET_LAB S01 (18 Nov 2026) froze 3.3 percent of the moving tree, FOREST_LAB F01 18 percent of the canopy (its motion halved)
+ALIVE_MOST = 0.80      # alive over more than this share of the picture ("all", a forest): the travel's passes keep living keypoints, there is nothing else to measure from
 ALIVE_KEEP_KP = 60      # the still's keypoints in living parts are left out of the camera fit when at least this many remain outside them
 BAND_KP, BAND_WIDEN = 1500, 0.10      # the travel's own keypoint passes: at most 1500 per band, and a frame's NEAR band searched 0.10 H wider toward the horizon than the still's, so ground that slid is still inside it. The camera fit's 3000 strongest were all foliage and far texture on FOREST_TWO and STREET_TWO (0 near keypoints off the people; 1604 and 1029 without the cap, 18 Nov 2026)
 
@@ -98,11 +107,11 @@ def _curve(x, y, n):
     return np.polyval(co, xs_all)
 
 
-def _scale_of(src, dst):
-    """The size change of one similarity fit (the camera fit's own RANSAC), or None under TRAVEL_INLIERS inliers."""
+def _sim_of(src, dst):
+    """One similarity fit still -> frame (the camera fit's own RANSAC), or None under TRAVEL_INLIERS inliers."""
     if len(src) < TRAVEL_INLIERS: return None
     M, inl = cv2.estimateAffinePartial2D(np.float32(src), np.float32(dst), method=cv2.RANSAC, ransacReprojThreshold=2.5, maxIters=3000)
-    return float(np.hypot(M[0, 0], M[1, 0])) if M is not None and inl is not None and int(inl.sum()) >= TRAVEL_INLIERS else None
+    return M if M is not None and inl is not None and int(inl.sum()) >= TRAVEL_INLIERS else None
 
 
 def _band(gray, sift, y0, y1, people=None):
@@ -114,11 +123,11 @@ def _band(gray, sift, y0, y1, people=None):
     return (np.float32([(q.pt[0], q.pt[1] + y0) for q in k]) if k else np.zeros((0, 2), np.float32)), d
 
 
-def _band_scale(pa, da, pb, db, bf):
-    """The size change between two bands' keypoints: the camera fit's ratio test and similarity RANSAC (_scale_of)."""
+def _band_sim(pa, da, pb, db, bf):
+    """The similarity between two bands' keypoints: the camera fit's ratio test and RANSAC (_sim_of), or None."""
     if da is None or db is None or len(pa) < TRAVEL_INLIERS or len(pb) < 2: return None
     g = [x for x, y in (p for p in bf.knnMatch(da, db, k=2) if len(p) == 2) if x.distance < 0.75 * y.distance]
-    return _scale_of([pa[x.queryIdx] for x in g], [pb[x.trainIdx] for x in g])
+    return _sim_of([pa[x.queryIdx] for x in g], [pb[x.trainIdx] for x in g])
 
 
 def theil_sen(x, y):
@@ -138,6 +147,10 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
     rows on the frame ("own pass", or "mixed" when frames differ; far things hardly move, and a frame band widened
     downward let a busy floor fill its cap: synthetic, 18 Nov 2026, 1 frame of 17 measured). People (`people`, uint8, the still's people
     grown) are left out of every pass, on the frames too (no frame has its own people mask yet at this point).
+    "slide_rate_per_s": where the middle of the near band (x = W/2, halfway between horizon + NEAR_BELOW and the bottom)
+    lands by the near fit against the far fit, the Theil-Sen slope of that distance per second as a share of the
+    height (same TRAVEL_RATE_MIN), the signed components kept in "travel_per_frame" [frame, near, far, dx, dy].
+    Alive over more than ALIVE_MOST of the picture: the passes keep living keypoints ("travel_kept_alive").
     "travel_rate": the slope of the ratio near scale / far scale against the frame number over ALL measured frames
     (Theil-Sen), per frame; "travel_rate_per_s" the same times cfg.FPS; both None under TRAVEL_RATE_MIN (6 frames
     spanning 15). The ratio is measured only on the first 27 to 39 frames of most real takes (near matches die as the
@@ -145,7 +158,7 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
     frames in the last third (None under TRAVEL_LATE of them; a cubic through the ratios read 0.70 and 1.73 on takes
     whose ratios lay at 1.02 and 1.10). "travel_frames": how many frames gave both, "travel_span" from the first to the
     last of them, "travel_late_frames" how many in the last third, "travel_far" / "travel_near" the two scales there,
-    "travel_per_frame" [frame, near, far] for every measured frame. A pure zoom grows near and far alike (1.00); a camera that moves forward
+    "travel_per_frame" [frame, near, far, dx, dy] for every measured frame. A pure zoom grows near and far alike (1.00); a camera that moves forward
     grows near things more.
     alive: uint8, the living parts of the still: its keypoints there are left out of every fit when at least
     ALIVE_KEEP_KP remain outside them ("alive_keypoints_left_out"; 0 = all were used)."""
@@ -159,14 +172,19 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
         onp = on(people) if people is not None else np.zeros(len(pa), bool)
         far_k = (pa[:, 1] < (horizon + FAR_BELOW) * H) & ~onp; near_k = (pa[:, 1] > (horizon + NEAR_BELOW) * H) & ~onp
         bs = cv2.SIFT_create(nfeatures=BAND_KP, contrastThreshold=0.015); gr = prep(ref); hp = people if people is not None else np.zeros((H, W), np.uint8)
-        def still_band(y0, y1):      # the still's own pass on a band; keypoints in living parts left out as in the camera fit
+        # Alive over most of the picture (a forest, "all"): the trunks, the bench and the ground are all there is to tell
+        # that the camera moved, so the travel passes keep living keypoints (F02, 18 Nov 2026: "all" on the forest).
+        # The far side then never uses the camera fit's matches when those had living keypoints taken out.
+        keep_alive = alive is not None and float((alive > 0).mean()) > ALIVE_MOST; shared_ok = not (keep_alive and extra.get("alive_keypoints_left_out"))
+        pr = np.array([W / 2, ((horizon + NEAR_BELOW) * H + H) / 2, 1.0])      # the slide's reference point: the middle of the still's near band
+        def still_band(y0, y1):      # the still's own pass on a band; keypoints in living parts left out as in the camera fit, unless alive covers most of the picture
             q, d = _band(gr, bs, y0, y1, hp)
-            if alive is not None and d is not None and len(q):
+            if alive is not None and not keep_alive and d is not None and len(q):
                 ia = alive[np.clip(q[:, 1].astype(int), 0, H - 1), np.clip(q[:, 0].astype(int), 0, W - 1)] > 0
                 if (~ia).sum() >= ALIVE_KEEP_KP: q, d = q[~ia], d[~ia]
             return q, d
         tt = time.time(); nq = still_band((horizon + NEAR_BELOW) * H, H); fq = None; nfr, ffr, srcs, bt = [], [], [], [time.time() - tt]
-        tr = {}; extra.update(travel=None, travel_rate=None, travel_rate_per_s=None, travel_frames=0, keypoints_far=int(far_k.sum()), keypoints_near=len(nq[0]), keypoints_near_shared=int(near_k.sum()), keypoints_far_own=None)
+        tr = {}; extra.update(travel=None, travel_rate=None, travel_rate_per_s=None, slide_rate_per_s=None, travel_kept_alive=keep_alive, travel_frames=0, keypoints_far=int(far_k.sum()), keypoints_near=len(nq[0]), keypoints_near_shared=int(near_k.sum()), keypoints_far_own=None)
     for i in sorted(set(list(range(0, n, step)) + [n - 1])):
         gi = prep(frames[i]); pb, db = _feat(gi, sift)
         if da is None or db is None or len(pa) < 12 or len(pb) < 12: continue
@@ -176,18 +194,21 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
         if M is None or inl is None or int(inl.sum()) < 12: continue
         got[i] = M
         if horizon is not None:      # far: the camera fit's own matches on far keypoints, else a pass of its own; near: always a pass of its own
-            tt = time.time(); sf = _scale_of([pa[x.queryIdx] for x in g if far_k[x.queryIdx]], [pb[x.trainIdx] for x in g if far_k[x.queryIdx]]); src = "shared"
-            if sf is None:
+            tt = time.time(); Mf = _sim_of([pa[x.queryIdx] for x in g if far_k[x.queryIdx]], [pb[x.trainIdx] for x in g if far_k[x.queryIdx]]) if shared_ok else None; src = "shared"
+            if Mf is None:
                 if fq is None: fq = still_band(0, (horizon + FAR_BELOW) * H); extra["keypoints_far_own"] = len(fq[0])
-                q = _band(gi, bs, 0, (horizon + FAR_BELOW) * H, hp); ffr.append(len(q[0])); sf = _band_scale(*fq, *q, bf); src = "own pass"
-            q = _band(gi, bs, (horizon + NEAR_BELOW - BAND_WIDEN) * H, H, hp); nfr.append(len(q[0])); sn = _band_scale(*nq, *q, bf); bt.append(time.time() - tt)
-            if sf is not None and sn is not None: tr[i] = (sf, sn); srcs.append(src)
+                q = _band(gi, bs, 0, (horizon + FAR_BELOW) * H, hp); ffr.append(len(q[0])); Mf = _band_sim(*fq, *q, bf); src = "own pass"
+            q = _band(gi, bs, (horizon + NEAR_BELOW - BAND_WIDEN) * H, H, hp); nfr.append(len(q[0])); Mn = _band_sim(*nq, *q, bf); bt.append(time.time() - tt)
+            if Mf is not None and Mn is not None:      # the two scales, and where the middle of the near band lands by the near fit against the far fit
+                dx, dy = Mn @ pr - Mf @ pr; tr[i] = (float(np.hypot(Mf[0, 0], Mf[1, 0])), float(np.hypot(Mn[0, 0], Mn[1, 0])), float(dx), float(dy)); srcs.append(src)
     if horizon is not None:
         k_ = srcs.count("shared"); extra.update(travel_frames=len(tr), travel_keypoints=None if not srcs else ("shared" if k_ == len(srcs) else "own pass" if k_ == 0 else f"mixed ({k_} frames shared, {len(srcs) - k_} own pass)"),
                                                  keypoints_near_frame=int(np.median(nfr)) if nfr else None, keypoints_far_frame_own=int(np.median(ffr)) if ffr else None, travel_ms_per_frame=round(1000 * float(np.mean(bt[1:])), 1) if len(bt) > 1 else None)
         kt = sorted(tr); late = [k for k in kt if k >= n - n // 3]; span = (kt[-1] - kt[0]) if kt else 0
         rate = theil_sen(kt, [tr[k][1] / tr[k][0] for k in kt]) if (len(kt) >= TRAVEL_RATE_MIN[0] and span >= TRAVEL_RATE_MIN[1]) else None
-        extra.update(travel_rate=None if rate is None else round(rate, 6), travel_rate_per_s=None if rate is None else round(rate * cfg.FPS, 4), travel_span=span, travel_late_frames=len(late), travel_per_frame=[[k, round(tr[k][1], 4), round(tr[k][0], 4)] for k in kt])
+        slide = theil_sen(kt, [np.hypot(tr[k][2], tr[k][3]) for k in kt]) if rate is not None else None
+        extra.update(travel_rate=None if rate is None else round(rate, 6), travel_rate_per_s=None if rate is None else round(rate * cfg.FPS, 4), slide_rate_per_s=None if slide is None else round(slide / H * cfg.FPS, 4),
+                     travel_span=span, travel_late_frames=len(late), travel_per_frame=[[k, round(tr[k][1], 4), round(tr[k][0], 4), round(tr[k][2], 1), round(tr[k][3], 1)] for k in kt])
         if len(late) >= TRAVEL_LATE:
             extra.update(travel=round(float(np.median([tr[k][1] / tr[k][0] for k in late])), 4), travel_far=round(float(np.median([tr[k][0] for k in late])), 4), travel_near=round(float(np.median([tr[k][1] for k in late])), 4))
     if len(got) < 3: return None, {"measured": len(got), "lost": n, **extra}
@@ -232,7 +253,8 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     horizon: the still's horizon row (share of its height, from the location's calibration; 0.5 when None, and the
     report says "horizon_assumed"). The camera is fitted again on far and on near features (camera_path): a camera
     that travelled through the place grows near things more than far ones, and cannot be taken back, however well
-    one fit over the whole frame seems to match (the take fails, "travel_rate_per_s"). Separately and always, a share
+    one fit over the whole frame seems to match (the take fails, "travel_rate_per_s"); a camera that rose or tracked
+    slides the near ground past the far background ("slide_rate_per_s"), and fails too. Separately and always, a share
     put back that climbs through the take fails it ("put_back_first_third", "put_back_last_third").
     alive: uint8 mask of the living parts of the picture (leaves, water, a fire, a screen; 0 elsewhere) or None. There
     the take's own pixels stay unless a mass changed: the difference is taken on both pictures blurred at ALIVE_SIGMA
@@ -250,6 +272,8 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     info.update(horizon_y=round(hz, 4), horizon_assumed=horizon is None, alive=alive is not None, alive_share=round(float(alive.mean()), 4) if alive is not None else 0.0)
     if Ms is None:
         return None, {"ok": False, "problem": "the take could not be matched to its start still (too dark or too different): the camera cannot be held", **info}
+    if info["scale_far"] < MAX_SCALE[0]:
+        return None, {"ok": False, "problem": f"the camera pulled back x{info['scale_far']:.2f}: taking it back would enlarge the picture and blur it; render again", **info}
     if not MAX_SCALE[0] <= info["scale_far"] <= MAX_SCALE[1]:
         return None, {"ok": False, "problem": f"the camera went too far to take back (x{info['scale_far']} against the start still)", **info}
     n = len(frames); ones = np.full((H, W), 255, np.uint8); refb = cv2.GaussianBlur(ref, (0, 0), 3).astype(np.float32); sa = ALIVE_SIGMA * W; refa = cv2.GaussianBlur(ref, (0, 0), sa).astype(np.float32) if alive is not None else None; alive_sh = []
@@ -308,12 +332,14 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
             if d_: hits[e].append((i, d_))
     reach = [max(d_ for _, d_ in h) if len(h) >= CUT_FRAMES else 0 for h in hits]      # a cut on one or two frames is a matte blip, not a person
     med = float(np.median(shares)); worst = float(np.max(shares)); t3 = n // 3; first, last = float(np.mean(shares[:t3])), float(np.mean(shares[n - t3:]))
-    climb = last - first > CLIMB and last > CLIMB_END; rs = info.get("travel_rate_per_s"); travelled = rs is not None and abs(rs) > TRAVEL_RATE_MAX
+    climb = last - first > CLIMB and last > CLIMB_END; rs = info.get("travel_rate_per_s"); travelled = rs is not None and abs(rs) > TRAVEL_RATE_MAX; sl = info.get("slide_rate_per_s"); slid = sl is not None and sl > SLIDE_RATE_MAX
     rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "put_back_first_third": round(first, 4), "put_back_last_third": round(last, 4), "climbing": bool(climb), "rim_px": rim, "view": None, "frames": len(out)}
     if alive is not None: rep["alive_put_back"] = round(float(np.median(alive_sh)), 4)      # the median share of the living parts (people left out) that was put back
     if any(h for h in hits):
         rep["cut_by_border"] = {s_: {"frames": len(h), "first": h[0][0], "last": h[-1][0], "deepest_px": max(d_ for _, d_ in h)} for s_, h in zip(("top", "bottom", "left", "right"), hits) if h}
-    if travelled:      # first: a take that travelled is not one the hold can mend, whatever else it shows
+    if slid and not travelled:      # first: a take whose camera moved through the place is not one the hold can mend, whatever else it shows
+        return None, dict(rep, ok=False, frames=0, problem=f"the camera moved through the place (near ground slid {sl * 100:.1f} percent of the picture's height a second against the far background): it cannot be taken back; render again")
+    if travelled:
         return None, dict(rep, ok=False, frames=0, problem=f"the camera travelled (near things grew {rs * 100:.1f} percent a second against far things): a camera that moves through the place cannot be taken back; render again")
     if any(reach):
         view = view_box(reach, W, H); rep["view"] = view; rep["reach"] = dict(zip(("top", "bottom", "left", "right"), reach))
@@ -398,7 +424,7 @@ def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, 
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(dst)], check=True); tmp.unlink()
     rep["seconds"] = round(time.time() - t, 1)
     fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
-    tv_ = f"near against far {rep['travel_rate_per_s'] * 100:+.1f}% a second" if rep.get("travel_rate_per_s") is not None else f"travel not measured ({rep.get('travel_frames', 0)} frames)"
+    tv_ = f"near against far {rep['travel_rate_per_s'] * 100:+.1f}% a second in size, {rep['slide_rate_per_s'] * 100:.1f}% of the height a second in place" if rep.get("travel_rate_per_s") is not None else f"travel not measured ({rep.get('travel_frames', 0)} frames)"
     log(f"[hold] {pathlib.Path(dst).name}: camera taken back (it had gone x{rep['scale_far']}, {rep['shift_far'] * 100:.1f}% of the width, {tv_}){fr_}, {rep['put_back_median'] * 100:.1f}% of the room put back{'' if rm is not None else ' from the still'} (most {rep['put_back_most'] * 100:.1f}%; {rep['put_back_first_third'] * 100:.1f}% in the first third, {rep['put_back_last_third'] * 100:.1f}% in the last){', living parts kept' if rep.get('alive') else ''}, {rep['seconds']}s")
     return rep
 

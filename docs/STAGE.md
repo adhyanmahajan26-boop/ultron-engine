@@ -428,7 +428,7 @@ camera that moves through the place does not: near things grow more than far one
 take (FOREST_LAB F01, 18 Nov 2026) dollied forward along the path: the near bench and the boy grew x1.2 while the far
 trees hardly changed. One fit over the whole frame follows the far features and read x1.02, the hold took 2 percent
 back and put the room back where the frame differed, and the held take showed two benches (the room's at its old
-place, the take's own beside the boy). It passed. Two tests now catch such a take, independently:
+place, the take's own beside the boy). It passed. Four tests now catch a camera the hold cannot take back:
 
 1. **Near things grow faster than far ones.** The camera is also fitted on the still's far features (above the
    horizon + 0.10 of the height) and on its near ones (below the horizon + 0.30), people left out, on every frame where
@@ -444,9 +444,25 @@ place, the take's own beside the boy). It passed. Two tests now catch such a tak
    This is for the measure only: the camera that is taken back is fitted as before. The horizon is the location's
    calibration, carried through the still's `frame` (`hold.horizon_y`, `hold.horizon_from`; 0.5 of the height when
    the plate has no calibration). `hold.travel` (the median ratio over the last third) is kept for information.
-2. **The room keeps changing more and more.** Always, measured travel or not: when the share put back over the last
+2. **The near ground slides past the far background.** A camera that rises or tracks sideways changes no size: in
+   the round-2 forest take (F02, 18 Nov 2026) the bench slid 81 px down by frame 80 while the trunks held within
+   1 px, the size rate read -0.2 percent a second, and it passed. The middle of the near band is mapped by the near
+   fit and by the far fit on every measured frame; when the distance between the two grows by more than **1.5
+   percent of the picture's height a second** (`hold.slide_rate_per_s`, same slope and same 6 frames over 15), the
+   take fails: *the camera moved through the place (near ground slid N percent of the picture's height a second
+   against the far background) ... render again*. This sees a dolly, a rise and a sideways track alike. Measured:
+   F02 3.4, F01 2.6 (bad); A03 1.0 to 1.26, P01 0.14, P02 and T02 0.0 (good). Where `alive` covers most of the
+   picture (over 80 percent, or `"all"`), these measurements keep the living keypoints: trunks, benches and ground
+   are all there is to tell that the camera moved (`hold.travel_kept_alive`).
+3. **The camera pulled back.** Under **x0.92** against the still the take fails: *the camera pulled back x0.NN:
+   taking it back would enlarge the picture and blur it*. The round-2 street take pulled back to x0.835; held, the
+   car's sharpness (Laplacian variance) fell from 1215 in the still to 920 at the first frame and 365 at the last.
+   A push-in (up to x1.30) shrinks the frame and loses nothing.
+4. **The room keeps changing more and more.** Always, measured travel or not: when the share put back over the last
    third of the take is more than **0.17** above the first third's and over **0.20**, the take fails
    (`hold.put_back_first_third`, `hold.put_back_last_third`; the forest dolly +0.21 to 0.25, good takes up to +0.13).
+   The border a push-in uncovers is filled from the room and counts as put back here: a synthetic push to x1.20 climbs
+   from 4 to 22 percent and fails this test (18 Nov 2026), and the A03 push-ins (x1.15 to x1.18) come within 0.04 of it.
 
 The fix is the prompt (a camera that stays where it is),
 not `"camera": "free"`, unless the move is wanted: then it needs a layout clip from the blockout.
