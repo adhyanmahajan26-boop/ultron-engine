@@ -91,9 +91,14 @@ not rooms"). A still that uses none of this gets exactly the prompt and numbers 
 - Place: `e` = (drawn feet - `at`) / target height must lie in -0.10 to +0.20. Standing, walking, running, leaning,
   crouching, kneeling and sitting on the floor are FITTED when the size or the place is off (one scale 0.40 to
   1.35 about the feet, never larger than the edit drew it; feet in the band stay, feet outside it move to the target,
-  at most 0.75 target heights): far, small people (down to about 70 px tall) are possible now. A sitter is only checked: put `at` under the front of
-  the seat.
-- A cut already sent is never sent again (the edit is deterministic).
+  at most 0.75 target heights): far, small people (down to about 70 px tall) are possible now.
+- Sitters (on a chair, a bench, a bed's edge, a wall): `at` is the floor point under the FRONT of the seat. They are
+  sized by the head over that point (legs hidden by a table do not matter), accepted from 0.88 to 1.12, checked only
+  across (within 0.6 of the target's width), never fitted.
+- A cut already sent, or one within 4 px of it, is never sent again (the edit is deterministic). After "the edit
+  painted a new room" the next cut is half as large again (never so large that the fit would go under 0.45).
+- A soft contact shadow is added under feet where the edit drew none (under 12 percent darkening): `"shadow": false`
+  switches it off with the rest.
 - Dark places: a figure is held to 1.8 x the plate's light round it (mean of the 50th and 75th percentile, + 12);
   `"exposure": 0.7` overrides. Its colours are never moved toward the plate's.
 
