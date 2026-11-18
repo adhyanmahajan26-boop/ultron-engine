@@ -298,7 +298,10 @@ Usual heights to use as references (metres, from the ground to the top):
      width of `at`, else "not seated where "at" says (N px to the left/right)". A sitter's cut always holds the whole
      target box and the floor point, whatever a size correction says (CAFE_TWO tries 1 and 3 had their bottom edge
      60 px above `at` and could never pass). The layout record keeps the floor point as `ground_y` and the drawn extent
-     as `feet_y`, as for `"feet": "off"`.
+     as `feet_y`, as for `"feet": "off"`. A sitter cut in two by a tabletop is one figure: the edit drew CAFE_TWO's
+     NAINA whole, but the matte split her into torso and lap-and-legs and only the torso was laid (floating behind the
+     table over an empty chair). Every new part below the first that overlaps her target is laid with it, and the
+     still's `bodies` check takes the extent of a sitter's parts (a part covering 30 percent of the wanted width counts).
    - People the plate's own bottom edge cuts: as before (their lowest row says nothing).
    - The edit is deterministic: a cut already sent is never sent again (it would come back the same picture), nor one
      within 4 px of it on every edge (FOREST_SIT: two cuts 2 px apart, both paid for). Four tries of the same clamped
