@@ -214,6 +214,10 @@ The shot then uses that still (and `end_still`) together with its `control` clip
 Full-length masters: `python -m consistency.bible <film> bodies [CHAR] [--costume day]` makes `body_<costume>.png`
 and `body_<costume>_back.png` with cut-outs from each costume's key master. Every costume must say what is worn below
 the waist (`"legs"` in bible.json). Without them a person's legs and shoes are invented by the edit, per shot.
+Look at every back master on the bible sheet for front details drawn on the back (a button placket or a chest pocket
+down the back: 18 Nov 2026, ISHAAN night, NAINA day and night). Redo one alone with
+`bodies CHAR --costume X --view back --force` (`bible_bodies(..., view="back", force=True)`): the front master is not
+touched. Then accept it (`accept-bodies`) and renew the lock.
 
 Dummy postures in a blocking: `standing`, `sitting` (on an edge, shins down), `sitting_up` (legs stretched out, as in
 bed), `lying` (on the back at `seat_m`; `facing` is where the top of the head points). `facing` is in the room: 180

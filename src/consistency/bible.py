@@ -16,10 +16,11 @@ Project layout (inside a film folder):
   bible/bible.lock.json     sha256 of every master; scene work refuses to run if anything changed after the lock
 
 usage: python -m consistency.bible <project> build [CHAR ...] | sheets | lock [--by NAME] | approve --by NAME | verify | status
-       python -m consistency.bible <project> bodies [CHAR ...] [--costume day] [--force] [--no-facefix]
+       python -m consistency.bible <project> bodies [CHAR ...] [--costume day] [--view back|front] [--force] [--no-facefix]
            full-length standing pictures, front and back, per costume: what a whole person is placed from in a still.
            Each costume needs "legs" in bible.json. They are made in bible/pending/<CHAR>/ (with every candidate) and do
-           not touch the lock; the character sheet shows them as WAITING.
+           not touch the lock; the character sheet shows them as WAITING. --view back --force makes a back master
+           again without touching the front (look at every back on the sheet for front details drawn on the back).
        python -m consistency.bible <project> accept-bodies [CHAR ...] [--costume day]
            after a person approved them: they become masters (then renew the lock).
        python -m consistency.bible <project> recut-bodies [CHAR ...]
@@ -301,7 +302,11 @@ class Bible:
 
     # ------------------------------------------------------------ full-length masters
     BODY = {"front": "standing upright and relaxed, facing the camera, arms hanging loosely at the sides, feet a little apart, neutral calm expression, mouth closed",
-            "back": "standing upright and relaxed, seen from directly behind with the back to the camera, the face not visible at all, arms hanging loosely at the sides, feet a little apart"}
+            # The back is an edit of the front, and the costume words describe the front (a buttoned shirt): the edit drew a placket
+            # and a chest pocket down the back (18 Nov 2026: ISHAAN night, NAINA day and night). Said positively, naming nothing
+            # that is not wanted (in this model naming a thing draws it).
+            "back": "standing upright and relaxed, seen from directly behind with the back to the camera, the face not visible at all, arms hanging loosely at the sides, feet a little apart. "
+                    "From behind only the back of the clothes shows: one smooth, unbroken panel of the same cloth and the same pattern from the neck down to the hem, with nothing fastened or stitched onto it"}
     BODY_SIZES = ["768x1344", "720x1280", "832x1472"]
 
     def body(self, cid, costume, back=False):
@@ -309,7 +314,7 @@ class Bible:
         p = self.M / cid / f"body_{costume}{'_back' if back else ''}.rgba.png"
         return p if p.exists() else None
 
-    def build_bodies(self, cid, log=print, force=False, costumes=None, facefix=True):
+    def build_bodies(self, cid, log=print, force=False, costumes=None, facefix=True, views=None):
         """Full-length standing masters, front and back, for every costume: what a whole person is placed from when a
         shot shows more than head and shoulders. The front is an edit of the costume's key master; the back is an edit
         of that front (so the clothes stay the same). Extending a head-and-shoulders master to full length makes the
@@ -317,7 +322,13 @@ class Bible:
         back onto every front candidate (face swap from the gallery, detail carried over) before it is judged, and it
         is judged by two networks: the gallery's own and an independent one. Every candidate is kept on disk as
         body_<costume>[_back].cand<N>.png so a person can see what was rejected. They do not go into the identity
-        gallery. Each costume must say what is worn below the waist: "legs" in bible.json."""
+        gallery. Each costume must say what is worn below the waist: "legs" in bible.json.
+        views: None for both, or some of ("front", "back"). With force and views=("back",) only the back is made again,
+        from the same front as always (the pending one if one is waiting, else the master); the front master, its
+        cut-out, its pending files and its records are not touched, so the lock's front stays as it is."""
+        views = ("front", "back") if views is None else tuple(views)
+        if not views or any(v_ not in self.BODY for v_ in views):
+            raise BibleError(f"views must be some of front and back, not {list(views)}")
         c = self.chars[cid]; st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); bodies = st.setdefault("bodies_pending", {})
         seed_emb = faces.detect(faces.read(self.seed(cid)))[0]["emb"]; style = self.spec.get("style", ""); need = self.T.get("body_id", 0.42)
         pend = self.D / "pending" / cid; pend.mkdir(parents=True, exist_ok=True)      # NOT under masters/: an unapproved picture must never touch the lock
@@ -341,6 +352,7 @@ class Bible:
             never = " ".join(x for x in (self.spec.get("never"), c.get("never"), cs.get("never")) if x)      # film, character or costume wide "never" text
             rec = bodies.setdefault(cos, {})
             for view in ("front", "back"):
+                if view not in views: continue
                 out = pend / f"body_{cos}{'_back' if view == 'back' else ''}.png"; rgba = out.with_suffix(".rgba.png"); live = self.M / cid / out.name
                 if not force and (live.exists() or (out.exists() and rgba.exists() and rec.get(view) and not rec[view].get("failed"))):
                     continue      # already accepted, or already waiting for a person
@@ -631,12 +643,13 @@ def main(argv):
     by = rest[rest.index("--by") + 1] if "--by" in rest else None
     if cmd == "build":
         b.build(only=[a for a in rest if not a.startswith("--")] or None, force="--force" in rest); b.sheets()
-    elif cmd == "bodies":      # bodies [CHAR ...] [--costume day] [--force]: full-length front and back masters
-        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; skip = set(cos) | {"--costume", "--force", "--no-facefix"}
+    elif cmd == "bodies":      # bodies [CHAR ...] [--costume day] [--view back|front] [--force]: full-length front and back masters (--view back --force: the back alone again)
+        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; vw = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--view" and i + 1 < len(rest)]
+        skip = set(cos) | set(vw) | {"--costume", "--view", "--force", "--no-facefix"}
         only = [a_ for a_ in rest if a_ not in skip and not a_.startswith("--")]
         for cid in b.chars:
             if only and cid not in only: continue
-            b.build_bodies(cid, force="--force" in rest, costumes=cos or None, facefix="--no-facefix" not in rest)
+            b.build_bodies(cid, force="--force" in rest, costumes=cos or None, facefix="--no-facefix" not in rest, views=tuple(vw) or None)
         b.sheets()
     elif cmd == "accept-bodies":      # accept-bodies [CHAR ...] [--costume day]: after a person approved the pending pictures
         cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; only = [a_ for a_ in rest if a_ not in set(cos) | {"--costume"} and not a_.startswith("--")]

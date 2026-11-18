@@ -100,7 +100,8 @@ at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with thei
 - `exposure`: 0.7 makes the figure darker by hand. Without it a figure more than three times as bright as the
   brightest tenth of its surroundings is brought down to that (a boy in pale pyjamas glowed in a moonlit room).
 - `costume` is taken from the scene's cast. The reference for who they are is the full-length master
-  (`bible bodies`), the back one for `away`.
+  (`bible bodies`), the back one for `away`. A back master with the front of the garment drawn on it (buttons down the
+  back) carries that into every still: redo it alone with `bodies CHAR --costume X --view back --force`, accept, renew the lock.
 
 Preview before spending an edit, then build:
 

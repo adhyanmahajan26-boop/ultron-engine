@@ -560,13 +560,15 @@ def stage_still(film: str, scene: str, still: str) -> dict:
 
 
 @mcp.tool()
-def bible_bodies(film: str, characters: list[str] | None = None, costume: str = "", force: bool = False) -> dict:
+def bible_bodies(film: str, characters: list[str] | None = None, costume: str = "", force: bool = False, view: str = "") -> dict:
     """Full-length standing pictures, front and back, per costume: what a whole person is placed from in a still (the
     other masters are head and shoulders). Each costume needs "legs" in bible.json (what is worn below the waist and on
     the feet). The master face is swapped back onto each front candidate and judged by two networks. They are made in
     bible/pending (the lock is not touched) and shown as WAITING on the character sheets; after a person approves:
-    accept_bodies, then renew the bible lock. Background job (GPU)."""
-    return _job("bodies", ["-m", "consistency.bible", _film(film), "bodies", *(characters or []), *(["--costume", costume] if costume else []), *(["--force"] if force else [])], " ".join(characters or ["all"]))
+    accept_bodies, then renew the bible lock. Background job (GPU). view "back" or "front" makes only that one;
+    view="back" with force=True redoes a back master (front details drawn on the back) without touching the front
+    master every still is placed from."""
+    return _job("bodies", ["-m", "consistency.bible", _film(film), "bodies", *(characters or []), *(["--costume", costume] if costume else []), *(["--view", view] if view else []), *(["--force"] if force else [])], " ".join(characters or ["all"]))
 
 
 @mcp.tool()

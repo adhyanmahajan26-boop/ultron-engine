@@ -74,7 +74,8 @@ line. One extra door, handle, bench or window is a reject: run `replate` again, 
 Give the shot a `"blocking"`, then make its still from it: `"stills": {"X": {"recipe": "blocking", "shot": "ID", "frame": "0"}}`
 (`"last"` for an end still). The room plate must be adopted from the blockout and the characters need full-length
 masters (`bible bodies`, each costume with `"legs"`), or standing people fall back to grey dummies that the edit has to
-draw. Preview with `blockout still <SCENE> <SHOT>`: look at the base picture and at `people[].mode` and `toward_deg`
+draw. Look at every back master on the bible sheet for front details drawn on the back (buttons, a pocket); redo one
+with `bible_bodies(film, [CHAR], costume, view="back", force=True)` (the front is not touched), then accept and re-lock. Preview with `blockout still <SCENE> <SHOT>`: look at the base picture and at `people[].mode` and `toward_deg`
 before spending an edit. Old `compose` stills (crop, scale, x, y) are only for close-ups of one face.
 
 ## Reading `bodies` and `sized` (18 Nov 2026)
