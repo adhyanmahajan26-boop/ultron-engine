@@ -45,9 +45,13 @@ def anchor_of(scene, shot):
     keyframes, a layout clip or h3. Why only talk by default (19 Nov 2026): on A03 (a beat, the boy is to pick the doll
     up) the anchor at 0.7 held the camera and the doll, and the boy never picked it up: he stepped toward the window
     and was back in his start pose at frames 48 and 96. A held shot where someone must DO something asks for it itself.
+    A shot rendered with overscan (consistency.overscan) gets no anchor by default (19 Nov 2026): the anchor held the
+    camera and froze the people with it (head motion 9.6 -> 4.3, listeners 5-8 -> 0.1-0.5); with overscan the hold takes
+    the camera back without a border reaching anyone. An "anchor" written on the shot is still used.
     -> {"frames": [int, ...], "strength": float} or None"""
+    from . import overscan
     a = shot.get("anchor")
-    if a is False or a is None and not (hold_applies(scene, shot) and shot.get("kind", "beat") == "talk"): return None
+    if a is False or a is None and not (hold_applies(scene, shot) and shot.get("kind", "beat") == "talk" and overscan.plan(scene, shot) is None): return None
     if shot.get("control") or shot.get("keyframes") or (shot.get("end_still") and shot["end_still"] != shot.get("still")): return None
     a = dict(ANCHOR_DEFAULT, **(a if isinstance(a, dict) else {})); n = int(shot["frames"]); fr = []
     for f in a["frames"]:
@@ -60,25 +64,32 @@ def anchor_of(scene, shot):
 
 
 def render(scene, shot, seed, out, log=print):
+    """One LTX (or h3) take of a shot into `out`. With overscan (consistency.overscan) the take is rendered on the wider
+    render still at its size (the start still, an end still or keyframe that is the start still, and an anchor all use
+    it); the hold cuts it back to the frame. -> (ok, seconds)"""
     if video_model(scene, shot) == "h3":
         return render_h3(scene, shot, seed, out, log)
-    common =["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(cfg.H), "--width", str(cfg.W), "--frames", str(shot["frames"]),
+    from . import overscan
+    ov = overscan.prepare(scene, shot, log); W_, H_ = (ov["box"][2], ov["box"][3]) if ov else (cfg.W, cfg.H)
+    pic = lambda n: pathlib.Path(ov["files"]["still"]) if (ov and n == shot["still"]) else scene.still_path(n)      # the start still (and the same picture as end still or keyframe): the wide render still
+    common =["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(H_), "--width", str(W_), "--frames", str(shot["frames"]),
               "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out)]
     if shot.get("control"):      # the take follows a grey layout clip (camera, framing, movement); the still sets who and how it looks
         ctrl = layout.prepare(scene, shot, log)
         cmd = ["uv", "run", "ltx-2-mlx", "ic-lora", *common, "--lora", str(layout.LORA), "1.0", "--video-conditioning", str(ctrl), str(shot.get("control_strength", 1.0))]
     else:
         cmd = ["uv", "run", "ltx-2-mlx", "generate", "--distilled", *common]
-    cmd += ["--image", str(scene.still_path(shot["still"])), "0", "1.0"]
+    cmd += ["--image", str(pic(shot["still"])), "0", "1.0"]
     if shot.get("end_still"):
-        cmd += ["--image", str(scene.still_path(shot["end_still"])), str(shot["frames"] - 1), str(shot.get("end_strength", 1.0))]
+        cmd += ["--image", str(pic(shot["end_still"])), str(shot["frames"] - 1), str(shot.get("end_strength", 1.0))]
     for kf in shot.get("keyframes", []):   # optional middle anchors: {"still": NAME, "frame": 24, "strength": 0.8}
-        cmd += ["--image", str(scene.still_path(kf["still"])), str(kf["frame"]), str(kf.get("strength", 1.0))]
+        cmd += ["--image", str(pic(kf["still"])), str(kf["frame"]), str(kf.get("strength", 1.0))]
     an = anchor_of(scene, shot)
     for f in (an or {}).get("frames", []):      # the start still again at reduced strength: the camera is held to it (anchor_of)
         if shot.get("end_still") and f == shot["frames"] - 1: continue      # an end_still of the same picture already pins the last frame
-        cmd += ["--image", str(scene.still_path(shot["still"])), str(f), str(an["strength"])]
+        cmd += ["--image", str(pic(shot["still"])), str(f), str(an["strength"])]
     if an: log(f"[take] {shot['id']} seed {seed}: start still anchored at frames {an['frames']}, strength {an['strength']}")
+    if ov: log(f"[take] {shot['id']} seed {seed}: overscan: rendered {W_}x{H_} on the staged picture round the frame (x{ov['zoom'][0]:.2f} across, x{ov['zoom'][1]:.2f} down); cut back to the frame after the hold")
     t = time.time()
     with heavy("ltx", log):
         rc = subprocess.run(cmd, cwd=cfg.LTX_RUNNER, stdout=open(scene.D / "logs" / f"ltx_{out.stem}.log", "w"), stderr=subprocess.STDOUT).returncode
@@ -313,10 +324,13 @@ def hold_take(scene, shot, out, log=print):
     rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True); raw = rawd / (out.stem + ".unheld.mp4"); rp = rawd / (out.stem + ".hold.json")
     if raw.exists() and rp.exists(): return dict(json.loads(rp.read_text()), again=True)
     src = raw if raw.exists() else out
+    from . import overscan
     sp = scene.still_path(shot["still"]); rm = sp.with_name(f"{shot['still']}.room.png"); spec = scene.spec["stills"][shot["still"]]
     if not rm.exists():      # a still staged before the room picture was kept: it is the plate (cut to the still's frame), nothing is generated
         cv2.imwrite(str(rm), stage.room(scene, spec, shot["still"])[0])
     hz, hz_from = stage.horizon_of(scene, spec, shot["still"]); al = stage.alive(scene, spec, shot["still"], shot)
+    ov = overscan.prepare(scene, shot, log) if _rendered_wide(src, scene, shot) else None      # an overscan take: held on the wide pictures, cut to the frame
+    if ov: al_w = overscan.alive(scene, ov, shot); hz_w, _ = overscan.horizon(scene, ov)
     own = "alive" in shot; ap = (rawd / f"{out.stem}.alive.png") if own else sp.with_name(f"{shot['still']}.alive.png")
     if al is not None:
         old = cv2.imread(str(ap), cv2.IMREAD_GRAYSCALE) if ap.exists() else None
@@ -324,7 +338,11 @@ def hold_take(scene, shot, out, log=print):
     elif ap.exists() and not own: log(f"[take] {shot['id']}: nothing is alive in {shot['still']} now: its old living parts moved aside as {_aside(ap).name}")
     dt = shot.get("detail", "room")
     if dt not in ("room", "take"): raise ValueError(f"shot {shot['id']}: \"detail\" is {dt!r}; it is \"room\" (the default: where nobody is and nothing lives, the plate's fine detail) or \"take\" (the take's own everywhere)")
-    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"), horizon=hz, alive=al, detail=dt)
+    tmp = out.with_suffix(".held.mp4")
+    if ov:
+        rep = hold.hold_clip(src, ov["files"]["still"], tmp, log=lambda *_: None, room=ov["files"]["room"], people=ov["files"]["people"], horizon=hz_w, alive=al_w, detail=dt, keep=ov["keep"])
+        rep["overscan"] = {k: ov[k] for k in ("factor", "box", "keep", "zoom", "default")}
+    else: rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"), horizon=hz, alive=al, detail=dt)
     rep["horizon_from"] = hz_from if hz is not None else f"none ({hz_from}): 0.5 of the height assumed"
     if al is not None: rep["alive_from"] = "the shot" if own else ("the still" if "alive" in spec else "the location")
     if rep.get("ok") and tmp.exists():
@@ -334,10 +352,22 @@ def hold_take(scene, shot, out, log=print):
             if old.exists(): log(f"[take] {shot['id']}: the face swap of the earlier hold moved aside as clips/_raw/{_aside(old).name}")
         fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
         tv_ = f", near against far {rep['travel_rate_per_s'] * 100:+.1f}% a second" if rep.get("travel_rate_per_s") is not None else ", travel not measured"
-        log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}{tv_}, {rep['put_back_median'] * 100:.0f}% of the room put back{fr_}{', living parts kept' if rep.get('alive') else ''}); raw render kept as clips/_raw/{raw.name}")
+        ov_ = f", rendered {rep['rendered'][0]}x{rep['rendered'][1]} round the frame and cut back to it" if rep.get("overscan") else ""
+        log(f"[take] {shot['id']}: held on its start still{ov_} (the camera had gone x{rep['scale_far']}{tv_}, {rep['put_back_median'] * 100:.0f}% of the room put back{fr_}{', living parts kept' if rep.get('alive') else ''}); raw render kept as clips/_raw/{raw.name}")
     else:
         tmp.unlink(missing_ok=True); log(f"[take] {shot['id']}: could not be held on its start still: {rep.get('problem')}")
     rp.write_text(json.dumps(rep, indent=1)); return rep
+
+
+def _rendered_wide(clip, scene, shot):
+    """Was this take rendered with overscan: its picture is the overscan render size, not the film's. A take rendered
+    before overscan existed (or with it off) is held as it always was. -> bool"""
+    from . import overscan
+    p = overscan.plan(scene, shot)
+    if p is None: return False
+    import cv2
+    cap = cv2.VideoCapture(str(clip)); wh = (int(cap.get(3)), int(cap.get(4))); cap.release()
+    return wh == (p["box"][2], p["box"][3])
 
 
 def face_first(scene, shot, out, ts, log=print):
@@ -506,14 +536,15 @@ def unflag(scene, shot_id):
 
 def take_tag(scene, shot, anchored=True):
     """Six characters that name one exact prompt + length + start/end frame (+ the video model when it is not ltx, + the
-    anchor when there is one). Change any of them and old takes are not reused. anchored=False: the tag the take had
+    anchor when there is one, + the overscan render box when there is one). Change any of them and old takes are not reused. anchored=False: the tag the take had
     before anchors existed (19 Nov 2026), so a take accepted then is not thrown away for it."""
     import hashlib
+    from . import overscan
     vm = video_model(scene, shot)      # 18 Nov 2026: an LTX take of a shot is never taken for its H3 take; with ltx the signature is what it always was
-    an = anchor_of(scene, shot) if anchored and vm == "ltx" else None
+    an = anchor_of(scene, shot) if anchored and vm == "ltx" else None; ov = overscan.plan(scene, shot) if anchored else None
     sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)]
                    + ([layout.signature(scene, shot)] if shot.get("control") else []) + ([f"video={vm}"] if vm != cfg.DEFAULT_MODELS["video"] else [])
-                   + ([f"anchor={an['frames']}@{an['strength']}"] if an else []))
+                   + ([f"anchor={an['frames']}@{an['strength']}"] if an else []) + ([overscan.signature(ov)] if ov else []))
     return hashlib.sha1(sig.encode()).hexdigest()[:6]
 
 
@@ -554,6 +585,14 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
             rec = {"id": sid, "status": "blocked", "why": f"layout: {e}", "takes": []}
             rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
             log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
+    try:      # overscan (consistency.overscan): the wide render still is made before a render is spent, or the shot is blocked saying why
+        from . import overscan
+        ov = overscan.prepare(scene, shot, log)
+        if ov: log(f"[take] {sid}: overscan x{ov['zoom'][0]:.2f} across, x{ov['zoom'][1]:.2f} down: rendered {ov['box'][2]}x{ov['box'][3]} round the frame" + (" (the default for a held shot on a framed still)" if ov["default"] else ""))
+    except ValueError as e:
+        rec = {"id": sid, "status": "blocked", "why": f"overscan: {e}", "takes": []}
+        rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
+        log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
     N = max_takes or shot.get("takes", scene.T["takes"]); results = []
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()

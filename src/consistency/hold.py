@@ -245,7 +245,7 @@ def _people(frame, fast=True):      # fast: the quicker matte network, for video
     return keep
 
 
-def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=None, alive=None, detail="room", room_objects=True, force=False):
+def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=None, alive=None, detail="room", room_objects=True, force=False, keep=None):
     """-> (held frames, report). still: the start still at the frames' size (the camera is matched to it). room: the
     same view with nobody in it (what is put back). Without it the still itself is used, which is only right while
     nobody leaves the place the still has them in: where someone leans or steps away, the still would put them back
@@ -280,8 +280,16 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     out of every frame's people, and there only ROOM_OBJ_GUARD px round people (not the 20 px strip) stay the take's.
     Report "room_objects_share" (of the picture) and "room_objects_put_back" (the median share of them put back).
     False: as before. force: the held frames are returned even when the take fails (for looking at; the report still
-    says it failed)."""
+    says it failed).
+    keep (19 Nov 2026, overscan): [x0, y0, w, h], the part of the picture the film shows, when the take was rendered on
+    a WIDER cut of the staged picture than its frame (consistency.overscan). The camera is fitted and taken back on the
+    whole wide picture, and the held frames are then cut to `keep`. Everything the hold judges is judged on that part:
+    the share put back and its climb (MAX_REPAIR, CLIMB), whether someone is cut off by an uncovered border, and the
+    tighter view (in `keep`'s own pixels, the frame the checks read); the wide picture's own shares are reported as
+    "put_back_wide". A border the drift uncovers outside `keep` is never seen, so nobody standing in it costs a reframe."""
     H, W = frames[0].shape[:2]; ref = room if room is not None else still
+    kx0, ky0, kw, kh = [int(v) for v in keep] if keep is not None else (0, 0, W, H); kx1, ky1 = kx0 + kw, ky0 + kh; ks_ = (slice(ky0, ky1), slice(kx0, kx1))
+    if not (0 <= kx0 < kx1 <= W and 0 <= ky0 < ky1 <= H): raise ValueError(f"keep {keep} does not lie inside the {W}x{H} picture")
     if start_people is None:
         q0 = _people(still, fast=False); start_people = q0 if q0 is not None else np.zeros((H, W), np.uint8)
     start_people = (cv2.resize(start_people, (W, H), interpolation=cv2.INTER_NEAREST) > 0).astype(np.uint8)
@@ -313,7 +321,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
             ro_patches.append(((x0_, y0_, x1_, y1_), cv2.cvtColor(st[0][y0_:y1_, x0_:x1_], cv2.COLOR_BGR2GRAY)))
     near = cv2.dilate(robj, np.ones((2 * ROOM_OBJ_GUARD + 1,) * 2, np.uint8)) if robj is not None else None; ro_sh = []
     # ---- first pass: where each frame differs from the still, away from the people
-    P, PN, CH, G, V, shares, inside = [], [], np.zeros((n, H, W), np.uint8), [], [], [], []
+    P, PN, CH, G, V, shares, inside, wshares, winside = [], [], np.zeros((n, H, W), np.uint8), [], [], [], [], [], []
     for i in range(n):
         valid = cv2.erode(cv2.warpAffine(ones, inv[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), np.ones((5, 5), np.uint8)).astype(np.float32) / 255.0
         p = pk[i] if i in pk else cv2.bitwise_or(pk[max(k for k in keys if k < i)], pk[min(k for k in keys if k > i)])
@@ -333,8 +341,8 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         if alive is not None:      # living parts: only a difference that survives the wide blur (a mass that came or went) counts, with the same threshold
             d = np.where(alive > 0, np.abs(cv2.GaussianBlur(st[i], (0, 0), sa).astype(np.float32) - np.clip(refa * g, 0, 255)).max(2), d)
         ch = ((d > 26) & (guard == 0)).astype(np.uint8); ch = cv2.morphologyEx(ch, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)); ch = cv2.dilate(ch, np.ones((15, 15), np.uint8)); ch[guard > 0] = 0
-        shares.append(float(ch.sum()) / max(1.0, float((guard == 0).sum())))
-        vi = valid > 0.5; inside.append(float(ch[vi].sum()) / max(1.0, float(((guard == 0) & vi).sum())))      # only where the take rendered: the border a push-in uncovers is the room's by design, not the place changing
+        vi = valid > 0.5; wshares.append(float(ch.sum()) / max(1.0, float((guard == 0).sum()))); winside.append(float(ch[vi].sum()) / max(1.0, float(((guard == 0) & vi).sum())))      # inside: only where the take rendered: the border a push-in uncovers is the room's by design, not the place changing
+        shares.append(float(ch[ks_].sum()) / max(1.0, float((guard[ks_] == 0).sum()))); inside.append(float(ch[ks_][vi[ks_]].sum()) / max(1.0, float(((guard[ks_] == 0) & vi[ks_]).sum())))      # what the film shows: the whole picture, or `keep` of an overscan
         if alive is not None: la = (alive > 0) & (guard == 0); alive_sh.append(float(ch[la].sum()) / max(1.0, float(la.sum())))
         if robj is not None and use_near: ro_sh.append(float(ch[robj > 0].sum()) / max(1.0, float(robj.sum())))
         CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); PN.append(p); G.append(g); V.append(valid)      # PN: people in THIS frame only (the border goes by them)
@@ -376,8 +384,9 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         out.append(np.clip(base * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * (a + ab)[..., None], 0, 255).astype(np.uint8))
         cx, cy = (inv[i] @ np.float32([[0, W, 0, W], [0, 0, H, H], [1, 1, 1, 1]]))      # where the take's corners land: how wide the uncovered border is at its widest on each side
         wt, wb, wl, wr = [int(np.ceil(v)) + 3 if v > 0 else 0 for v in (max(cy[0], cy[1]), H - min(cy[2], cy[3]), max(cx[0], cx[2]), W - min(cx[1], cx[3]))]      # (+3: the valid mask is eroded by 2, and a pixel of rounding)
-        rim = max(rim, int(np.ceil(max(cy[0], cy[1], H - cy[2], H - cy[3], cx[0], cx[2], W - cx[1], W - cx[3], 0))))
-        for e, d_ in enumerate(border_cut(PN[i], V[i], (wt, wb, wl, wr))):
+        rim = max(rim, int(np.ceil(max(cy[0] - ky0, cy[1] - ky0, ky1 - cy[2], ky1 - cy[3], cx[0] - kx0, cx[2] - kx0, kx1 - cx[1], kx1 - cx[3], 0))))      # how deep the border reaches into what the film shows
+        if keep is not None: wt, wb, wl, wr = [max(0, v - m_) if v > 0 else 0 for v, m_ in ((wt, ky0), (wb, H - ky1), (wl, kx0), (wr, W - kx1))]
+        for e, d_ in enumerate(border_cut(PN[i][ks_], V[i][ks_], (wt, wb, wl, wr))):
             if d_: hits[e].append((i, d_))
     reach = [max(d_ for _, d_ in h) if len(h) >= CUT_FRAMES else 0 for h in hits]      # a cut on one or two frames is a matte blip, not a person
     med = float(np.median(shares)); worst = float(np.max(shares)); t3 = n // 3; first, last = float(np.mean(shares[:t3])), float(np.mean(shares[n - t3:]))
@@ -390,6 +399,10 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     if alive is not None: rep["alive_put_back"] = round(float(np.median(alive_sh)), 4)
     rep["room_objects_share"] = round(float(robj.mean()), 4) if robj is not None else (None if room_objects else "off")
     if robj is not None: rep["room_objects_put_back"] = round(float(np.median(ro_sh)), 4) if ro_sh else 0.0; rep["room_objects_slid_frames"] = len(ro_moved)
+    if keep is not None:
+        rep["keep"] = [kx0, ky0, kw, kh]; rep["rendered"] = [W, H]
+        rep["put_back_wide"] = {"median": round(float(np.median(wshares)), 4), "first_third": round(float(np.mean(wshares[:t3])), 4), "last_third": round(float(np.mean(wshares[n - t3:])), 4),
+                                "inside_first_third": round(float(np.mean(winside[:t3])), 4), "inside_last_third": round(float(np.mean(winside[n - t3:])), 4)}
     if info["scale_far"] < PULL_FLAG: rep["flags"] = [f"the camera pulled back x{info['scale_far']:.2f}: the people are enlarged by that much"]      # the median share of the living parts (people left out) that was put back
     if any(h for h in hits):
         rep["cut_by_border"] = {s_: {"frames": len(h), "first": h[0][0], "last": h[-1][0], "deepest_px": max(d_ for _, d_ in h)} for s_, h in zip(("top", "bottom", "left", "right"), hits) if h}
@@ -397,8 +410,9 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         return (out if force else None), dict(rep, ok=False, frames=0, problem=f"the camera moved through the place (near ground slid {sl * 100:.1f} percent of the picture's height a second against the far background): it cannot be taken back; render again")
     if travelled:
         return (out if force else None), dict(rep, ok=False, frames=0, problem=f"the camera travelled (near things grew {rs * 100:.1f} percent a second against far things): a camera that moves through the place cannot be taken back; render again")
+    if keep is not None: out = [f[ks_].copy() for f in out]      # what the film shows
     if any(reach):
-        view = view_box(reach, W, H); rep["view"] = view; rep["reach"] = dict(zip(("top", "bottom", "left", "right"), reach))
+        view = view_box(reach, kw, kh); rep["view"] = view; rep["reach"] = dict(zip(("top", "bottom", "left", "right"), reach))
         if view["zoom"] > MAX_VIEW:
             return (out if force else None), dict(rep, ok=False, frames=0, problem=f"someone stands in a border of {max(reach)} px that the camera's drift left uncovered: holding the take would mean cutting in x{view['zoom']:.2f} (more than {MAX_VIEW})")
         out = [apply_view(f, view) for f in out]
@@ -487,11 +501,12 @@ def view_of(clip):
     except (OSError, ValueError): return None
 
 
-def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, alive=None, detail="room", room_objects=True, force=False):
+def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, alive=None, detail="room", room_objects=True, force=False, keep=None):
     """The take `src`, held on its start still, written to `dst` (sound copied). room: picture of the same view with
     nobody in it (path); horizon: the still's horizon row (share of its height); alive: the living parts of the
     picture (a path or a uint8 array, 0 elsewhere); detail: "room" or "take"; room_objects, force: see hold_frames
-    (force writes `dst` even for a take that fails, to be looked at; the report still says it failed). -> report"""
+    (force writes `dst` even for a take that fails, to be looked at; the report still says it failed). keep: see
+    hold_frames (an overscan take: `still`, `room`, `people` and `alive` are the wide pictures, `dst` is cut to keep). -> report"""
     from .heavy import heavy
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS; frames = []
     while True:
@@ -505,11 +520,11 @@ def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, 
     sp = cv2.imread(str(people), cv2.IMREAD_GRAYSCALE) if (people is not None and pathlib.Path(people).exists()) else None
     al = alive if (alive is None or isinstance(alive, np.ndarray)) else (cv2.imread(str(alive), cv2.IMREAD_GRAYSCALE) if pathlib.Path(alive).exists() else None)
     with heavy("cpu", log):
-        out, rep = hold_frames(frames, ref, rm, log, sp, horizon=horizon, alive=al, detail=detail, room_objects=room_objects, force=force)
+        out, rep = hold_frames(frames, ref, rm, log, sp, horizon=horizon, alive=al, detail=detail, room_objects=room_objects, force=force, keep=keep)
     rep["put_back_from"] = "the room without people" if rm is not None else "the start still"
     if out is None or not (rep.get("ok") or force):
         log(f"[hold] {pathlib.Path(src).name}: NOT held: {rep.get('problem')}"); return rep
-    tmp = pathlib.Path(dst).with_suffix(".v.mp4")
+    tmp = pathlib.Path(dst).with_suffix(".v.mp4"); H, W = out[0].shape[:2]
     ff = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
     for fr in out: ff.stdin.write(fr.tobytes())
     ff.stdin.close(); ff.wait()

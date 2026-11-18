@@ -515,7 +515,31 @@ def ring_light(room, mask, taken, view=None):
     return {"p50": round(p50, 1), "p75": round(p75, 1), "cap": CAP_K * (p50 + p75) / 2 + CAP_ADD, "ring_px": int(ring.sum())}
 
 
-def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None, ground="floor", place="room", room=None, cast=(), view=None, drawn=()):
+class ReplayError(Exception):
+    """A replayed staging (build(replay=...)) met a picture to edit that the earlier staging never sent."""
+
+
+def _edit(scene, sent, pic, refs, prompt, out, size, replay=None):
+    """The picture `pic` written to `sent` and edited into `out` (refs: what goes to the edit, `sent` first). With replay
+    (the _work folder of an earlier staging) the answer kept there is used instead, when that staging sent this very
+    picture; an edit that failed then fails now. -> None; ReplayError when the picture was never sent"""
+    if replay is None:
+        cv2.imwrite(str(sent), pic); imagegen_edit(scene, refs, prompt, out, size); return
+    old_in, old_out = pathlib.Path(replay) / sent.name, pathlib.Path(replay) / out.name; prev = cv2.imread(str(old_in)) if old_in.exists() else None
+    if prev is None: raise ReplayError(f"replay: {old_in} was never sent: the still cannot be rebuilt without the image model")
+    d = int(np.abs(prev.astype(np.int16) - pic.astype(np.int16)).max()) if prev.shape == pic.shape else None
+    if d is None or d > 0: raise ReplayError(f"replay: the picture sent as {sent.name} differs from the one sent then ({'size ' + str(prev.shape[:2]) + ' against ' + str(pic.shape[:2]) if d is None else f'up to {d} grey levels'}): the still cannot be rebuilt without the image model")
+    cv2.imwrite(str(sent), pic)
+    if not old_out.exists(): raise RuntimeError("the edit failed then")      # as the earlier staging: the try is counted as a failed edit
+    import shutil; shutil.copyfile(old_out, out)
+
+
+def imagegen_edit(scene, refs, prompt, out, size):
+    from . import imagegen
+    imagegen.edit(refs, prompt, out, size=size, log=lambda *_: None, model=scene.bible.edit_model)
+
+
+def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None, ground="floor", place="room", room=None, cast=(), view=None, drawn=(), replay=None):
     """One person drawn into the picture `base` (BGR: the plate at film size, or for a closer "frame" the whole plate
     enlarged so that the frame is film size, see canvas()). person["at"] and cal are the plate's (shares of base).
     taken: uint8 mask of base's size of the people already drawn. ground, place: the words for the place (words_for).
@@ -573,10 +597,11 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         # Alone: after a try in someone else's clothes the edit gets the cut of the room with NOBODY in it, and the
         # prompt does not ask to keep the people already there; the figure is laid in as always (far ones first).
         ew, eh = _size(cw, ch); before = cv2.resize((room if alone else base)[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
-        bp = work / f"{cid}.try{n}.in.png"; ap = work / f"{cid}.try{n}.out.png"; cv2.imwrite(str(bp), before)
+        bp = work / f"{cid}.try{n}.in.png"; ap = work / f"{cid}.try{n}.out.png"
         cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others and not alone, ground, place, costume=cos) + ("" if n < 2 else " Natural, unretouched photograph." if animal else " Natural unretouched skin.")
         q = {"n": n, "crop": box, "alone": alone, **({"alone_why": alone_why} if alone_why else {}), "prompt": pr}; rec["tries"].append(q)
-        try: imagegen.edit([bp, ref], pr, ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
+        try: _edit(scene, bp, before, [bp, ref], pr, ap, f"{ew}x{eh}", replay)
+        except ReplayError: raise
         except Exception as e:
             q.update(error=str(e)[:160], why="the edit failed"); sent.pop(); continue      # nothing came back: the same cut may be sent again
         after = cv2.resize(cv2.imread(str(ap)), (ew, eh)); tin = [(t["cx"] - t["width"] / 2 - X0) * kx, (t["top"] - Y0) * ky, (t["cx"] + t["width"] / 2 - X0) * kx, (t["bottom"] - Y0) * ky]
@@ -703,11 +728,12 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             else:
                 pp_in = work / f"{cid}.prop.in.png"; cv2.imwrite(str(pp_in), after)
                 for k in range(3):
-                    pic, (tx, ty) = lay(k); hint = np.clip(pic, 0, 255).astype(np.uint8); src_p = work / f"{cid}.prop{k}.in.png"; cv2.imwrite(str(src_p), hint); pp_out = work / f"{cid}.prop{k}.out.png"
+                    pic, (tx, ty) = lay(k); hint = np.clip(pic, 0, 255).astype(np.uint8); src_p = work / f"{cid}.prop{k}.in.png"; pp_out = work / f"{cid}.prop{k}.out.png"
                     # Only the picture with the prop already on it goes to the edit, and the prop is called by its plain name.
                     pr = (f"{c['who'].capitalize()} holds {pname} that is in front of {c['pos']} chest with both hands. Draw only {c['pos']} hands and forearms round {pname} so that {c['subj']} really holds it against {c['pos']} body. "
                           f"Keep {pname} exactly as it is: the same place, the same size, the same look. Change nothing else: the same {c['who'].replace('the ', '')}, the same face, the same hair, the same clothes, in the same place at the same size, the same room and the same light. {style}")
-                    try: imagegen.edit([src_p], pr, pp_out, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
+                    try: _edit(scene, src_p, hint, [src_p], pr, pp_out, f"{ew}x{eh}", replay)
+                    except ReplayError: raise
                     except Exception as e:
                         rec.setdefault("prop_tries", []).append({"n": k, "error": str(e)[:160]}); continue
                     a2 = cv2.resize(cv2.imread(str(pp_out)), (ew, eh)); a2 = np.clip(a2.astype(np.float32) * _gain(after, a2, (cv2.dilate(got["mask"], np.ones((41, 41), np.uint8)) == 0).astype(np.uint8)), 0, 255).astype(np.uint8)
@@ -990,8 +1016,15 @@ NOT_IN_BED = ("{who} is \"{posture}\": someone in bed cannot be staged into a wi
               "the floor or on the edge of the bed. See docs/STAGE.md, 'People in bed'.")
 
 
-def build(scene, name, spec, out, log=print, dry=False):
-    """A staged still. -> report {"ok", "problems", "people": [records], "chars", "calib", "plate", "guide"}"""
+def build(scene, name, spec, out, log=print, dry=False, replay=None):
+    """A staged still. -> report {"ok", "problems", "people": [records], "chars", "calib", "plate", "guide"}
+    A still with a "frame" also keeps the whole staged picture it was cut from, people and all (_overscan/<name>.canvas.png
+    beside `out`, with <name>.canvas_people.png and <name>.canvas.json): a held take may be rendered on a wider cut of
+    it and cropped back to the frame (consistency.overscan, 19 Nov 2026).
+    replay: the _work/<name> folder of an earlier staging of this still. Every picture edit is answered from it
+    (<who>.try<n>.out.png) when the picture sent now is, pixel for pixel, the one sent then (<who>.try<n>.in.png);
+    nothing goes to the image model, and a picture that differs stops the build (ReplayError). It rebuilds the staged
+    picture of a still made before that picture was kept."""
     ground, place = words_for(scene.bible, spec)
     for p_ in spec.get("people", []):
         try: kind = scene.bible.kind(p_["char"]) if p_.get("char") in scene.bible.chars else "person"
@@ -1032,7 +1065,7 @@ def build(scene, name, spec, out, log=print, dry=False):
     style = scene.bible.spec.get("style", ""); light = spec.get("light", "")
     taken = np.zeros((Hc, Wc), np.uint8); T = scene.T; room0 = base.copy(); drawn = []; cast = [(p["char"], costume_of(scene, p)) for p in people]
     for k, p in enumerate(people):
-        base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken, ground=ground, place=place, room=room0, cast=cast, view=(ox, oy, W, H) if fr_ else None, drawn=drawn); rep["people"].append(rec)
+        base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken, ground=ground, place=place, room=room0, cast=cast, view=(ox, oy, W, H) if fr_ else None, drawn=drawn, replay=replay); rep["people"].append(rec)
         if mask is not None: taken |= mask; tg = rec["target"]; drawn.append((p["char"], [tg["cx"] - tg["width"] / 2, tg["top"], tg["cx"] + tg["width"] / 2, tg["bottom"]]))
         if not rec["ok"] or rec.get("problem"): rep["problems"].append(rec.get("problem", f"{p['char']} failed"))
         if rec.get("measured_by"): rep["flags"].append(f"{p['char']}: feet below the plate's own bottom edge, so the size was measured by the head's height only: look at the still")
@@ -1058,6 +1091,10 @@ def build(scene, name, spec, out, log=print, dry=False):
     cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.people.png"), win(taken) * 255)      # where the still has people: a take held on this still never has the room put back there
     pms = [cv2.imread(str(work / r["holds"]["mask"]), cv2.IMREAD_GRAYSCALE) for r in rep["people"] if (r.get("holds") or {}).get("mask") and (work / r["holds"]["mask"]).exists()]
     if pms: cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.props.png"), win(np.maximum.reduce(pms)))      # where the held props are: consistency.props follows them through every take (19 Nov 2026)
+    if fr_:      # the whole staged picture the frame is cut from: a held take may be rendered on a wider cut of it (consistency.overscan)
+        od = pathlib.Path(out).parent / "_overscan"; od.mkdir(exist_ok=True)
+        cv2.imwrite(str(od / f"{name}.canvas.png"), base); cv2.imwrite(str(od / f"{name}.canvas_people.png"), taken * 255)
+        (od / f"{name}.canvas.json").write_text(json.dumps({"frame": fr_, "frame_px": [ox, oy, W, H], "size": [Wc, Hc], "replayed": bool(replay)}, indent=1))
     cv2.imwrite(str(out), win(base)); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])
     (work / "stage.json").write_text(json.dumps(rep, indent=1)); return rep
 
