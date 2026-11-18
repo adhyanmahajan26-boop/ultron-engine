@@ -8,6 +8,7 @@ and scoring (about 2.5 GB and every core for half a minute): they queue behind r
 `with heavy("h3"):` is a MiniMax-H3 take inside mlx-serve (18 Nov 2026): like "ltx" it unloads every other studio model
 and waits until no other heavy process runs, but keeps H3 itself when it is already loaded, and counts H3's own resident
 memory as available to it; it starts only when the 70 GB H3 can be held, and otherwise fails saying what holds the rest.
+It waits for that memory 180 seconds at most (H3_MEM_WAIT): on this machine H3 fits only with other apps closed.
 
 Also, since 17 Nov 2026:
   memory   a job only starts when enough memory is really available for its kind (NEED_GB); otherwise it frees the
@@ -78,6 +79,7 @@ def used_gb():
 JOURNAL = LOCK.with_name("heavy.log")
 NEED_GB = {"ltx": 40.0, "mlx": 28.0, "cpu": 6.0,      # memory that must be available before a job of this kind starts
            "h3": 74.0}      # H3 8-bit resident about 70 GB (docs/HARDWARE.md, measured on this 96 GB M3 Ultra; 70.06 GB on disk in /v1/models) + 4 GB headroom
+H3_MEM_WAIT = 180      # seconds an H3 take waits for memory, at most: it waited 23 minutes holding the machine-wide lock for a job that could never fit (18 Nov 2026: this machine idles at 65 to 67 GB available, H3 needs 74)
 _depth = 0; _awake = None; _used_mlx = False
 
 
@@ -140,9 +142,9 @@ def heavy(kind, log=print, max_wait=3600):
                     if not waited:
                         log("[heavy] waiting for the Studio queue's running job"); waited = True
                     time.sleep(3)
-        t0 = time.time()
+        t0 = time.time(); t_mem = None
         while True:
-            why = None
+            why = None; short = False
             if kind == "ltx":
                 unload_mlx(log)
                 g = subprocess.run([cfg.GUARD], capture_output=True, text=True)
@@ -157,12 +159,16 @@ def heavy(kind, log=print, max_wait=3600):
             av = avail_gb(); own = loaded_mlx().get(cfg.MODELS["video"]["h3"], 0.0) if kind == "h3" else 0.0      # H3 already loaded: its own resident memory is its to use
             if why is None and av + own < NEED_GB.get(kind, 6.0):      # the memory guard: never start on top of a full machine
                 if kind not in ("ltx", "h3"): unload_mlx(log)
-                why = f"only {av + own:.0f} GB of memory available, a {kind} job needs {NEED_GB.get(kind, 6.0):.0f} GB"
+                short = True; why = f"only {av + own:.0f} GB of memory available, a {kind} job needs {NEED_GB.get(kind, 6.0):.0f} GB"
                 if kind == "h3":
                     why += (f" ({av:.1f} GB free" + (f" + {own:.1f} GB held by H3 itself, already loaded" if own else "") + f"); mlx-serve still holds {loaded_mlx() or 'nothing'};"
                             f" the largest processes: {holders()}. H3 is never started into swap: free memory (close apps) and run the take again")
             if why is None:
                 break
+            t_mem = (t_mem or time.time()) if short else None
+            if kind == "h3" and short and time.time() - t_mem >= H3_MEM_WAIT:      # memory that is not there now will not come by waiting: give the lock back
+                if sh is not None: fcntl.flock(sh, fcntl.LOCK_UN); sh.close()
+                raise RuntimeError(f"heavy(h3): {why}. Gave up after {H3_MEM_WAIT} s of waiting for memory: on this machine H3 fits only with other apps closed (it idles at 65 to 67 GB available, H3 needs {NEED_GB['h3']:.0f})")
             if time.time() - t0 > max_wait:
                 raise RuntimeError(f"heavy({kind}): still blocked after {max_wait}s: {why}")
             log(f"[heavy] waiting: {why}"); time.sleep(20)
