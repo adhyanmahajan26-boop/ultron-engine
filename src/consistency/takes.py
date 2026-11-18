@@ -233,24 +233,36 @@ def hold_take(scene, shot, out, log=print):
     beside the raw render, with "held_sha", the held clip's sha), with "ok": False when the take had wandered too far to
     be held (it then fails). A hold that is redone (its record deleted) starts again from the raw render, never from the
     clip in clips/, which a face swap may have changed since; and a face swap made on the earlier held clip
-    (_raw/<name>.mp4 and <name>.facefix.json) is moved aside (<name>.stale-<unix time>), so face_first swaps the new one."""
-    from . import hold
+    (_raw/<name>.mp4 and <name>.facefix.json) is moved aside (<name>.stale-<unix time>), so face_first swaps the new one.
+    The hold is given the still's horizon (its plate's calibration through the still's frame: a camera that travelled
+    fails) and the living parts of the picture ("alive" on the shot, else the still, else the location in bible.json),
+    read from the scene now, so a declaration added after the still was staged counts; the still's own is kept as
+    stills/<STILL>.alive.png, a shot's own as clips/_raw/<take>.alive.png."""
+    from . import hold, stage
+    import cv2
     rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True); raw = rawd / (out.stem + ".unheld.mp4"); rp = rawd / (out.stem + ".hold.json")
     if raw.exists() and rp.exists(): return dict(json.loads(rp.read_text()), again=True)
     src = raw if raw.exists() else out
-    sp = scene.still_path(shot["still"]); rm = sp.with_name(f"{shot['still']}.room.png")
+    sp = scene.still_path(shot["still"]); rm = sp.with_name(f"{shot['still']}.room.png"); spec = scene.spec["stills"][shot["still"]]
     if not rm.exists():      # a still staged before the room picture was kept: it is the plate (cut to the still's frame), nothing is generated
-        from . import stage
-        import cv2
-        cv2.imwrite(str(rm), stage.room(scene, scene.spec["stills"][shot["still"]], shot["still"])[0])
-    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"))
+        cv2.imwrite(str(rm), stage.room(scene, spec, shot["still"])[0])
+    hz, hz_from = stage.horizon_of(scene, spec, shot["still"]); al = stage.alive(scene, spec, shot["still"], shot)
+    own = "alive" in shot; ap = (rawd / f"{out.stem}.alive.png") if own else sp.with_name(f"{shot['still']}.alive.png")
+    if al is not None:
+        old = cv2.imread(str(ap), cv2.IMREAD_GRAYSCALE) if ap.exists() else None
+        if old is None or old.shape != al.shape or (old != al).any(): cv2.imwrite(str(ap), al)      # the picture beside the still is always what the hold used
+    elif ap.exists() and not own: log(f"[take] {shot['id']}: nothing is alive in {shot['still']} now: its old living parts moved aside as {_aside(ap).name}")
+    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"), horizon=hz, alive=al)
+    rep["horizon_from"] = hz_from if hz is not None else f"none ({hz_from}): 0.5 of the height assumed"
+    if al is not None: rep["alive_from"] = "the shot" if own else ("the still" if "alive" in spec else "the location")
     if rep.get("ok") and tmp.exists():
         if not raw.exists(): out.replace(raw)
         tmp.replace(out); rep["raw"] = f"_raw/{raw.name}"; rep["held_sha"] = sha(out)
         for old in (rawd / out.name, rawd / (out.stem + ".facefix.json")):      # a face swap of the previous held clip: it would be taken as done ("again") and the new clip left unswapped
             if old.exists(): log(f"[take] {shot['id']}: the face swap of the earlier hold moved aside as clips/_raw/{_aside(old).name}")
         fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
-        log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}, {rep['put_back_median'] * 100:.0f}% of the room put back{fr_}); raw render kept as clips/_raw/{raw.name}")
+        tv_ = f", travel x{rep['travel']:.3f}" if rep.get("travel") is not None else ", travel not measured"
+        log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}{tv_}, {rep['put_back_median'] * 100:.0f}% of the room put back{fr_}{', living parts kept' if rep.get('alive') else ''}); raw render kept as clips/_raw/{raw.name}")
     else:
         tmp.unlink(missing_ok=True); log(f"[take] {shot['id']}: could not be held on its start still: {rep.get('problem')}")
     rp.write_text(json.dumps(rep, indent=1)); return rep

@@ -47,6 +47,24 @@ class BibleError(RuntimeError):
     pass
 
 
+def alive_value(v, where="alive"):
+    """A checked "alive" declaration: the living parts of a picture (trees, water, a fire, a screen, a flag, curtains in
+    wind) whose own movement a held take keeps (consistency.hold). "all", or a list of boxes [x0, y0, x1, y1] as shares
+    of the plate. None, false or [] (nothing alive) -> None. A ValueError says what to write."""
+    if v is None or v is False or (isinstance(v, (list, tuple)) and not v): return None
+    if v == "all": return "all"
+    if isinstance(v, (list, tuple)) and len(v) == 4 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v): v = [v]      # one box written without the outer list
+    bad = f"{where}: \"alive\" is {v!r}; it is \"all\" or a list of boxes [x0, y0, x1, y1] as shares of the plate (0..1, x0 < x1, y0 < y1)"
+    if not isinstance(v, (list, tuple)): raise ValueError(bad)
+    out = []
+    for b in v:
+        if not (isinstance(b, (list, tuple)) and len(b) == 4 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in b)): raise ValueError(bad)
+        x0, y0, x1, y1 = [float(x) for x in b]
+        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1): raise ValueError(bad)
+        out.append([x0, y0, x1, y1])
+    return out
+
+
 def sha(p):
     return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
 
@@ -108,6 +126,12 @@ class Bible:
     def place(self, lid):
         """What the setting of a location is ("street", "forest", "café"): "place" in bible.json, else "room"."""
         return (self.spec.get("locations", {}).get(lid) or {}).get("place") or "room"
+
+    def alive(self, lid):
+        """The living parts of a location's plate (bible.json "alive": "all" or boxes [x0, y0, x1, y1] as shares of the
+        plate), checked (alive_value), or None. A held take keeps their own movement: STREET_LAB and FOREST_LAB, 18 Nov
+        2026, had trees whose leaves the hold froze (3.3 and 18 percent of the moving pixels)."""
+        return alive_value((self.spec.get("locations", {}).get(lid) or {}).get("alive"), f"location {lid}")
 
     def prop(self, pid):
         p = self.M / "_prop" / f"{pid}.png"

@@ -516,16 +516,64 @@ def canvas(scene, spec, name="still"):
     feet were inside the plate. -> (BGR picture, the frame as used or None, (ox, oy): the frame's top left corner in
     the picture, px)"""
     from .stills import resolve
-    im = cv2.imread(str(resolve(scene, spec["plate"])[0]))
-    if not spec.get("frame"): return cv2.resize(im, (cfg.W, cfg.H), interpolation=cv2.INTER_AREA), None, (0, 0)
+    im = cv2.imread(str(resolve(scene, spec["plate"])[0])); Wc, Hc, fr, (ox, oy) = frame_geom(spec, name)
+    if fr is None: return cv2.resize(im, (cfg.W, cfg.H), interpolation=cv2.INTER_AREA), None, (0, 0)
+    return cv2.resize(im, (Wc, Hc), interpolation=cv2.INTER_LANCZOS4), fr, (ox, oy)
+
+
+def frame_geom(spec, name="still"):
+    """Where a still's picture lies in the picture its people are drawn on (canvas()), from the spec alone: no file is
+    read. -> (Wc, Hc: that picture's size, the frame as used or None, (ox, oy): the frame's top left corner in it, px)"""
+    if not spec.get("frame"): return cfg.W, cfg.H, None, (0, 0)
     x0, y0, x1, y1 = [float(v) for v in spec["frame"]]; y1 = min(1.0, y0 + (x1 - x0))      # the same shape as the plate (shares of width and height, so equal spans)
     if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1) or (x1 - x0) < 0.45:
         raise ValueError(f"still {name}: \"frame\" {spec['frame']} must lie inside the plate and be at least 0.45 of its width (closer than that the room goes soft; a close-up of one face is the compose recipe)")
-    fw = x1 - x0; Wc, Hc = int(round(cfg.W / fw)), int(round(cfg.H / fw)); big = cv2.resize(im, (Wc, Hc), interpolation=cv2.INTER_LANCZOS4)
+    fw = x1 - x0; Wc, Hc = int(round(cfg.W / fw)), int(round(cfg.H / fw))
     ox, oy = min(max(0, int(round(x0 * Wc))), Wc - cfg.W), min(max(0, int(round(y0 * Hc))), Hc - cfg.H)
     if abs(ox - x0 * Wc) > 1 or abs(oy - y0 * Hc) > 1:      # a frame that runs off the plate's bottom (y1 was cut to 1 above) is moved up to lie inside it, and the frame as used says so
         x0, y0 = round(ox / Wc, 4), round(oy / Hc, 4); x1, y1 = round(x0 + fw, 4), round(y0 + fw, 4)
-    return big, [x0, y0, x1, y1], (ox, oy)
+    return Wc, Hc, [x0, y0, x1, y1], (ox, oy)
+
+
+def alive_of(scene, spec, shot=None):
+    """What is alive in a staged still's picture (bible.alive_value): the shot's own "alive", else the still's, else its
+    plate's location in bible.json. Writing "alive": false (or []) on a shot or a still switches off what it would
+    inherit. -> "all", boxes as shares of the plate, or None"""
+    from .bible import alive_value
+    for src, where in ((shot, f"shot {(shot or {}).get('id')}"), (spec, "still")):
+        if src is not None and "alive" in src: return alive_value(src["alive"], where)
+    plate = str(spec.get("plate", "")); lid = plate[4:].partition("/")[0] if plate.startswith("loc:") else None
+    return scene.bible.alive(lid) if lid else None
+
+
+def _alive_canvas(decl, Wc, Hc):
+    """The living parts drawn on the picture people are drawn on (Wc x Hc, the plate's own shares): uint8 0 / 255."""
+    m = np.zeros((Hc, Wc), np.uint8)
+    if decl == "all": m[:] = 255
+    else:
+        for x0, y0, x1, y1 in decl or []: m[int(np.floor(y0 * Hc)):int(np.ceil(y1 * Hc)), int(np.floor(x0 * Wc)):int(np.ceil(x1 * Wc))] = 255
+    return m
+
+
+def alive(scene, spec, name="still", shot=None):
+    """The living parts of a staged still's picture (alive_of), cut and scaled to the still's frame exactly as its room
+    and people pictures are: uint8 0 / 255 at the film size, or None when nothing alive lies in the picture."""
+    decl = alive_of(scene, spec, shot)
+    if decl is None: return None
+    Wc, Hc, _, (ox, oy) = frame_geom(spec, name); m = _alive_canvas(decl, Wc, Hc)[oy:oy + cfg.H, ox:ox + cfg.W].copy()
+    return m if m.any() else None
+
+
+def horizon_of(scene, spec, name="still"):
+    """The horizon of a staged still as a share of its height: its plate's calibration ("calib" on the still, else the
+    location's), carried through the still's "frame" as build() carries it. -> (row, where it came from), or (None,
+    why) when the plate has no calibration"""
+    lid = str(spec.get("plate", "")).replace("loc:", "").partition("/")[0]
+    try: cal = calib_mod.Calib(**spec["calib"]) if spec.get("calib") else calib_mod.load(scene.P, lid)
+    except Exception as e: return None, f"the calibration of {lid} could not be read ({type(e).__name__}: {e})"
+    if cal is None: return None, f"{lid} has no calibration"
+    _, _, fr, _ = frame_geom(spec, name)
+    return ((cal.yh - fr[1]) / (fr[3] - fr[1]) if fr else cal.yh), f"the calibration of {lid}" + (f", through the still's frame {fr}" if fr else "")
 
 
 def room(scene, spec, name="still"):
@@ -580,6 +628,8 @@ def build(scene, name, spec, out, log=print, dry=False):
     cal_f = calib_mod.Calib((cal.yh - fr_[1]) / (fr_[3] - fr_[1]), cal.hc, **dict(cal.info, frame=fr_)) if fr_ else cal      # the calibration, carried over to the closer framing
     win = lambda im: im[oy:oy + H, ox:ox + W].copy()      # the frame's part of the enlarged plate
     cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.room.png"), win(base))      # the room of this still with nobody in it: what a take on it is held to (consistency.hold)
+    decl = alive_of(scene, spec); al = win(_alive_canvas(decl, Wc, Hc)) if decl is not None else None      # the living parts (leaves, water, a fire): a take held on this still keeps their own movement
+    if al is not None and al.any(): cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.alive.png"), al)
     work = pathlib.Path(out).parent / "_work" / name; work.mkdir(parents=True, exist_ok=True); people_f = sorted(spec.get("people", []), key=lambda p: p["at"][1])      # far ones first
     # "at" is given in the frame's shares (may be over 1); on the whole plate it is that point in the plate's shares (copies: the scene's spec is not changed)
     people = [dict(p, at=[fr_[0] + p["at"][0] * (fr_[2] - fr_[0]), fr_[1] + p["at"][1] * (fr_[3] - fr_[1])]) if fr_ else dict(p) for p in people_f]
