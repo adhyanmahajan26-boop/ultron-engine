@@ -77,7 +77,7 @@ def shot_row(scene, shot, W):
     d.text((8, 4), f"{shot['id']}  [{shot.get('kind', 'beat')}]", fill=(255, 255, 255), font=font(24))
     d.text((8, 34), status.upper() + (f"  take {rec['take']}" if take else ""), fill=col, font=font(15))
     chars = scene.shot_chars(shot); y = 56
-    lines = [f"cast: " + ", ".join(f"{c}/{scene.cast.get(c, '?')}" + ("" if v.get("face", True) else " (back)") for c, v in chars.items()) or "cast: none"]
+    lines = [f"cast: " + ", ".join(f"{c}/{scene.cast.get(c, '?')}" + ("" if v.get("face", True) else " (no face)" if v.get("why") == "no face" else " (back)") for c, v in chars.items()) or "cast: none"]
     for c, v in qc.get("ids", {}).items():
         if "p20" in v:
             lines.append(f"id {c}: {v['p20']:.2f} (need {v['need']:.2f}) min {v['min']:.2f} margin {v['margin']:.2f}")

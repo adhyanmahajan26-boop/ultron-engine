@@ -160,6 +160,8 @@ def _qc_take(scene, shot, clip, log=None):
             span = seen_at[c][-1] - seen_at[c][0] + 1; gaps = span - len(seen_at[c])
             ids[c]["mid_gaps"] = int(gaps)
             if gaps > max(1, 0.15 * span): fails.append(f"{c}: face breaks up in the middle of the move ({gaps}/{span} sampled frames have no readable face)")
+    for c, v in chars.items():      # no readable face (18 Nov 2026): identity and the clothes-by-face check cannot say anything about them
+        if v.get("why") == "no face": flags.append(f"{c}: no readable face, so identity and clothes are not measured: checked by eye")
     res["ids"] = ids
     if extra_frames >= max(2, int(0.2 * len(idx))):
         fails.append(f"an extra face that is not in the cast appears in {extra_frames}/{len(idx)} frames")
@@ -281,7 +283,7 @@ def _qc_take(scene, shot, clip, log=None):
         if jd is not None and jd > T["scene_jump"]: fails.append(f"the place changes during the take (background distance {jd:.2f})")
     # ---- hands
     hs = dict(scene.spec["stills"].get(shot.get("still", ""), {}).get("hands", {}), **shot.get("hands", {}))
-    hmax = hs.get("max", 2 * max(1, len(chars)) + 2 * prop_faces)      # a doll in the picture has two hands of its own (18 Nov 2026: "6 visible, at most 4 allowed" on a boy holding the doll)
+    hmax = hs.get("max", 2 * max(1, scene.hands_of(chars)) + 2 * prop_faces)      # a doll in the picture has two hands of its own (18 Nov 2026: "6 visible, at most 4 allowed" on a boy holding the doll)
     with tempfile.TemporaryDirectory() as td:
         pick = [int(x) for x in np.linspace(1, n - 2, 8)]
         paths = []

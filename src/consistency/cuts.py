@@ -101,6 +101,7 @@ def measure(scene, a_id, b_id, A=None, B=None):
     ca, cb = scene.shot_chars(scene.shot(a_id)), scene.shot_chars(scene.shot(b_id)); common = sorted(set(ca) & set(cb))
     g = scene.bible.gallery(); jumps = {}
     for c in common:
+        if ca[c].get("why") == "no face" or cb[c].get("why") == "no face": jumps[c] = {"no_face": True}; continue      # no readable face (18 Nov 2026): nothing to compare by face; the join is judged by the rest and by eye
         qa, _ = faces.assign(faces.detect(fa), g, [c]); qb, _ = faces.assign(faces.detect(fb), g, [c])
         if qa[c] is not None and qb[c] is not None and min(qa[c]["sim"], qb[c]["sim"]) > 0.3:
             (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = qa[c]["box"], qb[c]["box"]

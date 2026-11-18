@@ -98,6 +98,8 @@ def check_take(frames, gallery, chars, T, expected=None, kind="beat", side=None,
             if len(v) >= 2: twice.setdefault(c, []).append(i)
     for c, v in twice.items():
         if len(v) >= 2: res["problems"].append(f"{c}'s face is in the picture twice at frames {v[:6]}")
+    for c, v in chars.items():      # no readable face (18 Nov 2026): this check cannot see them twice; the count of people above still can
+        if isinstance(v, dict) and v.get("why") == "no face": res["flags"].append(f"{c}: no readable face, so the same-face-twice check cannot see {c} twice (the count of people still applies): checked by eye")
     # ---- size: the tallest person area, frame to frame. A real approach is smooth; a head that pops in is not.
     if not fast:
         tall = {i: max([q["h"] for q in rows[i]] or [0.0]) for i in idx}; res["people"]["tallest"] = {str(i): tall[i] for i in idx}
