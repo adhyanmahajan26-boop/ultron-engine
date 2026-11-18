@@ -37,6 +37,9 @@ MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
 - Light is described once per still in `light`, in words about lamps and windows, never about the people.
 - Keep faces readable when identity matters: `facing` `camera`, `left` or `right`. `profile` and `away` cannot be measured.
 - A prop goes in with `holds`. Give the prop `"size_m"` in bible.json so its size is checked too.
+- The shadow the edit drew is kept where the person touches the room (feet, or the seat of someone sitting: full up to
+  0.25 m, gone by 0.60 m); higher up the plate stays as photographed. `"shadow"`: `true` (default), `false` (none),
+  `"all"` (at every height: someone against a wall under a hard light).
 - Real heights for references: door 2.1 m, bed 0.5 m, bedside table 0.55 m, dining table 0.75 m, chair seat 0.45 m,
   sofa seat 0.42 m, kitchen counter 0.9 m, fridge 1.7 m, switchboard centre 1.3 m.
 
