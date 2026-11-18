@@ -52,7 +52,8 @@ not rooms"). A still that uses none of this gets exactly the prompt and numbers 
 - Postures for any place: `walking`, `running`, `crouching`, `leaning` (needs `"on"`: `"on": "the wall"`), and
   `sitting` with `"feet": "off"` (a high wall, a bicycle, a car seat, a swing: "sits on {on}"). Their heights are
   estimates (0.97, 0.93, 0.60, 0.97 of the person's height; 18 Nov 2026): look at the guide and the still.
-  `"feet": "off"` is still measured from the lowest point of the figure: use it where the feet come near the ground.
+  With `"feet": "off"`, `at` is the point on the ground straight below the seat, not the feet; the size is read from
+  the head.
 - `"level_m"`: the feet are that many metres above the calibrated ground (a step, a kerb 0.15, a low stage, a rock;
   negative below). `at` stays where the feet are in the picture. Refused within 15 percent of the camera height.
   Slopes are not modelled: on a hill give each person a `level_m`.

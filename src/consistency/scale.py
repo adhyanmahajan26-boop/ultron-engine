@@ -69,13 +69,10 @@ def height_of(plan, cid):
     return None if v is None else float(v["height_m"] if isinstance(v, dict) else v)
 
 
-UPRIGHT = {"walking": 0.97, "running": 0.93, "leaning": 0.97}      # own height against standing (stage.POSTURE): estimates from body proportions, 18 Nov 2026, not yet checked on real stills
-
-
 def eye_m(h, posture="standing", seat=0.45):
+    """Eye height above the floor for the blockout's postures. A staged still's layout record uses stage.eye_height
+    (level + base raise + the posture's own height - 0.064 h, every posture), which gives these same two."""
     if posture == "standing": return 0.936 * h
-    if posture in UPRIGHT: return 0.936 * h * UPRIGHT[posture]      # as standing, lowered by the posture's own height
-    if posture == "crouching": return 0.52 * h      # an estimate from body proportions (18 Nov 2026), with stage.POSTURE's 0.60 h for the top of the head
     if posture == "lying": return seat + 0.10
     return seat + 0.456 * h      # sitting, sitting_up
 
@@ -122,7 +119,7 @@ def _faces(frame, gallery, chars, prev):
 def people(frames, gallery, chars, plan, T, step=6):
     """Check 'people': eye-line difference between characters at the same depth against their heights in the plan.
     chars: {cid: {"posture": "standing" | "sitting", ...}}. -> {"pairs": {...}, "problems": [...], "flags": [...]}"""
-    ids = [c for c, v in chars.items() if v.get("face", True) and v.get("posture", "standing") == "standing" and height_of(plan, c)]
+    ids = [c for c, v in chars.items() if v.get("face", True) and v.get("posture", "standing") == "standing" and not v.get("level_m") and height_of(plan, c)]      # someone on a step ("level_m", a staged still) has eyes higher than their height says: left out (18 Nov 2026)
     res = {"pairs": {}, "problems": [], "flags": []}
     if len(ids) < 2:
         return res
@@ -366,7 +363,7 @@ def sidecar(scene, shot, make=True, view=None):
 
 
 def in_view(side, view):
-    """A layout record moved into a held take's tighter view: eye and feet (shares), top_y and feet_y as the picture
+    """A layout record moved into a held take's tighter view: eye and feet (shares), top_y, feet_y and ground_y as the picture
     cut to the view and enlarged back to full size has them, ipd_px enlarged by the zoom. -> a deep copy"""
     import copy
     out = copy.deepcopy(side); W, H = (out.get("size") or [1024, 576])[:2]; x0, y0, w, h = (float(view[k]) for k in ("x0", "y0", "w", "h"))
@@ -375,7 +372,7 @@ def in_view(side, view):
         for v in (sn.get("people") or {}).values():
             for k in ("eye", "feet"):
                 if v.get(k) is not None: v[k] = [fx(v[k][0]), fy(v[k][1])] + list(v[k][2:])
-            for k in ("top_y", "feet_y"):
+            for k in ("top_y", "feet_y", "ground_y"):
                 if v.get(k) is not None: v[k] = fy(v[k])
             if v.get("ipd_px") is not None: v["ipd_px"] = v["ipd_px"] * W / w
     out["_view"] = dict(view); return out

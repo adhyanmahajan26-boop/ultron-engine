@@ -61,6 +61,8 @@ def solve(refs, horizon=None):
         hc = float(np.mean([(r["height_m"] * (r["floor_y"] - horizon)) / max(1e-6, r["floor_y"] - r["top_y"]) for r in refs])); yh = float(horizon)
     elif len(refs) < 2:
         raise ValueError("one reference gives one equation: give a second reference at another depth, or --horizon")
+    elif round(max(r["floor_y"] for r in refs) - min(r["floor_y"] for r in refs), 6) < 0.03:      # all at one depth: every equation is the same line (door 2.05 and counter 1.05 both at 0.80 gave a camera 0.15 m high, refused only by the range check below; 18 Nov 2026)
+        raise ValueError(f"all {len(refs)} references stand at the same depth (floor rows {min(r['floor_y'] for r in refs):.3f} to {max(r['floor_y'] for r in refs):.3f}): together they say no more than one. Give --horizon, or add a reference that stands clearly nearer or further (its floor row at least 0.03 away)")
     else:
         (hc, yh), *_ = np.linalg.lstsq(A, b, rcond=None); hc, yh = float(hc), float(yh)
     if not 0.3 <= hc <= 3.5 or not -0.5 <= yh <= 1.5:

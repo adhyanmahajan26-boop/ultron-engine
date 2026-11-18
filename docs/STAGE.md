@@ -132,14 +132,27 @@ either with its own `"ground"` / `"place"`:
 
 | posture | words | top of the head | eye height (layout record) | width of the target box |
 | --- | --- | --- | --- | --- |
-| `walking` | walks, in mid-stride | 0.97 h | 0.936 h x 0.97 | 0.55 of its height |
-| `running` | runs, in full stride | 0.93 h | 0.936 h x 0.93 | 0.80 |
-| `crouching` | crouches low, knees deeply bent, feet on the {ground} | 0.60 h | 0.52 h | 0.80 |
-| `leaning` | stands leaning against {on} (`on` is required) | 0.97 h | 0.936 h x 0.97 | 0.50 |
-| `sitting` with `"feet": "off"` | sits on {on} (no feet phrase) | seat + 0.52 h, as sitting | as sitting | as sitting |
+| `walking` | walks, in mid-stride | 0.97 h | 0.906 h | 0.55 of its height |
+| `running` | runs, in full stride | 0.93 h | 0.866 h | 0.80 |
+| `crouching` | crouches low, knees deeply bent, feet on the {ground} | 0.60 h | 0.536 h | 0.80 |
+| `leaning` | stands leaning against {on} (`on` is required) | 0.97 h | 0.906 h | 0.50 |
+| `sitting` with `"feet": "off"` | sits on {on} (no feet phrase) | seat + 0.52 h, as sitting | seat + 0.456 h | as sitting |
+
+Eye heights in the layout record follow one rule for every posture: level + the posture's base raise + the top of
+its head - 0.064 h (standing 0.936 h, sitting seat + 0.456 h, kneeling 0.676 h, sitting on the floor 0.486 h; before
+18 Nov 2026 kneeling and sitting on the floor were given the eye height of sitting on a 0.45 m seat).
 
 `"feet": "off"` is for a seat the feet do not reach the ground from: a high wall, a bicycle, a car seat, a swing. It
-is accepted only with `sitting`. The "two people" width check (a standing figure wider than two thirds of its height
+is accepted only with `sitting`. Then `at` is **the point on the ground straight below the seat**, not the feet (they
+hang anywhere, or are hidden in a car). The target box and the cut reach down to that ground point, so the thing sat on
+is in the cut for the edit to seat the person on; the prompt asks only for the head just under the top edge; the size
+is read from the head alone, its height above that ground point against the calibration's (a figure drawn exactly
+right reads 1.000 on a bicycle saddle, a scooter, a 1.0 or 1.2 m wall and a car seat; one drawn 10 percent too small
+reads 0.90); the contact shadow is kept from the ground up to just above the seat. The layout record's `feet_y` is
+the lowest row of the drawn figure (that is what the figure checks compare with) and `ground_y` the ground point. One
+thing the head cannot tell apart: a body drawn 10 percent too small but sitting on the right seat raises the head only
+a little less, and reads 0.94 to 0.96 (the seat's part of the height is right), so it is accepted. The "two people"
+width check (a standing figure wider than two thirds of its height
 is thrown away) stays for `standing` only: a runner or someone crouching is that wide.
 
 **Levels.** `"level_m"` on a person: their feet (or the base of their seat) are that many metres ABOVE the calibrated
@@ -170,7 +183,8 @@ give each person a `level_m` (how far their feet are above or below that plane w
     $PY -m consistency.calib <film> solve BEACH --ref adult:1.70:0.86:0.456 --horizon 0.48
 
 - Two references at **different depths** (different floor rows) give both the horizon and the camera height. Two at
-  the same depth give nothing (their equations are the same line). Two references always fit exactly (`fit_cm` 0); a
+  the same depth give nothing (their equations are the same line): references whose floor rows all lie within 0.03 of
+  each other are refused unless `--horizon` is given. Two references always fit exactly (`fit_cm` 0); a
   third is what tells you whether they were read right.
 - With one reference, give the horizon by hand: the sea line, or the row where parallel lines on the ground meet
   (kerb edges, road markings, rails, the base of a long wall). `calib <film> horizon <LOC>` reads it from the picture
@@ -343,12 +357,8 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 ## What it cannot do
 
 - People in bed: see above.
-- `"feet": "off"` is sized like a sitter whose feet are on the ground, and the drawn figure is measured from its lowest
-  point. Where the feet hang well above the ground the check misreads a correct figure (made-up calibration, 18 Nov
-  2026: a 1.65 m woman drawn exactly right reads x1.02 on a bicycle or a scooter, x1.08 on a 1.0 m wall with the feet
-  at 0.45 m, x1.21 on a 1.2 m wall with the feet at 0.65 m, which would be redrawn smaller). The prompt also still
-  asks for the feet just above the bottom edge of the cut. Until that is changed, use it where the feet come near
-  the ground, and look at the still.
+- For `"feet": "off"`, `at` is the point on the ground straight below the seat, not where the feet hang: put at the
+  feet, the person is sized for a spot farther away and drawn too small.
 - A person whose feet are hidden behind furniture is measured from where the figure ends, which is too short: stage
   them where the feet show.
 - A person whose feet are below the plate's own bottom edge is measured by the head's height above that edge only.

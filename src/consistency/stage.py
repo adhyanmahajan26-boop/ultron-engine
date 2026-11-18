@@ -22,7 +22,8 @@ A still in the scene file:
        {"char": "ISHAAN", "at": [0.16, 0.84], "posture": "standing", "facing": "camera", "holds": "DOLL"}]}
 "at" is where the feet touch the floor in the picture (x, y as shares of width and height; y may be over 1 when the
 feet are below the frame). Postures: standing, sitting (on an edge, feet on the floor; "seat_m" is the height of the
-seat; "feet": "off" for a seat the feet do not reach the ground from: a high wall, a bicycle, a car seat), sitting_floor,
+seat; "feet": "off" for a seat the feet do not reach the ground from: a high wall, a bicycle, a car seat, and then "at"
+is the point on the ground straight below the seat, not the feet, and the size is read from the head only), sitting_floor,
 kneeling, walking, running, crouching, leaning (against "on"). Someone IN bed (lying, sitting up under covers) is
 refused: see NOT_IN_BED below and docs/STAGE.md. People are drawn far ones first.
 
@@ -50,12 +51,13 @@ SHADOWS = (True, False, "all")      # person["shadow"]: the contact band (defaul
 POSTURE = {      # how high the top of the figure is above its base, as (base raise, own height) in terms of seat and the person's height h
     "standing": lambda h, seat: (0.0, h), "sitting": lambda h, seat: (0.0, seat + 0.52 * h), "sitting_floor": lambda h, seat: (0.0, 0.55 * h),
     "kneeling": lambda h, seat: (0.0, 0.74 * h),
-    # walking, running, crouching, leaning: estimates from body proportions (18 Nov 2026), not yet checked on real stills; scale.UPRIGHT and scale.eye_m carry the same numbers
+    # walking, running, crouching, leaning: estimates from body proportions (18 Nov 2026), not yet checked on real stills
     "walking": lambda h, seat: (0.0, 0.97 * h), "running": lambda h, seat: (0.0, 0.93 * h), "crouching": lambda h, seat: (0.0, 0.60 * h), "leaning": lambda h, seat: (0.0, 0.97 * h),
 }
 WORDS = {"standing": "stands", "sitting": "sits on {on}, feet on the {ground}", "sitting_floor": "sits on the {ground}", "kneeling": "kneels on the {ground}, upright",
          "walking": "walks, in mid-stride", "running": "runs, in full stride", "crouching": "crouches low, knees deeply bent, feet on the {ground}", "leaning": "stands leaning against {on}"}
-FEET_OFF = "sits on {on}"      # "sitting" with "feet": "off": a seat the feet do not reach the ground from (a high wall, a bicycle, a car seat, a swing); the geometry is sitting's
+FEET_OFF = "sits on {on}"      # "sitting" with "feet": "off": a seat the feet do not reach the ground from (a high wall, a bicycle, a car seat, a swing); the target is sitting's, "at" is the ground below the seat, the size is read from the head (_ratio)
+EYE_DROP = 0.064      # the top of the head down to the eyes, in the person's height (standing eyes 0.936 h): eye_height()
 LEVEL_MIN = 0.15      # |1 - level / camera height| under this: the feet are at about the camera's height, where the ground row below them cannot be read (it runs off to the horizon)
 FACING = {"camera": "facing the camera", "left": "turned a little toward the left of the picture, a three-quarter view with both eyes visible", "right": "turned a little toward the right of the picture, a three-quarter view with both eyes visible",
           "profile_left": "in profile, facing the left of the picture", "profile_right": "in profile, facing the right of the picture", "away": "seen from behind, back to the camera",
@@ -91,7 +93,16 @@ def target(person, cal, plan_h, W, H, ipd_m=None):
     top = cal.top(own, y, raise_m) * H; bottom = cal.row(y, raise_m) * H; span = bottom - top
     wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95, "walking": 0.55, "running": 0.80, "crouching": 0.80, "leaning": 0.50}.get(posture, 0.5)      # the new four: estimates, 18 Nov 2026
     width = span * wide; ipd = (ipd_m or (0.063 if h >= 1.4 else 0.055)) * cal.ppm(y) * H
-    return {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd, "level_m": lv, "ground_y": y}
+    return {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd, "level_m": lv, "ground_y": y,
+            "feet_off": posture == "sitting" and person.get("feet") == "off"}
+
+
+def eye_height(t):
+    """The eyes' height above the calibrated ground, metres, one rule for every posture: level + the posture's base
+    raise + its own height - EYE_DROP h. Standing gives 0.936 h and sitting seat + 0.456 h, as scale.eye_m; before 18 Nov
+    2026 sitting_floor and kneeling were given the sitting eye height (a kneeling 1.78 m man 1.26 m instead of 1.20,
+    someone sitting on the floor 1.26 m instead of 0.87)."""
+    return t["raise_m"] + (t["top_m"] - EYE_DROP * t["height_m"])
 
 
 def _crop_for(t, W, H, scale=1.0):
@@ -143,7 +154,7 @@ def prompt_for(bible, person, t, cut, light, style, n_refs, others, ground="floo
     c = bible.chars[person["char"]]; who, pos, subj = c["who"], c["pos"], c["subj"]; posture = t["posture"]
     pose = pose_words(person, posture, ground, place)
     face = FACING.get(person.get("facing", "camera"), person.get("facing", "facing the camera"))
-    frame = (f"{pos.capitalize()} whole figure is in the picture: the top of {pos} head just under the top edge" + (f", {pos} feet just above the bottom edge." if not cut else ".") + cut)
+    frame = (f"{pos.capitalize()} whole figure is in the picture: the top of {pos} head just under the top edge" + (f", {pos} feet just above the bottom edge." if not (cut or t.get("feet_off")) else ".") + cut)      # feet off: the cut reaches down to the ground under the seat, so the feet are not at its bottom edge
     holds = f" {subj.capitalize()} holds {bible.spec['props'][person['holds']].get('desc', 'the ' + person['holds'].lower())} from the third picture in {pos} hands, exactly as it looks there." if person.get("holds") else ""
     doing = (" " + person["doing"].strip().rstrip(".") + ".") if person.get("doing") else ""
     keep = ("Keep everything else in the first picture exactly as it is: the room, the furniture, the light" if place == "room" else f"Keep everything else in the first picture exactly as it is: the {place} and everything in it, the light") + (", and the people already there" if others else "") + "."
@@ -272,6 +283,8 @@ def _ratio(got, t, person, cal, box, k, clipped, H, eh):
     X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; top_f, bot_f = Y0 + gy0 / ky, Y0 + gy1 / ky
     cut_bottom = clipped["bottom"] and gy1 >= eh - 4 and t["bottom"] > H      # only when the feet SHOULD be below the plate: a cut that merely runs out of plate below feet that are inside it (AT_WINDOW: 42 px) still measures the whole figure
     figbox = [round(X0 + gx0 / kx), round(top_f), round(X0 + gx1 / kx), round(bot_f)]
+    if t.get("feet_off"):      # feet that do not reach the ground hang anywhere (a bicycle 0.15 m, a 1.2 m wall 0.65 m, a car seat hides them): the head's height above the known ground point below the seat is the size. Read from the lowest drawn point a figure drawn exactly right read x1.21 on a 1.2 m wall (18 Nov 2026)
+        return float((t["bottom"] - top_f) / max(1.0, t["bottom"] - t["top"])), figbox
     if cut_bottom:      # the feet are below the plate's own bottom edge: the head's height above that edge is all that can be compared (weak: the edit may squeeze the whole figure in)
         return float((H - top_f) / max(1.0, H - t["top"])), figbox
     # the size the calibration demands WHERE THE FEET ACTUALLY ARE (a figure drawn a little nearer must be a little larger)
@@ -442,7 +455,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     alpha = np.maximum(got["soft"], cv2.GaussianBlur(cv2.erode(fig, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2)); alpha = np.clip(cv2.GaussianBlur(alpha, (0, 0), 1.2), 0, 1)
     mode = shadow_mode(person); sh = shadow_of(before, toned, fig) if mode is not False else np.ones(fig.shape, np.float32)
     if mode is True:      # the shadow is kept where the person touches the room: the floor under the feet (and the seat of a sitter)
-        fys = np.nonzero(fig)[0]; feet_row = (t["bottom"] - Y0) * ky if (clipped["bottom"] and t["bottom"] > H) else float(fys.max())      # feet below the plate: the band may lie below the cut, and then there is no shadow at all
+        fys = np.nonzero(fig)[0]; feet_row = (t["bottom"] - Y0) * ky if ((clipped["bottom"] and t["bottom"] > H) or t["feet_off"]) else float(fys.max())      # feet below the plate: the band may lie below the cut, and then there is no shadow at all. Feet off: the ground below the seat, lifted by the seat (kept from just above the seat down)
         sh = 1.0 - (1.0 - sh) * contact_band(sh.shape[0], feet_row, cal.ppm(t["ground_y"]) * H * ky, float(person.get("seat_m", 0.45)) if t["posture"] == "sitting" else 0.0)
     edge = np.zeros(fig.shape, np.float32); m_ = max(8, int(0.07 * min(fig.shape))); edge[m_:-m_, m_:-m_] = 1.0; edge = cv2.GaussianBlur(edge, (0, 0), m_ / 2.0); sh = 1.0 - (1.0 - sh) * edge      # no shadow reaches the edge of the cut
     small = cv2.resize(toned, (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32); al = cv2.resize(alpha, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]; sh = cv2.resize(sh, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]
@@ -468,14 +481,15 @@ def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
     out = {"size": [W, H], "source": "stage", "calib": {"horizon_y": cal.yh, "cam_height_m": cal.hc}, "people": {}, "frames": {"0": {"cam": None, "people": {}}}}
     for p, r in zip(people, recs):
         if not r.get("ok"): continue
-        cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; seat = float(p.get("seat_m", 0.45)); lv = t["level_m"]
+        cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; lv = t["level_m"]; off = t["feet_off"]
         x0, top, x1, bot = r["figure"]; cut = bot >= (H if bottom is None else bottom) - 3
-        fp = p["at"][1] if ((t["raise_m"] - lv) or cut) else bot / H      # the row of the feet in the picture (the floor row the person stands on when there is no level)
+        fp = p["at"][1] if ((t["raise_m"] - lv) or cut or off) else bot / H      # the row of the feet in the picture (the floor row the person stands on when there is no level); feet off: "at", the ground below the seat
+        low = bot / H if (off and not cut) else fp      # the lowest row of the figure: feet_y. A feet-off sitter's figure ends where it was drawn (scale._wanted / bodies compare top_y to feet_y with the figure found in the picture); the ground below the seat is kept as "ground_y"
         fy = ground_row(cal, fp, lv)      # the calibrated ground row below the feet, where the size is read: feet_y stays the feet's own row, top_y and eye are where the figure really is, eye_m includes the level
         top_y = cal.top(t["top_m"], fy, t["raise_m"]); k = cal.ppm(fy)
         out["people"][cid] = {"height_m": h}; mr = scale.mouth_for(scene.bible, cid, costume_of(scene, p)) if scene is not None else None
-        out["frames"]["0"]["people"][cid] = {"in_front": True, "posture": posture, "top_y": round(top_y, 4), "feet_y": round(fp, 4), "feet": [round((x0 + x1) / 2 / W, 4), round(fp, 4)],
-                                             "eye": [round(r.get("head_x", (x0 + x1) / 2) / W, 4), round(top_y + 0.06 * h * k, 4)], "eye_m": round(scale.eye_m(h, posture if posture in ("standing", "sitting", "sitting_up", "lying", *scale.UPRIGHT, "crouching") else "sitting", seat) + lv, 3),
+        out["frames"]["0"]["people"][cid] = {"in_front": True, "posture": posture, "top_y": round(top_y, 4), "feet_y": round(low, 4), "feet": [round((x0 + x1) / 2 / W, 4), round(low, 4)], **({"ground_y": round(fp, 4)} if off else {}),
+                                             "eye": [round(r.get("head_x", (x0 + x1) / 2) / W, 4), round(top_y + 0.06 * h * k, 4)], "eye_m": round(eye_height(t), 3),
                                              "ipd_px": round((scale.ipd_for(scene.bible, plan, cid, costume_of(scene, p), h) if scene is not None else scale.ipd_m(h)) * k * H, 2),
                                              **({"mouth_ratio": round(mr, 4)} if mr else {}), "drawn": {"figure": r["figure"], "size_x": r["size_x"]}}
     return out
@@ -587,7 +601,7 @@ def build(scene, name, spec, out, log=print, dry=False):
         elif rec.get("ok") and not p.get("facing", "camera").startswith("away"):
             rep["flags"].append(f"{p['char']}: face turned or lowered too far to measure in the staged crop" + (f" (reads {rec['identity']:.2f})" if rec.get("identity") is not None else "") + ": checked by eye")
         ipd = scale.ipd_for(scene.bible, plan, p["char"], costume_of(scene, p), scale.height_of(plan, p["char"]) or float(p.get("height_m") or 1.65)) * cal.ppm(ground_row(cal, p["at"][1], level_of(p))) * Hc; front = not p.get("facing", "camera").startswith(("away", "profile")); big = ipd >= 20
-        rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"),
+        rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"), **({"level_m": level_of(p)} if level_of(p) else {}),      # on a level: left out of the eye-line comparison (scale.people)
                                    **({} if (big and front) else {"why": "turned away from the camera" if not front else f"small in this frame (about {ipd:.0f} px between the eyes): identity {rec.get('identity')} was measured in the staged crop"})}
     if fr_: rep["people"] = [_to_frame(r, ox, oy) for r in rep["people"]]      # from the enlarged plate to the frame's pixels, which is what other code reads
     side = sidecar(people_f, rep["people"], cal_f, plan, W, H, bottom=Hc - oy, scene=scene); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
