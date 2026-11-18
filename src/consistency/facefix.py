@@ -188,22 +188,41 @@ def fix_frame(frame, got, srcs, model, detail, detail_scale=40.0):
     lost it: the setting had no measurable effect. A smaller detail_scale (25) brings back coarser folds too, and with
     them some of the unswapped face.
     model: one swap model for everyone, or {char: model} (each character's own, as model="auto" chose them)."""
-    orig = frame.astype(np.float32); out = orig.copy(); H, W = frame.shape[:2]
+    orig = frame.astype(np.float32); out = orig.copy()
     for cid, f in got.items():
         if f is None or cid not in srcs:
             continue
-        y, crop, mask, M = _swap(frame, f["kps"], srcs[cid], model.get(cid, "hyperswap") if isinstance(model, dict) else model)
-        Mi = cv2.invertAffineTransform(M)
-        yb = cv2.warpAffine(y, Mi, (W, H), borderMode=cv2.BORDER_REPLICATE)
-        mb = cv2.warpAffine(mask, Mi, (W, H))[..., None]
-        out = out * (1 - mb) + yb * mb
-        if detail > 0:
-            x0, y0, x1, y1 = f["box"]; fw = max(8.0, x1 - x0); pad = 0.35 * fw
-            a, b, c, d = int(max(0, x0 - pad)), int(max(0, y0 - pad)), int(min(W, x1 + pad)), int(min(H, y1 + pad))
-            sig = max(1.0, fw / float(detail_scale)); o, pz = orig[b:d, a:c], out[b:d, a:c]
-            hp_o = o - cv2.GaussianBlur(o, (0, 0), sig); hp_p = pz - cv2.GaussianBlur(pz, (0, 0), sig)
-            out[b:d, a:c] = pz + float(detail) * mb[b:d, a:c] * (hp_o - hp_p)
+        out, _ = _paste(out, orig, frame, f, srcs[cid], model.get(cid, "hyperswap") if isinstance(model, dict) else model, detail, detail_scale)
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _paste(out, orig, frame, f, src, model, detail, detail_scale):
+    """One face of `frame` swapped and pasted into `out` (float), the clip's own fine detail laid back. -> (out, mask (H, W, 1))"""
+    H, W = frame.shape[:2]
+    y, crop, mask, M = _swap(frame, f["kps"], src, model)
+    Mi = cv2.invertAffineTransform(M)
+    yb = cv2.warpAffine(y, Mi, (W, H), borderMode=cv2.BORDER_REPLICATE)
+    mb = cv2.warpAffine(mask, Mi, (W, H))[..., None]
+    out = out * (1 - mb) + yb * mb
+    if detail > 0:
+        x0, y0, x1, y1 = f["box"]; fw = max(8.0, x1 - x0); pad = 0.35 * fw
+        a, b, c, d = int(max(0, x0 - pad)), int(max(0, y0 - pad)), int(min(W, x1 + pad)), int(min(H, y1 + pad))
+        sig = max(1.0, fw / float(detail_scale)); o, pz = orig[b:d, a:c], out[b:d, a:c]
+        hp_o = o - cv2.GaussianBlur(o, (0, 0), sig); hp_p = pz - cv2.GaussianBlur(pz, (0, 0), sig)
+        out[b:d, a:c] = pz + float(detail) * mb[b:d, a:c] * (hp_o - hp_p)
+    return out, mb
+
+
+def swap_one(frame, f, src, model, detail=0.0, detail_scale=40.0):
+    """One face of a picture swapped (no other face touched). -> (picture, where it may be laid over another version of
+    the same frame: the swap's mask doubled and clipped, 1 wherever the swap has half its weight or more)"""
+    orig = frame.astype(np.float32); out, mb = _paste(orig.copy(), orig, frame, f, src, model, detail, detail_scale)
+    return np.clip(out, 0, 255).astype(np.uint8), np.clip(mb[..., 0] * 2.0, 0, 1)
+
+
+def lay(base, pic, m):
+    """pic laid over base where m (H, W) is 1, blended where it is between. -> picture"""
+    m = m[..., None]; return np.clip(base.astype(np.float32) * (1 - m) + pic.astype(np.float32) * m, 0, 255).astype(np.uint8)
 
 
 def detect_kps(img):
@@ -284,14 +303,46 @@ def by_place(dets, expect, W, H, reach=0.15):
     return got
 
 
-def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None, bible=None):
+def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None, bible=None, talkers=None, repair=None):
     """place(frame index) -> {char: (x, y)} or None: where each character's eyes should be on that frame (from the
     layout). When given, faces are matched to characters by place first and by likeness only where the layout says
     nothing. model "auto": each character gets the candidate swap the independent scorer rates highest on a few
-    frames of this clip where their face is frontal and large (see _choose); it needs the bible (front view, scorer)."""
+    frames of this clip where their face is frontal and large (see _choose); it needs the bible (front view, scorer).
+    repair: the face lock's repair bar (consistency.facelock.repair: talkers' mouths kept moving, frames under the bar on
+    the independent scorer swapped again); None (the default) leaves the clip as the swap made it."""
     from .heavy import heavy
     with heavy("cpu", log):      # every core for half a minute: it queues behind renders, never beside them
-        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale, place, bible)
+        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale, place, bible, talkers, repair)
+
+
+def place_follow(dets, exp, W, H, last):
+    """Faces matched to the people the layout knows. FIRST each person keeps the face they had on their last fixed frame
+    (last: {char: (frame, face)}, within 12 frames): the detection over it (box overlap 0.3 or more, best overlap
+    first) of their size: the layout's, or 0.8 to 1.25 of that last face (a camera that pushes in, "camera": "free",
+    grows a face past twice the layout's size: V2_NIGHT1 B04 lost its lock on its last 11 to 29 frames that way). THEN
+    the rest by place (by_place). Place first, as before 19 Nov 2026, handed the mother's face to the boy on 11 frames
+    of V1_ARRIVAL A02_s1141 when the boy stepped forward out of his layout spot and the mother leaned down into it: the
+    boy's master face went onto her and his own face stayed the video model's. -> ({char: face or None}, number followed)"""
+    pairs = []
+    for c, e in exp.items():
+        if c not in last: continue
+        lf = last[c][1]
+        for i, d in enumerate(dets):
+            o = _iou(d["box"], lf["box"])
+            if o >= 0.3 and (_fits(d, e) or 0.8 <= face_size(d) / max(1e-6, face_size(lf)) <= 1.25): pairs.append((o, c, i))
+    got = {c: None for c in exp}; used = set()
+    for _, c, i in sorted(pairs, reverse=True):
+        if got[c] is not None or i in used: continue
+        got[c] = dets[i]; used.add(i)
+    nf = len(used); rest = [c for c in exp if got[c] is None]
+    if rest:
+        free = [d for i, d in enumerate(dets) if i not in used]; got.update({c: v for c, v in by_place(free, {c: exp[c] for c in rest}, W, H).items() if v is not None})
+    return got, nf
+
+
+def _fits(d, e):
+    """A face of the size the layout gives this person (half to twice its eye distance), or the layout gives no size."""
+    return len(e) < 3 or not e[2] or 0.5 <= face_size(d) / float(e[2]) <= 2.0
 
 
 def _yaw(f):
@@ -359,7 +410,7 @@ def _choose(src, gots, gallery, chars, bible, detail, detail_scale, probes=3):
     return lock, models, srcs
 
 
-def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None, bible=None):
+def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None, bible=None, talkers=None, repair=None):
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     st = {"prev": {}, "hit": 0, "seen": 0}; per = {c: 0 for c in chars}; last = {}; how = {"place": 0, "followed": 0, "likeness": 0}; missed = {c: 0 for c in chars}
@@ -367,15 +418,10 @@ def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print
     def match(fr, n):
         """The faces of frame n matched to characters, and the counts kept. -> {char: face or None}"""
         prev = st["prev"]; dets = detect_kps(fr); ex = place(n) if place else None; st["seen"] += bool(dets)
-        if ex:      # by place where the layout knows, by likeness (and by the last frame's box) for the rest
-            exp = {c: e for c, e in ex.items() if c in chars}; got = by_place(dets, exp, W, H); how["place"] += sum(v is not None for v in got.values())
+        if ex:      # the face each person had on the last frames first, by place where the layout knows for the rest, by likeness (and by the last frame's box) for the others
+            exp = {c: e for c, e in ex.items() if c in chars}; got, nf = place_follow(dets, exp, W, H, {c: v for c, v in last.items() if n - v[0] <= 12})
+            how["followed"] += nf; how["place"] += sum(v is not None for v in got.values()) - nf
             taken = {id(v) for v in got.values() if v is not None}
-            # Someone the layout knows, whose face is not where it says (they turned or walked further than the dummy):
-            # follow the face on from the frame it was last fixed on, as long as it is still a face of that person's size.
-            for c, e in exp.items():
-                if got.get(c) is not None or c not in last or n - last[c][0] > 12: continue
-                cand = [d for d in dets if id(d) not in taken and _iou(d["box"], last[c][1]["box"]) >= 0.3 and (len(e) < 3 or not e[2] or 0.5 <= face_size(d) / float(e[2]) <= 2.0)]
-                if cand: got[c] = max(cand, key=lambda d: _iou(d["box"], last[c][1]["box"])); taken.add(id(got[c])); how["followed"] += 1
             rest = [c for c in chars if got.get(c) is None and c not in ex]
             if rest:
                 g2 = track_assign([d for d in dets if id(d) not in taken], gallery, rest, prev); got.update(g2); how["likeness"] += sum(v is not None for v in g2.values())
@@ -386,35 +432,36 @@ def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print
         used_ = {id(v) for v in got.values() if v is not None}; free_ = [d for d in dets if id(d) not in used_]
         for c, v in got.items():
             if v is not None: last[c] = (n, v); per[c] = per.get(c, 0) + 1
-            elif free_:      # a face nobody claimed, of a size that fits this person, while this person got none: a frame left unfixed
-                e = (ex or {}).get(c); missed[c] = missed.get(c, 0) + bool([d for d in free_ if e is None or len(e) < 3 or not e[2] or 0.5 <= face_size(d) / float(e[2]) <= 2.0])
+            elif free_:      # a face nobody claimed, of a size that fits this person (or over the face last fixed), while this person got none: a frame left unfixed
+                e = (ex or {}).get(c); lf = last.get(c) if c in last and n - last[c][0] <= 12 else None
+                missed[c] = missed.get(c, 0) + bool([d for d in free_ if e is None or _fits(d, e) or (lf is not None and _iou(d["box"], lf[1]["box"]) >= 0.3)])
         st["hit"] += sum(v is not None for v in got.values()); return got
 
-    gots = lock = None
-    if model == "auto":      # one scan matches every frame (exactly as the pass below would), the swap is chosen per character, and the pass reuses the matches
-        gots = []
-        while True:
-            ok, fr = cap.read()
-            if not ok: break
-            gots.append(match(fr, len(gots)))
-        cap.release(); lock, models, srcs = _choose(src, gots, gallery, chars, bible, detail, detail_scale); cap = cv2.VideoCapture(str(src))
+    lock = None; gots = []; raws = []      # one scan matches every frame (the swap pass reuses the matches; the repair needs them and the raw frames)
+    while True:
+        ok, fr = cap.read()
+        if not ok: break
+        gots.append(match(fr, len(gots))); raws.append(fr)
+    cap.release()
+    if model == "auto":      # the swap is chosen per character on a few frames of this clip
+        lock, models, srcs = _choose(src, gots, gallery, chars, bible, detail, detail_scale)
     else:
         models = model; srcs = {c: source_vec(gallery, c, model) for c in chars if c in gallery.mean}
+    outs = [fix_frame(fr, got, srcs, models, detail, detail_scale) for fr, got in zip(raws, gots)]; n = len(outs)
+    fixed = None
+    if repair is not None:      # the face lock of 19 Nov 2026: the speaker's mouth kept moving, frames the lock did not hold repaired (consistency.facelock)
+        from . import facelock
+        fixed = facelock.repair(raws, outs, gots, chars, gallery, bible, srcs, models, detail, detail_scale, talkers or set(), float(repair), log)
     tmp = pathlib.Path(dst).with_suffix(".v.mp4")
     ff = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
                            "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
-    n = 0
-    while True:
-        ok, fr = cap.read()
-        if not ok or (gots is not None and n >= len(gots)):
-            break
-        got = gots[n] if gots is not None else match(fr, n); n += 1
-        ff.stdin.write(fix_frame(fr, got, srcs, models, detail, detail_scale).tobytes())
-    cap.release(); ff.stdin.close(); ff.wait()
+    for o in outs: ff.stdin.write(o.tobytes())
+    ff.stdin.close(); ff.wait()
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(dst)], check=True)      # no -shortest: the take's sound is a few frames shorter than its picture and would trim it
     tmp.unlink()
     rep = {"frames": n, "faces_fixed": st["hit"], "by_char": per, "left_unfixed": missed, "frames_with_a_face": st["seen"], "matched_by": how, "seconds": round(time.time() - t, 1), "model": model, "detail": detail, "detail_scale": detail_scale}
     if lock is not None: rep["lock"] = lock
+    if fixed is not None: rep["repair"] = fixed
     log(f"facefix {pathlib.Path(dst).name}: {rep}"); return rep
 
 

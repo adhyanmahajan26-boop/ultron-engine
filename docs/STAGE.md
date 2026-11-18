@@ -596,7 +596,9 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
   the first. Hugging or carrying cannot be staged (a second person named in `doing` is drawn unmeasured): shoot it
   closer with the `edit` recipe.
 - Faces in a wide take are 40 px wide: the take checks cannot read them (identity was measured in the staged cut of
-  the still). A shot about a face needs a closer `frame`.
+  the still). A shot about a face needs a closer `frame`. Since 19 Nov 2026 a face 40 to 90 px wide is locked to the
+  master on every frame and judged by the second scorer on the locked frames (docs/FINISH.md, "19 Nov 2026: a face
+  lock for every shot whose people face the camera"); under 40 px it stays a flag for the eye.
 - The camera of a staged still does not move. A push-in is a crop and is fine; a camera that travels fails the hold
   (near things growing more than 5 percent a second against far ones, `hold.travel_rate_per_s`) and needs a
   layout clip from the blockout.

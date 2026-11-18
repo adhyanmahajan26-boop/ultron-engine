@@ -171,9 +171,43 @@ def turn_spec(shot):
     character gets the candidate swap the independent scorer rates highest on this take (facefix._choose). -> dict or None"""
     v = shot.get("turn", shot.get("facefix_before_qc"))
     if not v: return None
-    d = {"model": "auto", "detail": 0.8, "chars": None}
+    d = {"model": "auto", "detail": 0.8, "chars": None, "kind": "turn", "repair": REPAIR_BAR}
     if isinstance(v, dict): d.update(v)
     elif isinstance(v, (list, tuple)): d["chars"] = list(v)
+    if d.get("repair") is False: d["repair"] = None
+    return d
+
+
+REPAIR_BAR = 0.45      # consistency.facelock.REPAIR_BAR: a readable face frame under this on the independent scorer is repaired after the lock
+
+
+def lock_spec(scene, shot):
+    """The face lock of a shot (19 Nov 2026): the master face put on every frame where it shows, BEFORE the take is
+    judged (face_first), then the speaker's mouth kept moving and the frames the lock did not hold repaired
+    (consistency.facelock). Two switches:
+      "turn": someone turns from a back view to the camera (turn_spec; detail 0.8 unless the shot says);
+      "facelock": people who face the camera. true, a list of characters, or {"chars", "model", "detail", "repair"};
+                  false switches it off. Without the key it is ON for a shot that starts on a staged still in which
+                  someone faces the camera: the video model keeps a face for a second and then redraws it (V1_ARRIVAL
+                  A02: the mother 0.53 on frame 0, 0.05 to 0.37 from frame 8 on), and a face 60 to 80 px wide is
+                  too small for the main identity check, so nothing caught it. Detail 0.0, as the staged still's own
+                  face lock uses on a face of this size.
+    "repair": the bar of the frame-by-frame repair (0.45), or false for none.
+    -> dict {"kind", "model", "detail", "chars", "repair"} or None"""
+    ts = turn_spec(shot)
+    if ts: return ts
+    v = shot.get("facelock")
+    if v is False: return None
+    facing = [c for c, x in scene.shot_chars(shot).items() if x.get("face", True)]
+    if v is None:
+        st = scene.spec.get("stills", {}).get(shot.get("still") or "", {})
+        if st.get("recipe") != "stage" or not facing: return None
+        v = True
+    d = {"model": "auto", "detail": 0.0, "chars": None, "kind": "facelock", "repair": REPAIR_BAR}
+    if isinstance(v, dict): d.update(v)
+    elif isinstance(v, (list, tuple)): d["chars"] = list(v)
+    if not d["chars"]: d["chars"] = facing
+    if d.get("repair") is False: d["repair"] = None
     return d
 
 
@@ -297,19 +331,21 @@ def face_first(scene, shot, out, ts, log=print):
             log(f"[take] {shot['id']}: {why}"); return {"chars": chars, "faces_fixed": 0, "problem": why}
     if raw.exists():      # done on an earlier run: the saved record is used only when it is the swap the shot asks for now
         old = json.loads(rp.read_text()) if rp.exists() else None
-        if old and old.get("chars") == chars and old.get("model") == ts["model"] and float(old.get("detail", -1)) == float(ts["detail"]):
+        if old and old.get("chars") == chars and old.get("model") == ts["model"] and float(old.get("detail", -1)) == float(ts["detail"]) and old.get("repair_bar") == ts.get("repair"):
             return dict(old, again=True)
         why = ("no record of it was kept (made before records were kept)" if old is None else
-               f"it was made for {old.get('chars')}, {old.get('model')}, detail {old.get('detail')}; the shot now asks for {chars}, {ts['model']}, detail {ts['detail']}")
+               f"it was made for {old.get('chars')}, {old.get('model')}, detail {old.get('detail')}, repair {old.get('repair_bar')}; the shot now asks for {chars}, {ts['model']}, detail {ts['detail']}, repair {ts.get('repair')}")
         log(f"[take] {shot['id']}: the master face is put on again: {why}")
         back = out.with_suffix(".unfixed.mp4"); shutil.copyfile(raw, back); back.replace(out)      # the take back to the raw render (copied: the raw stays as it is)
     tmp = out.with_suffix(".ffx.mp4")
-    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot, hold.view_of(out)), bible=scene.bible)
+    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot, hold.view_of(out)), bible=scene.bible,
+                      talkers=finish_mod.speakers(shot, chars), repair=ts.get("repair"))
     if not raw.exists(): out.replace(raw)      # the first time the take itself becomes the raw; a raw that exists is never written over
     tmp.replace(out)
-    rec = {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "frames": rep["frames"], "faces_fixed": rep["faces_fixed"],
-           "by_char": rep.get("by_char"), "left_unfixed": rep.get("left_unfixed"), "matched_by": rep.get("matched_by")}
+    rec = {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "kind": ts.get("kind", "turn"), "model": ts["model"], "detail": ts["detail"], "repair_bar": ts.get("repair"), "chars": chars,
+           "frames": rep["frames"], "faces_fixed": rep["faces_fixed"], "by_char": rep.get("by_char"), "left_unfixed": rep.get("left_unfixed"), "matched_by": rep.get("matched_by")}
     if rep.get("lock"): rec["lock"] = rep["lock"]      # "model" stays the one the shot asks for ("auto"); what was chosen for each person is here
+    if rep.get("repair"): rec["repair"] = rep["repair"]      # per person: scores before / after, the swap kept, the mouth, the frames repaired
     rp.write_text(json.dumps(rec, ensure_ascii=False, indent=1))      # last: a crash before it leaves a raw with no record, and the next run swaps again
     how_ = ", ".join(f"{c} {v['model']}/{v['source']}" for c, v in (rep.get("lock") or {}).items()) or ts["model"]
     log(f"[take] {shot['id']}: master face put on before the checks ({rep['faces_fixed']} faces over {rep['frames']} frames, {how_}, detail {ts['detail']}); raw render kept as clips/_raw/{raw.name}")
@@ -321,7 +357,8 @@ def unturned(done):
     fixed, and the face in it is the one the video model invented. -> fail texts"""
     if done.get("problem"): return [done["problem"]]
     bc = done.get("by_char")
-    return [f"{c}: the turn switch put the master face on no frame: no face was found where the start picture has {c} (did {c} turn to the camera at all?)"
+    sw = "face lock" if done.get("kind") == "facelock" else "turn switch"
+    return [f"{c}: the {sw} put the master face on no frame: no face was found where the start picture has {c}" + (" (did they turn to the camera at all?)" if sw == "turn switch" else "")
             for c in done.get("chars") or [] if ((bc or {}).get(c, 0) if bc is not None else done.get("faces_fixed")) == 0]
 
 
@@ -332,7 +369,7 @@ def judge_face_first(scene, shot, out, r, done):
     camera. And the fixed clip must still be the same performance as the raw one: faces where they were, the size they
     were, and the speaker's mouth moving as it did. -> r with "face_first" added and any extra fails"""
     import numpy as np, cv2
-    from . import facefix as ff
+    from . import facefix as ff, facelock
     T = scene.T; g = scene.bible.gallery(); chars = done["chars"]; fails, flags = list(r["fails"]), list(r["flags"]); info = dict(done); normal = {}
     fails += unturned(done)      # 18 Nov 2026, P4_TURN T01: "0 faces over 121 frames" was accepted
     for c in chars:      # the master face must be on every frame that shows a face of this person, not on a handful (18 Nov 2026: 2 to 57 of 121)
@@ -345,31 +382,61 @@ def judge_face_first(scene, shot, out, r, done):
     try:
         if (cfg.FACEFIX / "glintr100.onnx").exists():
             from . import hold
-            means = {c: ff.glint_gallery(scene.bible.gallery_images(c)) for c in chars}; place = _place(scene, shot, hold.view_of(out)); cap = cv2.VideoCapture(str(out)); W, H = int(cap.get(3)), int(cap.get(4)); sims = {c: [] for c in chars}; prev = {}; i = 0
+            means = {c: ff.glint_gallery(scene.bible.gallery_images(c)) for c in chars}; place = _place(scene, shot, hold.view_of(out)); cap = cv2.VideoCapture(str(out)); W, H = int(cap.get(3)), int(cap.get(4)); sims = {c: [] for c in chars}; small = {c: [] for c in chars}; widths = {c: [] for c in chars}; prev = {}; seen_ = {}; i = 0
             while True:
                 ok, fr = cap.read()
                 if not ok: break
                 if i % 3 == 0:
                     dets = ff.detect_kps(fr); ex = place(i) if place else None
-                    got = ff.by_place(dets, {c: e for c, e in ex.items() if c in chars}, W, H) if ex else ff.track_assign(dets, g, chars, prev); prev = {c: v for c, v in got.items() if v is not None} or prev
+                    got = ff.place_follow(dets, {c: e for c, e in ex.items() if c in chars}, W, H, {c: v for c, v in seen_.items() if i - v[0] <= 12})[0] if ex else ff.track_assign(dets, g, chars, prev)      # as the lock matched them: the face each person had, then place
+                    if ex and any(got.get(c) is None for c in chars):      # by likeness and the last frame's box where the layout no longer finds them (a camera that pushed in)
+                        taken = {id(v) for v in got.values() if v is not None}; miss = [c for c in chars if got.get(c) is None]
+                        got.update({c: v for c, v in ff.track_assign([d for d in dets if id(d) not in taken], g, miss, prev).items() if v is not None})
+                    prev = {c: v for c, v in got.items() if v is not None} or prev; seen_.update({c: (i, v) for c, v in got.items() if v is not None})
                     for c, f in got.items():
-                        if f is None: continue
-                        le, re_, nose = f["kps"][0], f["kps"][1], f["kps"][2]; ipd = float(np.linalg.norm(re_ - le))
-                        if ipd >= 22 and abs((nose[0] - (le[0] + re_[0]) / 2) / (ipd + 1e-6)) < 0.25: sims[c].append(float(ff._glint(fr, f["kps"]) @ means[c]))      # turned to the camera and large enough to read
+                        if f is None or c not in sims: continue
+                        le, re_, nose = f["kps"][0], f["kps"][1], f["kps"][2]; ipd = float(np.linalg.norm(re_ - le)); w = (f["box"][2] - f["box"][0]) * 1024.0 / W; widths[c].append(w)
+                        if abs((nose[0] - (le[0] + re_[0]) / 2) / (ipd + 1e-6)) >= 0.25: continue      # turned to the camera only
+                        s_ = None
+                        if ipd >= 22: s_ = float(ff._glint(fr, f["kps"]) @ means[c]); sims[c].append(s_)      # large enough to read
+                        if facelock.SMALL_PX <= w < T["id_px"]: small[c].append(s_ if s_ is not None else float(ff._glint(fr, f["kps"]) @ means[c]))
                 i += 1
-            cap.release(); info["second_scorer"] = {}
+            cap.release(); info["second_scorer"] = {}; info["small_faces"] = {}
             for c in chars:
                 need = normal[c]
                 if len(sims[c]) < 4:
-                    flags.append(f"{c}: the second face scorer had only {len(sims[c])} frames with the face turned to the camera"); info["second_scorer"][c] = {"n": len(sims[c])}; continue
-                p20 = float(np.percentile(sims[c], 20)); info["second_scorer"][c] = {"p20": round(p20, 3), "mean": round(float(np.mean(sims[c])), 3), "n": len(sims[c]), "need": need}
-                if round(p20, 2) < round(need, 2): fails.append(f"{c}: the second face scorer does not agree after the face was put on ({p20:.2f} < {need:.2f})")
-                elif ((r.get("ids") or {}).get(c) or {}).get("p20") is None and len(sims[c]) >= 8:
-                    # The main check reads a face only from 90 px wide; a child across a room is 50 to 75 px. The second
-                    # network has read this face on a second or more of frontal frames and holds the normal bar, so the
-                    # take is not failed for being unreadable: it is flagged, and a person looks.
-                    for f in [f for f in fails if f.startswith(f"{c}: face visible in only")]:
-                        fails.remove(f); flags.append(f"{c}: too small for the main face check ({f.split('only ')[1]}); identity read by the second scorer instead ({p20:.2f} on {len(sims[c])} frames, needs {need:.2f}), checked by eye")
+                    if len(small[c]) < 8: flags.append(f"{c}: the second face scorer had only {len(sims[c])} frames with the face turned to the camera")      # a small face it read on 8+ frames is judged below
+                    info["second_scorer"][c] = {"n": len(sims[c])}
+                else:
+                    p20 = float(np.percentile(sims[c], 20)); info["second_scorer"][c] = {"p20": round(p20, 3), "mean": round(float(np.mean(sims[c])), 3), "n": len(sims[c]), "need": need}
+                    if round(p20, 2) < round(need, 2): fails.append(f"{c}: the second face scorer does not agree after the face was put on ({p20:.2f} < {need:.2f})")
+                if ((r.get("ids") or {}).get(c) or {}).get("p20") is not None: continue      # the main check read the face: its bars stand
+                # 19 Nov 2026: a face the main check cannot read (under 90 px: the mother in A02 at 60 to 68 px, the boy
+                # at 66 to 97) is judged on the LOCKED frames by the second, independent network, at the main check's
+                # own bars: 20th percentile, the lowest frame (5th percentile from 20 frames on, as the main check reads
+                # dense samples), and the fall from the first third to the last. Under 40 px nothing reads a face:
+                # it stays a flag for the eye.
+                unread = [f for f in fails if f.startswith(f"{c}: face visible in only")] + [f for f in flags if f.startswith(f"{c}: face measurable in only")]
+                fx, ms = (done.get("by_char") or {}).get(c), (done.get("left_unfixed") or {}).get(c)
+                v = small[c]; wmed = float(np.median(widths[c])) if widths[c] else None
+                sf = {"n": len(v), "face_px": None if wmed is None else round(wmed), "lock_frames": None if fx is None else f"{fx} of {fx + (ms or 0)}"}
+                if len(v) >= 8:
+                    p20 = float(np.percentile(v, 20)); lo = float(np.percentile(v, 5)) if len(v) >= 20 else float(min(v)); third = max(1, len(v) // 3)
+                    dr_ = float(np.mean(v[:third]) - np.mean(v[-third:])); floor = min(T["id_floor"], need - 0.12)
+                    sf.update(p20=round(p20, 3), min=round(lo, 3), mean=round(float(np.mean(v)), 3), drift=round(dr_, 3), need=need, floor=floor)
+                    for f in unread:
+                        if f in fails: fails.remove(f)
+                        if f in flags: flags.remove(f)
+                    why = f"(second scorer on {len(v)} locked frames, face {sf['face_px']} px: too small for the main check; master face on {sf['lock_frames']} face frames)"
+                    if round(p20, 2) < round(need, 2): fails.append(f"{c}: identity {p20:.2f} < {need:.2f} against the master {why}")
+                    if lo < floor: fails.append(f"{c}: face breaks in some frames (min {lo:.2f} < {floor:.2f}) {why}")
+                    if dr_ > shot.get("id_drift", T["id_drift"]) and shot.get("kind") != "scare": fails.append(f"{c}: face drifts during the take (-{dr_:.2f}) {why}")
+                elif unread and wmed is not None and wmed < facelock.SMALL_PX:
+                    for f in unread:
+                        if f in fails: fails.remove(f)
+                        if f in flags: flags.remove(f)
+                    flags.append(f"{c}: face {wmed:.0f} px wide, under {facelock.SMALL_PX} px: no network reads it, identity checked by eye")
+                info["small_faces"][c] = sf
         else:
             flags.append("no second face scorer installed (glintr100): the swapped face is judged by the swap's own kind of network only")
         raw = out.parent / "_raw" / out.name; dr = finish_mod.drift(finish_mod._frames(raw), finish_mod._frames(out), g, chars); info["drift"] = dr; talkers = finish_mod.speakers(shot, chars)
@@ -379,6 +446,10 @@ def judge_face_first(scene, shot, out, r, done):
             if d["pos_p90"] is not None and d["pos_p90"] > T["drift_pos"]: fails.append(f"{c}: face moved {d['pos_p90'] * 100:.1f}% of the frame width from where the raw take has it")
             if d["size"] is not None and not T["drift_size"][0] <= d["size"] <= T["drift_size"][1]: fails.append(f"{c}: face size x{d['size']:.2f} of the raw take")
             if d["mouth"] is not None and d["mouth"] < T["drift_mouth"] and c in talkers: fails.append(f"{c}: mouth movement no longer follows the raw take (match {d['mouth']:.2f}): lip-sync at risk")
+        for c in chars:      # 19 Nov 2026: the lock must not close a speaker's mouth (facelock.repair lays the raw mouth back when it does)
+            mo = ((done.get("repair") or {}).get(c) or {}).get("mouth") or {}; fin = mo.get("raw_mouth_kept") if mo.get("kept_raw_mouth") else mo
+            if c in talkers and (fin or {}).get("ratio") is not None and fin["ratio"] < facelock.MOUTH_KEEP:
+                fails.append(f"{c}: the mouth moves only {fin['ratio']:.2f} of the raw take's after the face lock (needs {facelock.MOUTH_KEEP}): the talking is lost")
     except Exception as e:
         flags.append(f"face-first checks could not run ({type(e).__name__}: {e})")
     out_r = dict(r, fails=fails, flags=flags, ok=not fails, face_first=info)
@@ -452,7 +523,7 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()
     done = 0; k = 0; retunes = 0
-    ts = turn_spec(shot)
+    ts = lock_spec(scene, shot)      # "turn", or the face lock of people who face the camera (on by default on a staged still)
     try: qshot = turn_shot(scene, shot, ts) if ts else shot      # from the turn step on, a turn shot's turn characters are people whose face shows
     except ValueError as e:      # "turn" on someone with no readable face: refused before a render is spent (18 Nov 2026)
         rec = {"id": sid, "status": "blocked", "why": f"turn: {e}", "takes": []}
@@ -478,7 +549,8 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
             try: done_ff = face_first(scene, qshot, out, ts, log)
             except Exception as e: ff_broke = f"the master face could not be put on ({type(e).__name__}: {e}): the take has the face the video model drew"; log(f"[take] {sid}: {ff_broke}; the take is judged as rendered")
         r = qc_take(scene, qshot, out)
-        if done_ff: r = judge_face_first(scene, qshot, out, r, done_ff)
+        if done_ff:
+            with heavy("cpu", lambda *_: None): r = judge_face_first(scene, qshot, out, r, done_ff)      # the second scorer and the drift read every face again: one heavy job like the checks
         if ff_broke: r["fails"] = list(r["fails"]) + [ff_broke]; r["ok"] = False
         if held is not None:
             r["hold"] = {k: v for k, v in held.items() if k != "again"}
