@@ -75,7 +75,7 @@ LEVEL_MIN = 0.15      # |1 - level / camera height| under this: the feet are at 
 # placed, and kept as best of four because her size was read where her feet landed).
 BAND = (-0.10, 0.20)
 FEET_REACH = 0.06       # a fitted figure's lowest row goes this far below the target bottom (the median of the good stills)
-# A fit may shrink to FIT_DOWN (19 Nov 2026; 0.40 before): a figure drawn four times too large and scaled down is still
+# A fit may shrink to FIT_DOWN (18 Nov 2026; 0.40 before): a figure drawn four times too large and scaled down is still
 # sharp, and the cap it set on a grown cut stopped FOREST_SIT's crouching boy (148 px on bare path) at a 383 px cut
 # while the room kept was rising with the cut (0.06, 0.19, 0.33).
 FIT_DOWN = 0.25
@@ -86,9 +86,9 @@ FIT_S = (FIT_DOWN, 1.12)    # the fit's scale: shrinking is harmless, enlarging 
 # and 0.78), B02 0.83 and 0.86, A04 0.91, FOREST 0.73. Where the cut is nearly as large as the edit (product over 1
 # below 1.12), the old limit 1.12 still holds: no try that was fitted before stops being fitted.
 FIT_UP = 1.35
-FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights, or half the side of the cut the figure was drawn in when that is more (19 Nov 2026: in the 495 and 615 px cuts a 148 px boy is now drawn in, his feet may be 95 px below his mark at the plate's bottom edge, and drawn 60 px off centre as well the move passes 0.75 x 148 = 111 px; the fitted figure must stay inside its cut anyway)
+FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights, or half the side of the cut the figure was drawn in when that is more (18 Nov 2026: in the 495 and 615 px cuts a 148 px boy is now drawn in, his feet may be 95 px below his mark at the plate's bottom edge, and drawn 60 px off centre as well the move passes 0.75 x 148 = 111 px; the fitted figure must stay inside its cut anyway)
 FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose centre is "where the feet are" across
-# Sitters (19 Nov 2026, round 2): anyone who sits on something is sized by the HEAD over the floor point "at" (under the
+# Sitters (18 Nov 2026, round 2): anyone who sits on something is sized by the HEAD over the floor point "at" (under the
 # front of the seat), as feet-off sitters were: a table hid NAINA's legs in CAFE_TWO, her figure ended at the tabletop
 # and a good drawing read x4.77 "feet 230 px above" on all four tries. The place check is across only: the figure's
 # centre within SIT_X x the target's width of "at". The gate is wider (seat heights are estimates and people slouch:
@@ -96,13 +96,13 @@ FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose c
 # target box and the floor point (CAFE_TWO tries 1 and 3 had their bottom edge 60 px above "at").
 SIT_GATE = (0.88, 1.12); SIT_X = 0.6
 SAME_CUT_PX = 4         # cuts that differ by this much or less on every edge are the same cut (FOREST_SIT tries 0 and 1: 2 px apart, both paid for)
-GROW = 1.5; GROW_MIN_FIT = 0.28      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.28 (about span / (0.86 x side), a little over FIT_DOWN; 0.45 with a 0.40 fit until 19 Nov 2026); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
+GROW = 1.5; GROW_MIN_FIT = 0.28      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.28 (about span / (0.86 x side), a little over FIT_DOWN; 0.45 with a 0.40 fit until 18 Nov 2026); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
 GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling", "sitting_floor", "free")      # people who touch the ground: fitted; a sitter's place is fixed by the seat (checked only), a feet-off sitter's feet hang anywhere
 # Free poses (18 Nov 2026), for animals and for people: "posture": "free" with "pose" (words: "stands on all four legs",
 # "crawls on hands and knees") and "tall_m" (metres from the ground to the top of the figure in that pose). The top is
 # tall_m above the ground point "at"; the fit applies as for the other ground postures; nothing posture-specific is
 # checked (no standing-width check, no seat). An animal ("kind": "animal" in bible.json) may only be "free".
-# "wide_m" (19 Nov 2026, optional): how far the figure reaches across the picture in metres (a dog side-on 0.9, a
+# "wide_m" (18 Nov 2026, optional): how far the figure reaches across the picture in metres (a dog side-on 0.9, a
 # crawling man 1.2); the target's width comes from it (default half of tall_m, as before), the cut holds both (its side
 # is the larger of the height and the width it needs, _crop_for), and the size is still read by height.
 FREE = "free"
@@ -143,7 +143,7 @@ CLOSE = 0.15
 # other people grown by 20 px and pixels over 235 left out): daylight figures 0.16 to 0.79 of the ring's 75th percentile,
 # FOREST NAINA 3.1, ISHAAN 2.5, KITCHEN MAAJI 6.9, Flat 1104 night B02 4.1, B01 1.8, B03 1.8, B04 1.7. The old cap (3 x the
 # 90th percentile of all the surroundings + 12) is far too loose where a window or the sky is bright.
-# Contact shadow (19 Nov 2026, round 2): figures the edit drew no shadow under read as stickers (STREET_TWO, STREET_WALK,
+# Contact shadow (18 Nov 2026, round 2): figures the edit drew no shadow under read as stickers (STREET_TWO, STREET_WALK,
 # A01_FAMILY, FOREST_SIT_B); a soft ellipse under the feet, tried by picture maths on those stills, grounds them without
 # looking painted. Only where the plate is darkened there by less than CS_MIN already (contact_shadow).
 CS_ROWS = 0.06; CS_LIFT = 0.01; CS_HALF_W = 0.62; CS_MIN_W = 8; CS_HALF_H = 0.03; CS_MIN_H = 3; CS_SIGMA = 0.018; CS_MIN_SIG = 2.0; CS_MIN = 0.12; CS_DEPTH = 0.22
@@ -185,7 +185,7 @@ def target(person, cal, plan_h, W, H, ipd_m=None):
     if lv: y = ground_row(cal, y, lv); raise_m += lv
     top = cal.top(own, y, raise_m) * H; bottom = cal.row(y, raise_m) * H; span = bottom - top
     wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95, "walking": 0.55, "running": 0.80, "crouching": 0.80, "leaning": 0.50}.get(posture, 0.5)      # the new four: estimates, 18 Nov 2026
-    if posture == FREE and person.get("wide_m"): wide = float(person["wide_m"]) / own      # free with "wide_m": the width it gives, in the height's own pixels per metre (19 Nov 2026)
+    if posture == FREE and person.get("wide_m"): wide = float(person["wide_m"]) / own      # free with "wide_m": the width it gives, in the height's own pixels per metre (18 Nov 2026)
     width = span * wide; ipd = (ipd_m or (0.063 if h >= 1.4 else 0.055)) * cal.ppm(y) * H
     return {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd, "level_m": lv, "ground_y": y,
             "feet_off": posture == "sitting" and person.get("feet") == "off"}
@@ -204,7 +204,7 @@ def _crop_for(t, W, H, scale=1.0):
     edge, feet just above the bottom edge). scale: the correction factor from an earlier try. W, H: the picture the
     person is staged on (the plate at film size, or the whole plate enlarged for a closer "frame": see canvas())."""
     side = max(t["span"] / 0.86, t["width"] / 0.8) * scale; cy = (t["top"] + t["bottom"]) / 2
-    if t["posture"] == "sitting": side = max(side, max(t["span"], t["width"]) * 1.04)      # a sitter's cut holds the whole target box and the floor point "at", whatever a size correction says (19 Nov 2026)
+    if t["posture"] == "sitting": side = max(side, max(t["span"], t["width"]) * 1.04)      # a sitter's cut holds the whole target box and the floor point "at", whatever a size correction says (18 Nov 2026)
     side = max(side, MIN_SIDE * W / cfg.W)      # never a cut so small that it is a blur when blown up: the edit paints a new room over a blur (MIN_SIDE is px of a 1024-wide plate, so it grows with an enlarged plate)
     x0, y0, x1, y1 = t["cx"] - side / 2, cy - side / 2, t["cx"] + side / 2, cy + side / 2
     X0, Y0, X1, Y1 = int(max(0, x0)), int(max(0, y0)), int(min(W, x1)), int(min(H, y1))
@@ -217,7 +217,7 @@ def same_cut(b1, b2):
 
 
 def grown(t, W, scale_k):
-    """The cut factor after "the edit painted a new place" (19 Nov 2026): the side x GROW about the target, at most
+    """The cut factor after "the edit painted a new place" (18 Nov 2026): the side x GROW about the target, at most
     span / (0.86 x GROW_MIN_FIT) so the fit stays at or above GROW_MIN_FIT. -> the new scale for _crop_for, or None
     when the cut cannot grow."""
     base_side = max(t["span"] / 0.86, t["width"] / 0.8); cur = max(base_side * scale_k, MIN_SIDE * W / cfg.W); new = min(GROW * cur, t["span"] / (0.86 * GROW_MIN_FIT))
@@ -290,7 +290,7 @@ def measure(before, after, t_in_crop, taken=None, whole=False):
     him); the difference only says which matte area is NEW. before, after: BGR at the same size. t_in_crop: the
     target box in these pixels. taken: 1 where people drawn earlier are (they are not the new figure). whole: also every
     other new part that overlaps the target and lies below the chosen one (a sitter cut in two by a tabletop: CAFE_TWO,
-    19 Nov 2026, NAINA's torso and her lap and legs were two parts, and only the torso was laid: a figure floating
+    18 Nov 2026, NAINA's torso and her lap and legs were two parts, and only the torso was laid: a figure floating
     behind the table over an empty chair). -> {"box", "mask" (uint8, the whole figure), "soft" (the matte, 0..1)} or None"""
     m = compose.matte(after)
     if m is None: return None
@@ -405,7 +405,7 @@ def _ratio(got, t, person, cal, box, k, clipped, H, eh):
     X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; top_f, bot_f = Y0 + gy0 / ky, Y0 + gy1 / ky
     cut_bottom = clipped["bottom"] and gy1 >= eh - 4 and t["bottom"] > H      # only when the feet SHOULD be below the plate: a cut that merely runs out of plate below feet that are inside it (AT_WINDOW: 42 px) still measures the whole figure
     figbox = [round(X0 + gx0 / kx), round(top_f), round(X0 + gx1 / kx), round(bot_f)]
-    if t.get("feet_off") or t["posture"] == "sitting":      # every sitter since 19 Nov 2026 (the furniture hides legs); feet that do not reach the ground hang anywhere (a bicycle 0.15 m, a 1.2 m wall 0.65 m, a car seat hides them): the head's height above the known ground point below the seat is the size. Read from the lowest drawn point a figure drawn exactly right read x1.21 on a 1.2 m wall (18 Nov 2026)
+    if t.get("feet_off") or t["posture"] == "sitting":      # every sitter since 18 Nov 2026 (the furniture hides legs); feet that do not reach the ground hang anywhere (a bicycle 0.15 m, a 1.2 m wall 0.65 m, a car seat hides them): the head's height above the known ground point below the seat is the size. Read from the lowest drawn point a figure drawn exactly right read x1.21 on a 1.2 m wall (18 Nov 2026)
         return float((t["bottom"] - top_f) / max(1.0, t["bottom"] - t["top"])), figbox
     if cut_bottom:      # the feet are below the plate's own bottom edge: the head's height above that edge is all that can be compared (weak: the edit may squeeze the whole figure in)
         return float((H - top_f) / max(1.0, H - t["top"])), figbox
@@ -611,7 +611,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 log(f"[stage] {cid} try {n}: figure x{ratio:.2f}, but in {near[1]}'s clothes ({near[0]:.2f} against own {d_own:.2f}): thrown away, the next try is drawn alone"); alone = True; alone_why = f"alone: try {n} was in {near[1]}'s clothes"
                 if not in_gate: scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))
                 continue
-        if seated:      # a sitter (19 Nov 2026): sized by the head, placed across, never fitted
+        if seated:      # a sitter (18 Nov 2026): sized by the head, placed across, never fitted
             if not across:
                 q["why"] = f"not seated where \"at\" says ({abs(dx):.0f} px to the {'right' if dx > 0 else 'left'})"; log(f"[stage] {cid} try {n}: {q['why']}: thrown away")
                 scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7)); continue
@@ -793,7 +793,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
 
 
 def contact_shadow(mask, taken, t, sh, free, reg_box, kx, view=None):
-    """A minimum contact shadow (19 Nov 2026; round 2: STREET_TWO, STREET_WALK, A01_FAMILY and FOREST_SIT_B stood
+    """A minimum contact shadow (18 Nov 2026; round 2: STREET_TWO, STREET_WALK, A01_FAMILY and FOREST_SIT_B stood
     without one where the edit drew none, and read as stickers). In picture px: an ellipse under the feet (the centre
     of the figure's lowest CS_ROWS rows, at its lowest row minus CS_LIFT of its height; half-width CS_HALF_W x the width
     of those rows, half-height CS_HALF_H of its height; a sitter whose legs are hidden: at the floor point "at"). If
@@ -845,7 +845,7 @@ def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
     out = {"size": [W, H], "source": "stage", "calib": {"horizon_y": cal.yh, "cam_height_m": cal.hc}, "people": {}, "frames": {"0": {"cam": None, "people": {}}}}
     for p, r in zip(people, recs):
         if not r.get("ok"): continue
-        cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; lv = t["level_m"]; off = t["feet_off"] or posture == "sitting"      # every sitter as a feet-off one since 19 Nov 2026: "at" is the floor point (ground_y), feet_y the drawn extent (the furniture may hide the legs)
+        cid = p["char"]; h = scale.height_of(plan, cid) or float(p.get("height_m") or 1.65); t = target(p, cal, h, W, H); posture = t["posture"]; lv = t["level_m"]; off = t["feet_off"] or posture == "sitting"      # every sitter as a feet-off one since 18 Nov 2026: "at" is the floor point (ground_y), feet_y the drawn extent (the furniture may hide the legs)
         x0, top, x1, bot = r["figure"]; cut = bot >= (H if bottom is None else bottom) - 3
         fp = p["at"][1] if ((t["raise_m"] - lv) or cut or off) else bot / H      # the row of the feet in the picture (the floor row the person stands on when there is no level); feet off: "at", the ground below the seat
         low = bot / H if (off and not cut) else fp      # the lowest row of the figure: feet_y. A feet-off sitter's figure ends where it was drawn (scale._wanted / bodies compare top_y to feet_y with the figure found in the picture); the ground below the seat is kept as "ground_y"

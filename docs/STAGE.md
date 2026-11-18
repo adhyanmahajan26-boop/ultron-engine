@@ -279,7 +279,7 @@ Usual heights to use as references (metres, from the ground to the top):
      bottom + 0.06 x target height, the middle of its lowest rows to `at`'s x (only when it was more than half the
      target's width off), and then the scale. Moving in-band feet to + 0.06 raised the size wanted: beside the kids'
      room's 0.75 m camera a figure reading 0.914 at e 0.00 needed x1.21 and could not be fitted. Allowed: scale 0.25
-     (0.40 until 19 Nov 2026: a figure drawn four times too large and scaled down is still sharp) to 1.35, as long as the figure ends up no larger than the edit drew it (scale x cut size in the plate / edit
+     (0.40 until 18 Nov 2026: a figure drawn four times too large and scaled down is still sharp) to 1.35, as long as the figure ends up no larger than the edit drew it (scale x cut size in the plate / edit
      picture size <= 1; where that would hold only below 1.12, 1.12 as before), the fitted figure inside its cut, feet
      moved at most 0.75 x target height or half the cut's side, whichever is more (a 148 px figure drawn in a 495 px
      cut may land 95 px below its mark at the plate's bottom edge and some way off centre). The edit draws at 1024 px and a cut is 220 to 500 plate px, so enlarging in
@@ -290,7 +290,7 @@ Usual heights to use as references (metres, from the ground to the top):
      resampling from the edit's picture to the plate, laid at a whole pixel. Outside that the try fails and the next cut is
      corrected by the size error as before (up to 4 tries; the best outside 0.86 to 1.16 fails the still; a figure
      outside the band is never kept as "the best").
-   - **Everyone who sits on something** (`sitting`, feet on the floor or `"feet": "off"`; 19 Nov 2026) is sized by the
+   - **Everyone who sits on something** (`sitting`, feet on the floor or `"feet": "off"`; 18 Nov 2026) is sized by the
      HEAD over the floor point: `at` is the floor point under the front of the seat, the top is `seat_m` + 0.52 h above
      it, and the drawn lowest row plays no part (in CAFE_TWO the table hid NAINA's legs, her figure ended at the
      tabletop, and a good drawing read x4.77 and "feet 230 px above" on all four tries). Accepted from 0.88 to 1.12
@@ -312,7 +312,7 @@ Usual heights to use as references (metres, from the ground to the top):
      (0.86 x 0.28); 0.45 until the fit's lower limit went from 0.40 to 0.25); the figure is then fitted down to its mark. A cut that cannot grow ends the tries. A small figure on
      bare ground has nothing to hold on to: FOREST_SIT's crouching boy (148 px) was repainted in four cuts of 220 to
      378 px; FOREST_SIT_B's (229 px) was kept only in a 584 px cut (room kept 0.83) and fitted x0.77. With this rule
-     their cuts go 220 -> 330 -> 495 -> 615 and 266 -> 399 -> 599 -> 898 (19 Nov 2026: with the 0.45 guard the boy
+     their cuts go 220 -> 330 -> 495 -> 615 and 266 -> 399 -> 599 -> 898 (18 Nov 2026: with the 0.45 guard the boy
      stopped at 383 px while the room kept rose with the cut, 0.06, 0.19, 0.33).
    **Far, small figures can now be staged.** The smallest cut is still 220 px of a 1024-wide plate (smaller ones are
    repainted), so a person under about 190 px tall comes back too large for that cut, and too low. That is now fitted:
@@ -359,7 +359,7 @@ Usual heights to use as references (metres, from the ground to the top):
    and greyer glass beside him in A01_FAMILY; with no map the edge was clean). `"shadow"` on a person: `true` (the
    default, this contact shadow), `false` (none), `"all"` (the drawn darkening at every height, for someone against a
    wall under a hard light).
-   **A minimum contact shadow** (19 Nov 2026): figures the edit drew no shadow under read as stickers (STREET_TWO,
+   **A minimum contact shadow** (18 Nov 2026): figures the edit drew no shadow under read as stickers (STREET_TWO,
    STREET_WALK, A01_FAMILY, FOREST_SIT_B). After the person's own shadow, the darkening of the plate is measured in an
    ellipse under the feet (centre: the middle of the figure's lowest 6 percent of rows, 1 percent of its height above
    its lowest row; half-width 0.62 x the width of those rows, at least 8 px; half-height 3 percent of its height, at

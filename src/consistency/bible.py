@@ -358,7 +358,7 @@ class Bible:
     BY_EYE_N = 3      # a master no number can judge is made this many times (the first three prompt variants), and the first whole one is kept
 
     def _first_whole(self, refs, prompts, out, ref_sig, log, size=SIZES[0]):
-        """The costume master of a character or costume with no readable face (19 Nov 2026): a costume change is a
+        """The costume master of a character or costume with no readable face (18 Nov 2026): a costume change is a
         change by design, so no look distance can fail it. The first BY_EYE_N prompt variants are made at `size`; the
         first one that is whole (a figure the colour cut-out finds against the backdrop, not cut off at the top of the
         picture) becomes the master; every candidate stays on disk as <out>.cand<N>.png. Judged "by eye"; the look
@@ -433,7 +433,7 @@ class Bible:
                 imagegen.fit(self.seed(cid), out, 1280, 720)
                 r = {"score": 1.0, "info": "seed", "prompt": None, "size": "1280x720"}
                 if by_look: r = dict(r, score=None, judged="by eye", info="seed (no readable face: the seed itself)")
-            elif by_look:      # 19 Nov 2026: a costume change is a change by design, no look distance can fail it: three candidates, the first whole one, by eye
+            elif by_look:      # 18 Nov 2026: a costume change is a change by design, no look distance can fail it: three candidates, the first whole one, by eye
                 log(f"[bible] {cid}/{cos}: no readable face and not \"seed\": true: allowed, built by the edit from the seed, judged BY EYE (the first whole one of {self.BY_EYE_N} candidates; the others stay as costume_{cos}.cand<N>.png). "
                     "Give the costume \"seed\": true when the seed already shows it")
                 base = (f"{c['keep']} Same person, now wearing {cs['desc']}. {cs.get('pose', 'Waist-up portrait, standing, facing the camera, arms relaxed, neutral calm expression, mouth closed')}, {STUDIO}")
@@ -501,7 +501,7 @@ class Bible:
         from the same front as always (the pending one if one is waiting, else the master); the front master, its
         cut-out, its pending files and its records are not touched, so the lock's front stays as it is.
         No readable face (18 Nov 2026: "face": false on the character or the costume, or "kind": "animal"): the same
-        edits; the FRONT is judged BY EYE (19 Nov 2026: the first BY_EYE_N candidates, the first whole one kept, the
+        edits; the FRONT is judged BY EYE (18 Nov 2026: the first BY_EYE_N candidates, the first whole one kept, the
         look distance to the key for information only, "neutral calm expression, mouth closed" left out of its words),
         the back and side BY LOOK against the front (look_of: the clothes signature of the cut-outs; the nearest is
         kept, over look_bar() it failed); no face swap, no face score, the back view's face rejection does not apply. An animal has no human words in
@@ -550,12 +550,12 @@ class Bible:
                             f"Plain flat medium grey studio backdrop, completely empty, evenly lit, soft even light, no furniture, no horizon line. Photorealistic photograph. {style}")
                 else:
                     keep = c["keep"] if view == "front" else f"Keep {c['pos']} exact same hair, build, skin tone and clothes."
-                    phrase = self.BODY[view].replace(", neutral calm expression, mouth closed", "") if (by_look and view == "front") else self.BODY[view]      # 19 Nov 2026: those words ask the edit for a face
+                    phrase = self.BODY[view].replace(", neutral calm expression, mouth closed", "") if (by_look and view == "front") else self.BODY[view]      # 18 Nov 2026: those words ask the edit for a face
                     base = (f"{keep} The same {c['who'].replace('the ', '')}, the same clothes. Show {c['pos']} whole body, full length, {phrase}. Wearing {worn}.{neck} {never} "
                             f"The whole figure from the top of the hair to the soles of the feet is inside the picture, with empty space above the head and below the feet. "
                             f"Plain flat medium grey studio backdrop, completely empty, evenly lit, soft even light, no furniture, no horizon line. Photorealistic full-length photograph. {style}")
                 # by look: the cut-out of the picture this view is edited from (the key's for the front, the front body's for the back and the side)
-                # By eye (19 Nov 2026): the FRONT of someone with no readable face is edited from the waist-up key, and the key against its own
+                # By eye (18 Nov 2026): the FRONT of someone with no readable face is edited from the waist-up key, and the key against its own
                 # front reads 0.54 to 0.88, against someone else's 0.73 to 0.97: no number can judge it. The first BY_EYE_N candidates are made, the
                 # first whole one is kept (the structural checks below), the look distance is information only. Back and side are judged by look
                 # against the front: full length against full length (a right one 0.05 to 0.40).
@@ -657,7 +657,7 @@ class Bible:
         out = pend / f"{name}.png"; rgba = out.with_suffix(".rgba.png"); shutil.copy(cand, out); cut = compose.cutout_full(out, rgba)      # the cut-out step every accepted body gets (build_bodies)
         need = self.T.get("body_id", 0.42) if view == "front" else 0.9
         if rec.get("judged") == "by look": need = round(1.0 - self.look_bar(), 3)      # no readable face: the bar of the look (18 Nov 2026)
-        if rec.get("judged") == "by eye": need = "by eye"      # no number judges it (19 Nov 2026)
+        if rec.get("judged") == "by eye": need = "by eye"      # no number judges it (18 Nov 2026)
         new = {"score": row.get("score"), "size": row.get("size"), "box": cut["box"], "frame": cut["size"], "from": cand.name, "candidates": rec.get("candidates", []),
                "picked_by_eye": {"by": by, "candidate": n, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "score": row.get("score"), "identity": row.get("identity"), "second_scorer": row.get("second_scorer"), "bar": need,
                                  "build_failed": bool(rec.get("failed")), **({"cut_touches": cut["touches"]} if any(cut["touches"][:2]) else {}), **({"look_dist": row.get("look_dist")} if rec.get("judged") in ("by look", "by eye") else {})},
@@ -844,7 +844,7 @@ class Bible:
             if not self.seed(cid).exists():
                 continue
             # judged by look (no readable face, 18 Nov 2026): the label says so and the score is the look distance, so a person checks it by eye
-            # judged by eye (19 Nov 2026): no number judged it; the look distance is shown for information ("info")
+            # judged by eye (18 Nov 2026): no number judged it; the look distance is shown for information ("info")
             sc = lambda v: ("seed" if str(v.get("info", "")).startswith("seed") else f"info {v['look_dist']:.2f}" if v.get("look_dist") is not None else "") if v.get("judged") == "by eye" else f"look {v['look_dist']:.2f}" if v.get("judged") == "by look" and v.get("look_dist") is not None else "look ?" if v.get("judged") == "by look" else f"{v.get('score', 0):.2f}"
             lk = lambda v: "  BY LOOK" if v.get("judged") == "by look" else "  BY EYE: look at it" if v.get("judged") == "by eye" else ""
             faces_row = [("seed (locked face)" if self.reads_face(cid) else "seed (no readable face)", self.seed(cid), "1.00" if self.reads_face(cid) else "")] + [(n, self.view(cid, n), f"{v['score']:.2f}") for n, v in st.get("views", {}).items() if not v.get("failed")]

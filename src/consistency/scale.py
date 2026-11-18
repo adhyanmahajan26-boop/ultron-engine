@@ -268,7 +268,7 @@ def bodies(rows, side, T, chars=None, size=(1024, 576), need=3):
             else:      # two people touching are one area: their heights cannot be told apart, the pair's extent can
                 top = min(want[c]["inside"][1] for c in on); bot = max(want[c]["inside"][3] for c in on); per.setdefault("+".join(sorted(on)), []).append((i, hgt / max(1.0, bot - top)))
                 for c in on: hit.setdefault(c, [])
-        for c in list(hit):      # a sitter cut in two by a tabletop (CAFE_TWO, 19 Nov 2026: torso above, lap and legs below) is one figure: the extent of its parts
+        for c in list(hit):      # a sitter cut in two by a tabletop (CAFE_TWO, 18 Nov 2026: torso above, lap and legs below) is one figure: the extent of its parts
             if len(spans.get(c, [])) > 1 and (sn.get("people", {}).get(c) or {}).get("posture") == "sitting": hit[c] = hit[c] + [max(b for _, b in spans[c]) - min(t for t, _ in spans[c])]
         for c, e in want.items():
             if c not in hit: gone.setdefault(c, []).append(i)

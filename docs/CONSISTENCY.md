@@ -94,7 +94,7 @@ What is built for them:
 * **No face at all** (`"face": false` on the character, or an animal): the seed needs no face; the head-and-shoulders
   views are not made (they only feed the face gallery); the character is not in `gallery.npz`, so it has no look-alike
   score. Its costume masters, cut-out sources (keys) and full-length bodies are the same edits as for anyone. A number
-  may only judge like against like (19 Nov 2026), so:
+  may only judge like against like (18 Nov 2026), so:
   * **BY EYE**: the costume master (edited from the seed into its clothes: a costume change is a change by design)
     and the FRONT body (edited from the waist-up key, see the measurements below). The first three candidates are
     made, the first whole one is kept (a figure found against the backdrop, not cut off; for a person the
