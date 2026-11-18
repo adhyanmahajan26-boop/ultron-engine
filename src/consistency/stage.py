@@ -66,6 +66,12 @@ LEVEL_MIN = 0.15      # |1 - level / camera height| under this: the feet are at 
 BAND = (-0.10, 0.20)
 FEET_REACH = 0.06       # a fitted figure's lowest row goes this far below the target bottom (the median of the good stills)
 FIT_S = (0.40, 1.12)    # the fit's scale: shrinking is harmless, enlarging softens
+# Up to FIT_UP when the figure still ends up no larger than the edit drew it (18 Nov 2026): s x (cut in the plate / edit
+# picture) <= 1, since a figure drawn at 1024 px is scaled DOWN into a cut of 220 to 500 plate px. The boy beside adults
+# comes back small on the first tries every time and each try cost an edit: A01 ISHAAN 0.82 and 0.79 (the old run 0.74
+# and 0.78), B02 0.83 and 0.86, A04 0.91, FOREST 0.73. Where the cut is nearly as large as the edit (product over 1
+# below 1.12), the old limit 1.12 still holds: no try that was fitted before stops being fitted.
+FIT_UP = 1.35
 FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights
 FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose centre is "where the feet are" across
 GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling", "sitting_floor")      # people who touch the ground: fitted; a sitter's place is fixed by the seat (checked only), a feet-off sitter's feet hang anywhere
@@ -394,10 +400,12 @@ def _fit(got, t, person, cal, box, k, clipped, H, eh):
         mid = (lo + hi) / 2
         if at(mid)[0] < 1.0: lo = mid
         else: hi = mid
-    s = (lo + hi) / 2; r1, fig = at(s); shift = float(np.hypot(tx - fx, tb - fb))
-    f = {"scale": round(s, 4), "shift_px": round(shift, 1), "move": [round(tx - fx, 1), round(tb - fb, 1)], "ratio_before": round(r0, 3), "e_before": round(e0, 3), "ratio_after": round(r1, 3), "figure": fig, "_a": (fx, fb), "_b": (tx, tb)}
-    why = (f"it needs x{s:.2f} and the fit may scale only {FIT_S[0]:.2f} to {FIT_S[1]:.2f}" if not FIT_S[0] <= s <= FIT_S[1] else
-           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height ({FIT_SHIFT * t['span']:.0f} px)" if shift > FIT_SHIFT * t["span"] else "")
+    s = (lo + hi) / 2; r1, fig = at(s); shift = float(np.hypot(tx - fx, tb - fb)); up = min(FIT_UP, max(FIT_S[1], min(kx, ky))); prod = s / min(kx, ky)
+    f = {"scale": round(s, 4), "shift_px": round(shift, 1), "move": [round(tx - fx, 1), round(tb - fb, 1)], "ratio_before": round(r0, 3), "e_before": round(e0, 3), "ratio_after": round(r1, 3), "figure": fig, "_a": (fx, fb), "_b": (tx, tb), "drawn_x": round(prod, 3)}
+    inside = fig[0] >= box[0] - 1 and fig[1] >= box[1] - 1 and fig[2] <= box[2] + 1 and fig[3] <= box[3] + 1      # the fitted figure stays inside the cut it was drawn in
+    why = (f"it needs x{s:.2f} and the fit may scale only {FIT_S[0]:.2f} to {up:.2f} here (larger than the edit drew it beyond x{min(kx, ky):.2f})" if not FIT_S[0] <= s <= up else
+           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height ({FIT_SHIFT * t['span']:.0f} px)" if shift > FIT_SHIFT * t["span"] else
+           f"fitted it would reach outside its cut ({fig} against {list(box)})" if not inside else "")
     return dict(f, ok=not why, why=why)
 
 
@@ -510,7 +518,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             px = (Y0 + got["box"][3] / ky) - t["bottom"]; q["why"] = f"not seated where \"at\" says (feet {abs(px):.0f} px {'below' if px > 0 else 'above'})"; log(f"[stage] {cid} try {n}: {q['why']}: thrown away")
             scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7)); continue
         if fittable and not cut_off:
-            f = _fit(got, t, person, cal, box, (kx, ky), clipped, H, eh); q["fit"] = {k_: f[k_] for k_ in ("scale", "shift_px", "ratio_before", "e_before", "ratio_after")}
+            f = _fit(got, t, person, cal, box, (kx, ky), clipped, H, eh); q["fit"] = {k_: f[k_] for k_ in ("scale", "shift_px", "ratio_before", "e_before", "ratio_after", "drawn_x")}
             if f["ok"]:
                 q["why"] = f"fitted: x{ratio:.2f} with the feet {e:+.2f} of its height from \"at\", scaled x{f['scale']:.2f} and moved {f['shift_px']:.0f} px"; log(f"[stage] {cid} try {n}: fitted, scale {f['scale']:.3f}, feet moved {f['shift_px']:.0f} px, size x{f['ratio_after']:.2f} (accepted)")
                 best = (f["ratio_after"], before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, f["figure"], f); break
@@ -621,11 +629,11 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     toned = tone_back(before, after, cv2.bitwise_or(fig, tk)); cw, ch = X1 - X0, Y1 - Y0
     mask = np.zeros((H, W), np.uint8)
     if fit is None: mask[Y0:Y1, X0:X1] = (cv2.resize(fig, (cw, ch), interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
-    else:      # the fit: everything of the figure is scaled about its feet and moved, together (resampled once, by area, then the sub-pixel shift)
+    else:      # the fit: everything of the figure is scaled about its feet and moved, together, in ONE resampling from the edit's own picture to its size in the plate (by area), then laid at a whole pixel (<= 0.5 px off, no second interpolation)
         s_ = fit["scale"]; (ax, ay), (bx, by) = fit["_a"], fit["_b"]; sw, sh_h = max(1, int(round(cw * s_))), max(1, int(round(ch * s_))); sx, sy = sw / cw, sh_h / ch
-        ox, oy = bx + sx * (X0 - ax), by + sy * (Y0 - ay); U0, V0, U1, V1 = max(0, int(np.floor(ox))), max(0, int(np.floor(oy))), min(W, int(np.ceil(ox + sw))), min(H, int(np.ceil(oy + sh_h)))
+        ox, oy = float(np.round(bx + sx * (X0 - ax))), float(np.round(by + sy * (Y0 - ay))); U0, V0, U1, V1 = max(0, int(np.floor(ox))), max(0, int(np.floor(oy))), min(W, int(np.ceil(ox + sw))), min(H, int(np.ceil(oy + sh_h)))
         Mf = np.float32([[1, 0, ox - U0], [0, 1, oy - V0]])
-        warp = lambda im_, fill: cv2.warpAffine(cv2.resize(im_, (sw, sh_h), interpolation=cv2.INTER_AREA), Mf, (U1 - U0, V1 - V0), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=fill)
+        warp = lambda im_, fill: cv2.warpAffine(cv2.resize(im_, (sw, sh_h), interpolation=cv2.INTER_AREA), Mf, (U1 - U0, V1 - V0), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=fill)      # a whole-pixel shift: a copy
         mask[V0:V1, U0:U1] = (warp(fig.astype(np.float32), 0) > 1e-3).astype(np.uint8)
     # In a dark place the edit still draws a well-exposed person: a boy in pale pyjamas glowing at the foot of a bed that
     # moonlight barely reaches. Old rule: nobody is three times as bright as the brightest tenth of the cut round them.
@@ -663,7 +671,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         small = warp(lit.astype(np.float32), 0); al = warp(alpha, 0)[..., None]; sh = warp(sh.astype(np.float32), 1.0)[..., None]; d_ = max(1, int(round(5 / kx))) | 1
         free = (1.0 - np.clip(cv2.GaussianBlur(cv2.dilate(taken[V0:V1, U0:U1], np.ones((d_, d_), np.uint8)).astype(np.float32), (0, 0), max(0.5, 8 / kx)) * 2.0, 0, 1))[..., None]
         reg = out[V0:V1, U0:U1]; reg = reg * (1 - free * (1 - sh)); out[V0:V1, U0:U1] = reg * (1 - al) + small * al
-        head_x = bx + s_ * (head_x - ax); rec["fit"] = {k_: fit[k_] for k_ in ("scale", "shift_px", "move", "ratio_before", "e_before")}
+        head_x = bx + s_ * (head_x - ax); rec["fit"] = {k_: fit[k_] for k_ in ("scale", "shift_px", "move", "ratio_before", "e_before", "drawn_x")}
     rec["head_x"] = round(head_x, 1); rec["room_kept"] = next((q.get("room_kept") for q in rec["tries"] if q["n"] == n), None)
     rec.update(ok=True, size_x=round(ratio, 3), used_try=n, face_swapped=bool(swapped), figure=figbox, crop=box)
     if rec.get("prop_problem"): rec["problem"] = rec["prop_problem"]

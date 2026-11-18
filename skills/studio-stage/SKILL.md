@@ -74,9 +74,9 @@ not rooms"). A still that uses none of this gets exactly the prompt and numbers 
   them. Then the clothes check guards: torso and legs colours nearer another cast member's full-length master than
   their own throws the try away and the rest is drawn alone. Needs a full-length master per person.
 - Place: `e` = (drawn feet - `at`) / target height must lie in -0.10 to +0.20. Standing, walking, running, leaning,
-  crouching, kneeling and sitting on the floor are FITTED when the size or the place is off (one scale 0.40 to 1.12
-  about the feet; feet in the band stay, feet outside it move to the target, at most 0.75 target heights): far,
-  small people (down to about 70 px tall) are possible now. A sitter is only checked: put `at` under the front of
+  crouching, kneeling and sitting on the floor are FITTED when the size or the place is off (one scale 0.40 to
+  1.35 about the feet, never larger than the edit drew it; feet in the band stay, feet outside it move to the target,
+  at most 0.75 target heights): far, small people (down to about 70 px tall) are possible now. A sitter is only checked: put `at` under the front of
   the seat.
 - A cut already sent is never sent again (the edit is deterministic).
 - Dark places: a figure is held to 1.8 x the plate's light round it (mean of the 50th and 75th percentile, + 12);
