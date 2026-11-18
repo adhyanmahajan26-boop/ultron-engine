@@ -34,17 +34,20 @@ def video_model(scene, shot):
     return vm
 
 
-ANCHOR_DEFAULT = {"frames": ["middle", "end"], "strength": 0.5}      # a held shot's start still pinned again at its middle and last frame (19 Nov 2026, docs/STAGE.md "Anchors"); the strength is chosen on real renders there
+ANCHOR_DEFAULT = {"frames": ["middle", "end"], "strength": 0.7}      # a held shot's start still pinned again at its middle and last frame (19 Nov 2026, docs/STAGE.md "Anchors"); the strength is chosen on real renders there
 
 
 def anchor_of(scene, shot):
     """The start still pinned again at later frames of a take, so the video model cannot carry the camera away from it.
     "anchor" on the shot: {"frames": [60, 120], "strength": 0.5} (frames: pixel frame numbers, or "middle" / "end"),
     false to switch it off. Without it a shot the hold applies to (a staged still, people held, camera locked) gets
-    ANCHOR_DEFAULT; any other shot none. Never with an end_still of another picture, keyframes, a layout clip or h3.
+    ANCHOR_DEFAULT when it is a "talk" shot; any other shot none. Never with an end_still of another picture,
+    keyframes, a layout clip or h3. Why only talk by default (19 Nov 2026): on A03 (a beat, the boy is to pick the doll
+    up) the anchor at 0.7 held the camera and the doll, and the boy never picked it up: he stepped toward the window
+    and was back in his start pose at frames 48 and 96. A held shot where someone must DO something asks for it itself.
     -> {"frames": [int, ...], "strength": float} or None"""
     a = shot.get("anchor")
-    if a is False or a is None and not hold_applies(scene, shot): return None
+    if a is False or a is None and not (hold_applies(scene, shot) and shot.get("kind", "beat") == "talk"): return None
     if shot.get("control") or shot.get("keyframes") or (shot.get("end_still") and shot["end_still"] != shot.get("still")): return None
     a = dict(ANCHOR_DEFAULT, **(a if isinstance(a, dict) else {})); n = int(shot["frames"]); fr = []
     for f in a["frames"]:
