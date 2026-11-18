@@ -252,7 +252,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         ew, eh = _size(cw, ch); before = cv2.resize(base[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
         bp = work / f"{cid}.try{n}.in.png"; ap = work / f"{cid}.try{n}.out.png"; cv2.imwrite(str(bp), before)
         cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others)
-        try: imagegen.edit([bp, ref], pr + ("" if n < 2 else " Natural unretouched skin."), ap, size=f"{ew}x{eh}", log=lambda *_: None)
+        try: imagegen.edit([bp, ref], pr + ("" if n < 2 else " Natural unretouched skin."), ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
         except Exception as e:
             rec["tries"].append({"n": n, "error": str(e)[:160]}); continue
         after = cv2.resize(cv2.imread(str(ap)), (ew, eh)); tin = [(t["cx"] - t["width"] / 2 - X0) * kx, (t["top"] - Y0) * ky, (t["cx"] + t["width"] / 2 - X0) * kx, (t["bottom"] - Y0) * ky]
@@ -331,7 +331,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                     # Only the picture with the prop already on it goes to the edit, and the prop is called by its plain name.
                     pr = (f"{c['who'].capitalize()} holds {pname} that is in front of {c['pos']} chest with both hands. Draw only {c['pos']} hands and forearms round {pname} so that {c['subj']} really holds it against {c['pos']} body. "
                           f"Keep {pname} exactly as it is: the same place, the same size, the same look. Change nothing else: the same {c['who'].replace('the ', '')}, the same face, the same hair, the same clothes, in the same place at the same size, the same room and the same light. {style}")
-                    try: imagegen.edit([src_p], pr, pp_out, size=f"{ew}x{eh}", log=lambda *_: None)
+                    try: imagegen.edit([src_p], pr, pp_out, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
                     except Exception as e:
                         rec.setdefault("prop_tries", []).append({"n": k, "error": str(e)[:160]}); continue
                     a2 = cv2.resize(cv2.imread(str(pp_out)), (ew, eh)); a2 = np.clip(a2.astype(np.float32) * _gain(after, a2, (cv2.dilate(got["mask"], np.ones((41, 41), np.uint8)) == 0).astype(np.uint8)), 0, 255).astype(np.uint8)

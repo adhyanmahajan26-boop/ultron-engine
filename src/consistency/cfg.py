@@ -33,6 +33,43 @@ GUARD = str(ENGINE / "src/tools/heavy_guard.sh")
 FF = "ffmpeg"
 W, H, FPS = 1024, 576, 24
 
+# ---- models: short names for what is installed (18 Nov 2026). A film chooses in bible.json "models": {"edit": "mage",
+# "t2i": "qwen", "video": "ltx"} (any key may be left out); a shot may choose its own video model with "video_model".
+# With nothing chosen every request, command line and take name is what it was before this table existed. Krea is only
+# under t2i: whether it takes reference pictures on /v1/images/edits is unknown until a real run says so (docs/MODELS.md).
+MODELS = {
+    "edit": {"mage": EDIT_MODEL},
+    "t2i": {"qwen": T2I_MODEL, "krea": "ddalcu/Krea-2-Turbo-MLX-Serve-mixed-4-8"},
+    "video": {"ltx": str(LTX_RUNNER), "h3": "ddalcu/MiniMax-H3-FL2VA-MLX-Serve-8bit"},      # ltx = the ltx-2-mlx command line (takes.render); h3 lives in mlx-serve
+}
+DEFAULT_MODELS = {"edit": "mage", "t2i": "qwen", "video": "ltx"}
+
+
+def model_name(kind, name=None):
+    """A short model name checked against the table (None = the default for that kind). -> name; ValueError lists the known ones."""
+    if kind not in MODELS:
+        raise ValueError(f"unknown model kind '{kind}': known kinds are {', '.join(MODELS)}")
+    name = name or DEFAULT_MODELS[kind]
+    if name not in MODELS[kind]:
+        raise ValueError(f"unknown {kind} model '{name}': known {kind} models are {', '.join(MODELS[kind])}")
+    return name
+
+
+def model_id(kind, name=None):
+    """The model server's id (or, for ltx, the runner folder) for a short name. -> str"""
+    return MODELS[kind][model_name(kind, name)]
+
+
+def film_models(chosen=None):
+    """A film's "models" block (bible.json) with every kind filled in. -> {"edit": name, "t2i": name, "video": name}"""
+    chosen = chosen or {}
+    if not isinstance(chosen, dict):
+        raise ValueError(f'"models" must be an object like {{"edit": "mage", "t2i": "qwen", "video": "ltx"}}, not {chosen!r}')
+    bad = [k for k in chosen if k not in MODELS]
+    if bad:
+        raise ValueError(f"unknown model kind(s) {bad} in \"models\": known kinds are {', '.join(MODELS)}")
+    return {k: model_name(k, chosen.get(k)) for k in MODELS}
+
 # ---- thresholds (ArcFace cosine against the character's MASTER gallery, never against the shot's own still)
 T = {
     "id_close": 0.55,        # face wider than close_px: the take must hold this (20th percentile over the clip)

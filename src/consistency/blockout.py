@@ -275,7 +275,7 @@ def replate(film, room, view="front", variant="master", tries=2, log=print, look
     pool = [(w_, sz) for sz in ATTEMPT_SIZES for w_ in range(len(wording))]; start = int(seed) if seed is not None else int(prev.get("next_seed", 0)); best = None; atts = []
     for t in range(max(1, int(tries))):
         n = (start + t) % len(pool); wi, size = pool[n]; cand = d / f"{lid}__{variant}.a{n}.png"
-        imagegen.edit(refs, wording[wi].strip(), cand, size=size, seed=1000 + n, log=lambda *_: None)
+        imagegen.edit(refs, wording[wi].strip(), cand, size=size, seed=1000 + n, log=lambda *_: None, model=b.edit_model)
         sc_ = overlay(clay, cand, d / f"{lid}__{variant}.a{n}.overlay.jpg"); atts.append({"attempt": n, "size": size, "wording": wi, "geometry_match": sc_, "picture": str(cand), "overlay": str(d / f"{lid}__{variant}.a{n}.overlay.jpg")})
         if best is None or sc_ > best[0]: best = (sc_, cand, wi, n)
     out = d / f"{lid}__{variant}.png"; shutil.copy(best[1], out); shutil.copy(d / f"{lid}__{variant}.a{best[3]}.overlay.jpg", d / f"{lid}__{variant}.overlay.jpg")

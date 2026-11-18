@@ -8,7 +8,7 @@ import json, pathlib, sys, time
 import numpy as np, cv2
 from . import cfg, faces, hands, imagegen, continuity, compose, handoff
 from .bible import BibleError, sha
-from .scene import Scene
+from .scene import Scene, drawn_by_edit
 
 SIZES = ["1024x576", "1280x720", "1088x608", "1216x688", "960x544"]
 TWEAKS = ["", " Same person, same face.", " Natural unretouched skin, sharp focus."]
@@ -117,7 +117,7 @@ def _candidates(scene, name, refs, prompt, spec, tries, log, tag, post=None):
                 break
             cand = out.with_name(f"{name}.{tag}.cand{n}.png")
             try:
-                imagegen.edit(refs, prompt + tw, cand, size=size, log=lambda *_: None)
+                imagegen.edit(refs, prompt + tw, cand, size=size, log=lambda *_: None, model=scene.bible.edit_model)
                 if post: post(cand)
             except Exception as e:
                 log(f"[still] {name}: edit failed: {e}"); n += 1; continue
@@ -245,6 +245,8 @@ def build_still(scene, name, force=False, log=print):
             refs = [best[1]]
     meta = {"name": name, "recipe": recipe, "refs": prov, "prompt": best[2] if best else None, "size": best[3] if best else None,
             "candidates": rows, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **extra_meta}
+    if scene.bible.edit_model != cfg.DEFAULT_MODELS["edit"] and drawn_by_edit(meta):
+        meta["edit_model"] = scene.bible.edit_model      # only when not the default: a record without it was drawn by mage, as every still before 18 Nov 2026 was
     rej = out.with_name(f"{name}.rejected.png")
     if best and best[0]["ok"]:
         best[1].replace(out); rej.unlink(missing_ok=True)

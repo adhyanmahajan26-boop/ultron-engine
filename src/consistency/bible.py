@@ -62,6 +62,13 @@ class Bible:
         self.state = json.loads((self.D / "state.json").read_text()) if (self.D / "state.json").exists() else {"chars": {}, "locs": {}, "props": {}}
         self.T = dict(cfg.T, **self.spec.get("thresholds", {}))
         self._g = None
+        try: self.models = cfg.film_models(self.spec.get("models"))      # the film's model choice, resolved once here: every edit of this film (masters, sets, stills, stage) goes to this one
+        except ValueError as e: raise BibleError(f"bible.json: {e}")
+
+    @property
+    def edit_model(self):
+        """The short name of the edit model this film draws with ("mage" unless bible.json "models" says otherwise)."""
+        return self.models["edit"]
 
     # ------------------------------------------------------------ lookups
     @property
@@ -217,7 +224,7 @@ class Bible:
                     break
                 cand = out.with_name(f"{out.stem}.cand{n}.png"); n += 1
                 try:
-                    imagegen.edit(refs, pr, cand, size=size, log=lambda *_: None)
+                    imagegen.edit(refs, pr, cand, size=size, log=lambda *_: None, model=self.edit_model)
                 except Exception as e:
                     log(f"   edit failed: {e}"); continue
                 s, info = score(cand)
@@ -369,7 +376,7 @@ class Bible:
                     for tw in TWEAKS[:2]:
                         if n >= 6 or (best and best[0] >= need_v + 0.08): break
                         cand = out.with_name(f"{out.stem}.cand{n}.png"); n += 1
-                        try: imagegen.edit([src], base + tw, cand, size=size, log=lambda *_: None)
+                        try: imagegen.edit([src], base + tw, cand, size=size, log=lambda *_: None, model=self.edit_model)
                         except Exception as e:
                             log(f"   edit failed: {e}"); continue
                         row = {"n": n - 1, "size": size, "file": cand.name}; im = faces.read(cand)
@@ -446,7 +453,7 @@ class Bible:
             best = None
             for size in ("1280x720", "1088x608"):
                 cand = kp.with_name(f"key_{cos}.cand.png")
-                imagegen.edit([self.M / cid / f"costume_{cos}.png"], self.KEY, cand, size=size, log=lambda *_: None)
+                imagegen.edit([self.M / cid / f"costume_{cos}.png"], self.KEY, cand, size=size, log=lambda *_: None, model=self.edit_model)
                 fs = faces.detect(faces.read(cand)); s_ = float(fs[0]["emb"] @ seed_emb) if fs else 0.0
                 if best is None or s_ > best[0]:
                     best = (s_, size); cand.replace(kp)
@@ -482,7 +489,7 @@ class Bible:
                     grade_.apply(base, out, vs["grade"]); st[var] = {"sig": continuity.background_sig(faces.read(out)), "grade": vs["grade"], "from": vs.get("from", "master")}
                     log(f"[bible] location {lid}/{var} made as a grade of {vs.get('from', 'master')} ({vs['grade']})")
                 else:
-                    imagegen.edit([base], vs["prompt"], out, log=lambda *_: None)
+                    imagegen.edit([base], vs["prompt"], out, log=lambda *_: None, model=self.edit_model)
                     st[var] = {"sig": continuity.background_sig(faces.read(out)), "prompt": vs["prompt"], "from": vs.get("from", "master")}
                     log(f"[bible] location {lid}/{var} made as an edit of {vs.get('from', 'master')}")
             self.save_state()
@@ -495,7 +502,7 @@ class Bible:
             if p.get("seed"):
                 imagegen.fit(self.P / p["seed"], out)
             elif p.get("from"):
-                imagegen.edit([self.resolve(p["from"])], p["prompt"], out, log=lambda *_: None)
+                imagegen.edit([self.resolve(p["from"])], p["prompt"], out, log=lambda *_: None, model=self.edit_model)
             else:
                 continue  # described in words only
             self.state["props"][pid] = {"desc": p["desc"]}

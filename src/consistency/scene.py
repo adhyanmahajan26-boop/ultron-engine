@@ -20,7 +20,18 @@ scenes/<ID>.json (authored; Claude expands the story into this at runtime):
 Outputs live in scenes/<ID>/: stills/ clips/ qc/ sheets/ review.json final/
 """
 import json, pathlib
+from . import cfg
 from .bible import Bible, BibleError, sha
+
+
+def drawn_by_edit(meta):
+    """Did the edit model draw this still? Not for as-is / dim (a frame or a picture by plain image maths) or a blocking
+    still that is its plate with pasted people and no edit (its only step is "plate"). Every other recipe (edit,
+    compose, stage, blocking with an edit) did. -> bool"""
+    rec = meta.get("recipe")
+    if rec in ("as-is", "dim"): return False
+    steps = {r.get("step") for r in meta.get("candidates") or []}
+    return not (rec == "blocking" and steps == {"plate"})
 
 
 class Scene:
@@ -66,6 +77,10 @@ class Scene:
             return False, "still missing or failed its checks"
         if m.get("sha") != sha(p):
             return False, "still file changed after it was checked"
+        if drawn_by_edit(m):      # a still records its edit model only when it is not the default (no record = mage): a film that now asks for another model draws it again
+            had, want = m.get("edit_model") or cfg.DEFAULT_MODELS["edit"], self.bible.edit_model
+            if had != want:
+                return False, f"it was drawn with the edit model {had}; the film now asks for {want}"
         for r in m.get("refs", []):
             if r.get("take_sha"):
                 take, rec = self.accepted(r["shot"])

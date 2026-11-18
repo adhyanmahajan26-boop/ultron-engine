@@ -243,7 +243,7 @@ class Sets:
         if out.exists():
             raise BibleError(f"view {rid}/{name} ({variant}) already exists and is locked; a view is made once")
         prompt = angle_prompt.prompt(yaw=yaw, pitch=pitch, subject="this exact room", extra="No people.", keep="Keep every object of the room in the same place in the room, the same walls, the same light.")
-        imagegen.edit([self.plate(rid, src, variant)], prompt, out, log=lambda *_: None)
+        imagegen.edit([self.plate(rid, src, variant)], prompt, out, log=lambda *_: None, model=self.bible.edit_model)
         self.spec[r["set"]]["rooms"][r["name"]].setdefault("views", {})[name] = {"from": f"view:{src}", "yaw": yaw, "pitch": pitch, "note": note}
         self.file.write_text(json.dumps(self.spec, ensure_ascii=False, indent=1)); log(f"[sets] {rid}: new view '{name}' ({variant}) made from '{src}' at yaw {yaw}, pitch {pitch}; annotate its items, then lock")
         return out
