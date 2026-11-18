@@ -7,7 +7,7 @@ optionally lay the clip's own fine detail (high frequencies) back over the swapp
 
 CPU / CoreML only; no GPU and no diffusion. Models live in cfg.FACEFIX (FaceFusion's public ONNX exports).
 
-usage: python -m consistency.facefix <in.mp4> <out.mp4> <FILM_DIR> CHAR[,CHAR] [--model hyperswap|inswapper] [--detail 0..1] [--detail-scale 40]
+usage: python -m consistency.facefix <in.mp4> <out.mp4> <FILM_DIR> CHAR[,CHAR] [--model auto|hyperswap|inswapper] [--detail 0..1] [--detail-scale 40]
 """
 import json, pathlib, subprocess, sys, time
 import numpy as np, cv2, onnxruntime as ort
@@ -34,11 +34,96 @@ def _emap():
     return _S["emap"]
 
 
-def source_vec(gallery, cid, model):
-    v = gallery.mean[cid].astype(np.float32)
+def _src(v, model):
+    """A unit ArcFace embedding as the swap model takes it: inswapper's projected through its own matrix."""
+    v = np.asarray(v, np.float32).reshape(-1)
     if model == "inswapper":
         v = v @ _emap(); v = v / np.linalg.norm(v)
     return v.reshape(1, -1).astype(np.float32)
+
+
+def source_vec(gallery, cid, model):
+    return _src(gallery.mean[cid], model)
+
+
+# ---------- which swap to put on: several are tried and the independent scorer keeps the best (18 Nov 2026)
+# Measured on staged crops of V1_ARRIVAL (gallery score / glintr100): the child ISHAAN (99 px) got 0.45 / 0.54 from
+# hyperswap with the gallery mean, 0.73 / 0.72 with his front master view, 0.87 / 0.84 from inswapper with the mean;
+# NAINA and KABIR (91, 84 px) were best with inswapper too. No one recipe wins, so every candidate is tried.
+INSWAP_MAX_PX = 110      # inswapper is a 128 px model: soft on a large face, so only for a face under this width in the FINAL picture or frame
+_F = {}
+
+
+def front_vec(bible, cid):
+    """The unit embedding of the largest face in the character's front master view (seed.png when that has none),
+    cached per (film, character, file sha). -> (512,) float32, or None when neither picture exists or shows a face."""
+    import hashlib
+    for p in (bible.view(cid, "front"), bible.seed(cid)):
+        if not p.exists(): continue
+        key = ("front", str(bible.P), cid, hashlib.sha256(p.read_bytes()).hexdigest())
+        if key not in _F:
+            d = detect_kps(cv2.imread(str(p))); _F[key] = max(d, key=lambda q: q["box"][2] - q["box"][0])["emb"].astype(np.float32) if d else None
+        if _F[key] is not None: return _F[key]
+    return None
+
+
+def candidates(gallery, bible, cid, face_px):
+    """The swaps worth trying for one face, the old one first (it wins a tie). face_px: the face's width in the FINAL
+    picture or video frame; inswapper only under INSWAP_MAX_PX. -> [{"name", "model", "src": 1x512 float32}]"""
+    fv = front_vec(bible, cid) if bible is not None else None; small = face_px is not None and float(face_px) < INSWAP_MAX_PX
+    out = [{"name": "hyperswap/mean", "model": "hyperswap", "src": source_vec(gallery, cid, "hyperswap")}]
+    if fv is not None: out.append({"name": "hyperswap/front", "model": "hyperswap", "src": _src(fv, "hyperswap")})
+    if small:
+        out.append({"name": "inswapper/mean", "model": "inswapper", "src": source_vec(gallery, cid, "inswapper")})
+        if fv is not None: out.append({"name": "inswapper/front", "model": "inswapper", "src": _src(fv, "inswapper")})
+    return out
+
+
+def second(img, kps, cid, bible):
+    """The independent identity score (glintr100 against the character's gallery pictures, its mean cached per
+    character) of the face at kps, or None when glintr100 is not installed."""
+    if bible is None or not (cfg.FACEFIX / "glintr100.onnx").exists(): return None
+    ims = bible.gallery_images(cid); key = ("glint", str(bible.P), cid, tuple((str(p), p.stat().st_mtime_ns) for p in ims))
+    if key not in _F: _F[key] = glint_gallery(ims)
+    return float(_glint(img, kps) @ _F[key])
+
+
+def _nearest(dets, face):
+    """The detected face nearest the one that was swapped (eye midpoints), within one face width of it, or None."""
+    e0 = (face["kps"][0] + face["kps"][1]) / 2; w = face["box"][2] - face["box"][0]
+    d = [(float(np.linalg.norm((q["kps"][0] + q["kps"][1]) / 2 - e0)), i) for i, q in enumerate(dets)]
+    d = [t for t in d if t[0] <= w]
+    return dets[min(d)[1]] if d else None
+
+
+def _try_all(img, face, cid, gallery, bible, cands, detail, detail_scale):
+    """Every candidate swap of one face on a copy of img, the face found again and scored.
+    -> [(candidate, picture, face found, gallery score, independent score or None)]; a result with no face is left out"""
+    res = []
+    for c in cands:
+        pic = fix_frame(img.copy(), {cid: face}, {cid: c["src"]}, c["model"], detail, detail_scale); f2 = _nearest(detect_kps(pic), face)
+        if f2 is None: continue
+        res.append((c, pic, f2, float(gallery.sim(f2["emb"], cid)), second(pic, f2["kps"], cid, bible)))
+    return res
+
+
+def lock_face(img, face, cid, gallery, bible, face_px, detail=0.0, detail_scale=40.0):
+    """The master face put on one face of a picture by every candidate swap; the one the independent scorer (glintr100)
+    rates highest is kept (the gallery score when glintr100 is not installed: info["scorer"] says so).
+    -> (picture, {"model", "source", "identity" (gallery score of the kept one), "second", "tried": {name: [gallery, second]}, ...});
+    when no candidate leaves a face to find, the picture comes back unchanged with "model": None"""
+    res = _try_all(img, face, cid, gallery, bible, candidates(gallery, bible, cid, face_px), detail, detail_scale)
+    scorer = "glintr100" if bible is not None and (cfg.FACEFIX / "glintr100.onnx").exists() else "gallery (no glintr100 installed: the swap's own kind of network)"
+    info = {"model": None, "source": None, "identity": None, "second": None, "scorer": scorer, "face_px": round(float(face_px), 1) if face_px is not None else None,
+            "tried": {c["name"]: [round(s1, 3), None if s2 is None else round(s2, 3)] for c, _, _, s1, s2 in res}}
+    if not res: return img, info
+    best = None
+    for r in res:      # strictly better only: the earlier (older) recipe keeps a tie
+        k = r[4] if r[4] is not None else r[3]
+        if best is None or k > best[0]: best = (k, r)
+    c, pic, _, s1, s2 = best[1]
+    info.update(model=c["model"], source=c["name"].split("/")[1], identity=round(s1, 3), second=None if s2 is None else round(s2, 3))
+    return pic, info
 
 
 def _swap(frame, kps, src, model):
@@ -69,12 +154,13 @@ def fix_frame(frame, got, srcs, model, detail, detail_scale=40.0):
     structure (who it is) and takes everything finer than face_width / detail_scale from the original frame (skin, pores,
     fine folds, grain), times `detail`. Doing this in the swapper's 256 px crop, as before, resampled the detail twice and
     lost it: the setting had no measurable effect. A smaller detail_scale (25) brings back coarser folds too, and with
-    them some of the unswapped face."""
+    them some of the unswapped face.
+    model: one swap model for everyone, or {char: model} (each character's own, as model="auto" chose them)."""
     orig = frame.astype(np.float32); out = orig.copy(); H, W = frame.shape[:2]
     for cid, f in got.items():
         if f is None or cid not in srcs:
             continue
-        y, crop, mask, M = _swap(frame, f["kps"], srcs[cid], model)
+        y, crop, mask, M = _swap(frame, f["kps"], srcs[cid], model.get(cid, "hyperswap") if isinstance(model, dict) else model)
         Mi = cv2.invertAffineTransform(M)
         yb = cv2.warpAffine(y, Mi, (W, H), borderMode=cv2.BORDER_REPLICATE)
         mb = cv2.warpAffine(mask, Mi, (W, H))[..., None]
@@ -166,28 +252,67 @@ def by_place(dets, expect, W, H, reach=0.15):
     return got
 
 
-def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None):
+def fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None, bible=None):
     """place(frame index) -> {char: (x, y)} or None: where each character's eyes should be on that frame (from the
     layout). When given, faces are matched to characters by place first and by likeness only where the layout says
-    nothing."""
+    nothing. model "auto": each character gets the candidate swap the independent scorer rates highest on a few
+    frames of this clip where their face is frontal and large (see _choose); it needs the bible (front view, scorer)."""
     from .heavy import heavy
     with heavy("cpu", log):      # every core for half a minute: it queues behind renders, never beside them
-        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale, place)
+        return _fix_clip(src, dst, gallery, chars, model, detail, log, detail_scale, place, bible)
 
 
-def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None):
+def _yaw(f):
+    """How far the head is turned: (nose x minus eye midpoint x) / eye distance; 0 is frontal."""
+    k = f["kps"]; return float((k[2][0] - (k[0][0] + k[1][0]) / 2) / (float(np.linalg.norm(k[1] - k[0])) + 1e-6))
+
+
+def _choose(src, gots, gallery, chars, bible, detail, detail_scale, probes=3):
+    """model "auto": per character, the candidate swaps run on up to `probes` frames where the scan matched their face,
+    frontal ones (|yaw| <= 0.25) first and the largest of those, then the least turned; each candidate's independent
+    score averaged over them; the best kept. hyperswap/mean (the old swap) when it ties, when nobody can score, or when
+    the character's face was never matched. The median face width over the probe frames decides whether inswapper may
+    be tried. -> ({char: lock record}, {char: model}, {char: source vector})"""
+    seen = {c: [] for c in chars}
+    for i, got in enumerate(gots):
+        for c, f in got.items():
+            if f is not None and c in seen and c in gallery.mean: seen[c].append((abs(_yaw(f)), float(f["box"][2] - f["box"][0]), i))
+    picks = {c: [i for _, _, i in sorted(v, key=lambda q: (q[0] > 0.25, -q[1] if q[0] <= 0.25 else q[0]))[:probes]] for c, v in seen.items()}
+    want = {i for v in picks.values() for i in v}; frames = {}; cap = cv2.VideoCapture(str(src)); i = 0
+    while want - set(frames):
+        ok, fr = cap.read()
+        if not ok: break
+        if i in want: frames[i] = fr
+        i += 1
+    cap.release(); lock, models, srcs = {}, {}, {}
+    for c in chars:
+        if c not in gallery.mean: continue
+        if not picks.get(c):
+            lock[c] = {"model": "hyperswap", "source": "mean", "probe": {}, "probe_frames": [], "why": "the face was never matched in the clip"}
+            models[c], srcs[c] = "hyperswap", source_vec(gallery, c, "hyperswap"); continue
+        fpx = float(np.median([gots[i][c]["box"][2] - gots[i][c]["box"][0] for i in picks[c]])); cands = candidates(gallery, bible, c, fpx); sc = {q["name"]: [] for q in cands}
+        for i in picks[c]:
+            if i not in frames: continue
+            for q, _, _, _, s2 in _try_all(frames[i], gots[i][c], c, gallery, bible, cands, detail, detail_scale):
+                if s2 is not None: sc[q["name"]].append(s2)
+        probe = {k: round(float(np.mean(v)), 3) for k, v in sc.items() if v}; best = None
+        for q in cands:      # candidate order, strictly better only: hyperswap/mean keeps a tie
+            if q["name"] in probe and (best is None or probe[q["name"]] > probe[best["name"]]): best = q
+        best = best or cands[0]
+        lock[c] = {"model": best["model"], "source": best["name"].split("/")[1], "probe": probe, "probe_frames": picks[c], "face_px": round(fpx, 1)}
+        if not probe: lock[c]["why"] = "no independent scorer (glintr100 or the bible missing): the old swap"
+        models[c], srcs[c] = best["model"], best["src"]
+    return lock, models, srcs
+
+
+def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print, detail_scale=40.0, place=None, bible=None):
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS
     W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    srcs = {c: source_vec(gallery, c, model) for c in chars if c in gallery.mean}
-    tmp = pathlib.Path(dst).with_suffix(".v.mp4")
-    ff = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
-                           "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
-    prev, n, hit = {}, 0, 0; per = {c: 0 for c in chars}; seen = 0; last = {}; how = {"place": 0, "followed": 0, "likeness": 0}; missed = {c: 0 for c in chars}
-    while True:
-        ok, fr = cap.read()
-        if not ok:
-            break
-        dets = detect_kps(fr); ex = place(n) if place else None; seen += bool(dets)
+    st = {"prev": {}, "hit": 0, "seen": 0}; per = {c: 0 for c in chars}; last = {}; how = {"place": 0, "followed": 0, "likeness": 0}; missed = {c: 0 for c in chars}
+
+    def match(fr, n):
+        """The faces of frame n matched to characters, and the counts kept. -> {char: face or None}"""
+        prev = st["prev"]; dets = detect_kps(fr); ex = place(n) if place else None; st["seen"] += bool(dets)
         if ex:      # by place where the layout knows, by likeness (and by the last frame's box) for the rest
             exp = {c: e for c, e in ex.items() if c in chars}; got = by_place(dets, exp, W, H); how["place"] += sum(v is not None for v in got.values())
             taken = {id(v) for v in got.values() if v is not None}
@@ -203,18 +328,39 @@ def _fix_clip(src, dst, gallery, chars, model="hyperswap", detail=0.0, log=print
             for c in chars: got.setdefault(c, None)
         else:
             got = track_assign(dets, gallery, chars, prev); how["likeness"] += sum(v is not None for v in got.values())
-        prev = {c: v for c, v in got.items() if v is not None} or prev
+        st["prev"] = {c: v for c, v in got.items() if v is not None} or prev
         used_ = {id(v) for v in got.values() if v is not None}; free_ = [d for d in dets if id(d) not in used_]
         for c, v in got.items():
             if v is not None: last[c] = (n, v); per[c] = per.get(c, 0) + 1
             elif free_:      # a face nobody claimed, of a size that fits this person, while this person got none: a frame left unfixed
                 e = (ex or {}).get(c); missed[c] = missed.get(c, 0) + bool([d for d in free_ if e is None or len(e) < 3 or not e[2] or 0.5 <= face_size(d) / float(e[2]) <= 2.0])
-        hit += sum(v is not None for v in got.values()); n += 1
-        ff.stdin.write(fix_frame(fr, got, srcs, model, detail, detail_scale).tobytes())
+        st["hit"] += sum(v is not None for v in got.values()); return got
+
+    gots = lock = None
+    if model == "auto":      # one scan matches every frame (exactly as the pass below would), the swap is chosen per character, and the pass reuses the matches
+        gots = []
+        while True:
+            ok, fr = cap.read()
+            if not ok: break
+            gots.append(match(fr, len(gots)))
+        cap.release(); lock, models, srcs = _choose(src, gots, gallery, chars, bible, detail, detail_scale); cap = cv2.VideoCapture(str(src))
+    else:
+        models = model; srcs = {c: source_vec(gallery, c, model) for c in chars if c in gallery.mean}
+    tmp = pathlib.Path(dst).with_suffix(".v.mp4")
+    ff = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
+                           "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
+    n = 0
+    while True:
+        ok, fr = cap.read()
+        if not ok or (gots is not None and n >= len(gots)):
+            break
+        got = gots[n] if gots is not None else match(fr, n); n += 1
+        ff.stdin.write(fix_frame(fr, got, srcs, models, detail, detail_scale).tobytes())
     cap.release(); ff.stdin.close(); ff.wait()
     subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(dst)], check=True)      # no -shortest: the take's sound is a few frames shorter than its picture and would trim it
     tmp.unlink()
-    rep = {"frames": n, "faces_fixed": hit, "by_char": per, "left_unfixed": missed, "frames_with_a_face": seen, "matched_by": how, "seconds": round(time.time() - t, 1), "model": model, "detail": detail, "detail_scale": detail_scale}
+    rep = {"frames": n, "faces_fixed": st["hit"], "by_char": per, "left_unfixed": missed, "frames_with_a_face": st["seen"], "matched_by": how, "seconds": round(time.time() - t, 1), "model": model, "detail": detail, "detail_scale": detail_scale}
+    if lock is not None: rep["lock"] = lock
     log(f"facefix {pathlib.Path(dst).name}: {rep}"); return rep
 
 
@@ -261,4 +407,4 @@ if __name__ == "__main__":
     model = a[a.index("--model") + 1] if "--model" in a else "hyperswap"
     detail = float(a[a.index("--detail") + 1]) if "--detail" in a else 0.0
     scale = float(a[a.index("--detail-scale") + 1]) if "--detail-scale" in a else 40.0
-    print(json.dumps(fix_clip(a[0], a[1], b.gallery(), a[3].split(","), model, detail, detail_scale=scale)))
+    print(json.dumps(fix_clip(a[0], a[1], b.gallery(), a[3].split(","), model, detail, detail_scale=scale, bible=b)))

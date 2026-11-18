@@ -67,7 +67,7 @@ passes identity, and the finish step never gets to run. For these shots only, th
 {"id": "A05R", "turn": true, "...": "..."}        also: "turn": ["ISHAAN"], or {"chars": [...], "detail": 0.8}
 ```
 (`"facefix_before_qc": true` means the same.) After a candidate renders, the master face is swapped onto it
-(hyperswap, detail 0.8), the raw render moves to `clips/_raw/<take>.mp4`, and the fixed clip takes the take's place, so
+(detail 0.8; which swap, see "18 Nov 2026: which swap" below), the raw render moves to `clips/_raw/<take>.mp4`, and the fixed clip takes the take's place, so
 the checks, a shot chained to it and the edit all read the fixed clip. Then it must pass:
 - every normal take check, at the NORMAL identity bar (take `id_min` off the shot: a lowered bar is ignored here);
 - a second, independent face network (glintr100) on the frames where the face is turned to the camera, at the same
@@ -96,3 +96,24 @@ followed on from the frame it was last fixed on; and the record of a face-first 
 `left_unfixed` (frames with a face that fits this person and got none). A take fails when a quarter or more of a
 person's face frames were left unfixed. Face lock by place also works on takes that start from a staged still
 (people held in place), with `"turn": true` on the shot.
+
+## 18 Nov 2026: which swap is put on (turn shots and staged stills)
+
+The face swap was always hyperswap (256 px) from the character's gallery mean. Measured on staged crops of V1_ARRIVAL
+(gallery score / glintr100): the child ISHAAN (A02, 99 px) 0.45 / 0.54 that way, which fails the 0.50 bar, 0.73 /
+0.72 from his front master view, 0.87 / 0.84 with inswapper (128 px) from the mean; NAINA (91 px) 0.70 / 0.69, 0.67 /
+0.65, 0.77 / 0.80; KABIR (84 px) 0.80 / 0.81, 0.78 / 0.79, 0.86 / 0.88. No one recipe is best, so the candidates are
+tried and the independent scorer (glintr100, a different network from the swap's) keeps the best: hyperswap from the
+mean (the old swap; it keeps a tie and is used when nothing can score), hyperswap from the front master view, and
+inswapper from both, the last two only for a face under 110 px wide in the final picture or frame (inswapper is a
+128 px model and was judged soft on large faces).
+
+A turn shot's "model" is now "auto" unless the shot names one. Before the swap the take is scanned once, faces matched
+to characters exactly as the swap does; for each character up to three frames where their face is frontal and large
+are swapped by every candidate and scored, and the best average is used for that character on the whole take (the
+median face width of those frames sets the 110 px limit). A character never matched keeps hyperswap from the mean. The
+record beside the raw (`.facefix.json`) keeps "model": "auto" and adds "lock": per character the model, the source,
+each candidate's mean score ("probe") and the frames used. On the raw TURN_B take (NAINA turns to the camera, face
+about 66 px): inswapper from the mean was chosen (probe 0.87 against 0.76 for the old swap), and on the frontal
+frames the second scorer reads mean 0.86, p20 0.84, against 0.74 and 0.73 with the old swap. It is softer: the inner
+face measures 78 on a Laplacian sharpness measure against 121 with hyperswap (the raw render: 123).
