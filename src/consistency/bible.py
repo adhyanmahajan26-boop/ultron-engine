@@ -99,6 +99,16 @@ class Bible:
             raise BibleError(f"no location master {lid}/{variant}")
         return p
 
+    def ground(self, lid):
+        """What people stand on at a location, for the words of a staged still ("sits on the pavement"): "ground" of the
+        location in bible.json ("pavement", "grass", "sand", "the wooden deck"), else "floor" (a room). 18 Nov 2026: the
+        stage words said "the floor" and "the edge of the bed" in every place."""
+        return (self.spec.get("locations", {}).get(lid) or {}).get("ground") or "floor"
+
+    def place(self, lid):
+        """What the setting of a location is ("street", "forest", "café"): "place" in bible.json, else "room"."""
+        return (self.spec.get("locations", {}).get(lid) or {}).get("place") or "room"
+
     def prop(self, pid):
         p = self.M / "_prop" / f"{pid}.png"
         if not p.exists():

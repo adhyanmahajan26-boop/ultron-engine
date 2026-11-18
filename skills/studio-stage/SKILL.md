@@ -1,6 +1,6 @@
 ---
 name: studio-stage
-description: Put whole people into a real room picture at their true size in an Ultron Engine film (calibrated photo plate, each person drawn in place, measured against the room's camera, corrected, face locked, shadow kept). Use for every wide or medium still that shows a body, for people sitting on a bed's edge, on the floor or kneeling, for a child next to adults, for a prop that must look the same in every shot, and whenever a room looks like a showroom or people look pasted on.
+description: Put whole people into a real room picture (or any place: street, shop, forest path, a car seat) at their true size in an Ultron Engine film (calibrated photo plate, each person drawn in place, measured against the room's camera, corrected, face locked, shadow kept). Use for every wide or medium still that shows a body, for people sitting on a bed's edge, on the floor or kneeling, for a child next to adults, for a prop that must look the same in every shot, and whenever a room looks like a showroom or people look pasted on.
 ---
 
 # Stage: people in a real room, at their true size
@@ -42,6 +42,25 @@ MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
   `"all"` (at every height: someone against a wall under a hard light).
 - Real heights for references: door 2.1 m, bed 0.5 m, bedside table 0.55 m, dining table 0.75 m, chair seat 0.45 m,
   sofa seat 0.42 m, kitchen counter 0.9 m, fridge 1.7 m, switchboard centre 1.3 m.
+
+## Places that are not rooms
+Street, courtyard, forest path, shop, office, a seat in a car: the same recipe (`docs/STAGE.md`, "Places that are
+not rooms"). A still that uses none of this gets exactly the prompt and numbers it had before.
+- Words: the location in bible.json says `"ground"` (what people stand on: `pavement`, `grass`, `sand`; default
+  `floor`) and `"place"` (`street`, `forest`, `café`; default `room`); a still may override either. Outside a room a
+  sitter needs `"on"` (`"on": "the bench"`): only in a room is it the edge of the bed by default.
+- Postures for any place: `walking`, `running`, `crouching`, `leaning` (needs `"on"`: `"on": "the wall"`), and
+  `sitting` with `"feet": "off"` (a high wall, a bicycle, a car seat, a swing: "sits on {on}"). Their heights are
+  estimates (0.97, 0.93, 0.60, 0.97 of the person's height; 18 Nov 2026): look at the guide and the still.
+  With `"feet": "off"`, `at` is the point on the ground straight below the seat, not the feet; the size is read from
+  the head.
+- `"level_m"`: the feet are that many metres above the calibrated ground (a step, a kerb 0.15, a low stage, a rock;
+  negative below). `at` stays where the feet are in the picture. Refused within 15 percent of the camera height.
+  Slopes are not modelled: on a hill give each person a `level_m`.
+- Calibrating outdoors: `calib solve` with two references at different depths, or one with `--horizon` (the sea line,
+  or where parallel lines on the ground meet). Heights: door 2.05, car roof (hatchback 1.50, sedan 1.45, SUV 1.70),
+  auto-rickshaw roof 1.70, kerb 0.15, bench or chair seat 0.45, table 0.75, shop counter 1.05, bicycle saddle 1.00,
+  motorbike seat 0.80, one storey floor to floor 3.0, an adult already standing in the plate 1.65 to 1.75.
 
 ## Reading the record (`stills/<NAME>.json`, block `stage`)
 - `people[].size_x`: the drawn figure against the room's demand. 0.92 to 1.09 is accepted; `tries` shows the corrections.
