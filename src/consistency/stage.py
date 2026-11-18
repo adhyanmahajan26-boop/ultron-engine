@@ -354,7 +354,8 @@ def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
     people, recs, cal: in the still's own picture (W x H). bottom: the row (px of the still) of the bottom edge of the
     picture the people were drawn on (the plate's own bottom edge; below H for a closer "frame"); a figure that reaches
     it has its feet cut off there. scene: the face size ("ipd_px") is then the character's own, as their full-length
-    master has it (scale.ipd_for); without it the textbook 63 / 56 mm."""
+    master has it (scale.ipd_for), and "mouth_ratio" is the master's eye-to-mouth distance in eye distances (what the
+    layout check calls a face square to us, scale._facing); without it the textbook 63 / 56 mm and no mouth_ratio."""
     from . import scale
     out = {"size": [W, H], "source": "stage", "calib": {"horizon_y": cal.yh, "cam_height_m": cal.hc}, "people": {}, "frames": {"0": {"cam": None, "people": {}}}}
     for p, r in zip(people, recs):
@@ -363,10 +364,11 @@ def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
         x0, top, x1, bot = r["figure"]; cut = bot >= (H if bottom is None else bottom) - 3
         fy = p["at"][1] if (t["raise_m"] or cut) else bot / H      # the floor row the person stands on
         top_y = cal.top(t["top_m"], fy, t["raise_m"]); k = cal.ppm(fy)
-        out["people"][cid] = {"height_m": h}
+        out["people"][cid] = {"height_m": h}; mr = scale.mouth_for(scene.bible, cid, costume_of(scene, p)) if scene is not None else None
         out["frames"]["0"]["people"][cid] = {"in_front": True, "posture": posture, "top_y": round(top_y, 4), "feet_y": round(fy, 4), "feet": [round((x0 + x1) / 2 / W, 4), round(fy, 4)],
                                              "eye": [round(r.get("head_x", (x0 + x1) / 2) / W, 4), round(top_y + 0.06 * h * k, 4)], "eye_m": round(scale.eye_m(h, posture if posture in ("standing", "sitting", "sitting_up", "lying") else "sitting", seat), 3),
-                                             "ipd_px": round((scale.ipd_for(scene.bible, plan, cid, costume_of(scene, p), h) if scene is not None else scale.ipd_m(h)) * k * H, 2), "drawn": {"figure": r["figure"], "size_x": r["size_x"]}}
+                                             "ipd_px": round((scale.ipd_for(scene.bible, plan, cid, costume_of(scene, p), h) if scene is not None else scale.ipd_m(h)) * k * H, 2),
+                                             **({"mouth_ratio": round(mr, 4)} if mr else {}), "drawn": {"figure": r["figure"], "size_x": r["size_x"]}}
     return out
 
 
@@ -469,7 +471,7 @@ def build(scene, name, spec, out, log=print, dry=False):
         if rec.get("identity") is not None and rec.get("face_readable"): pass
         elif rec.get("ok") and not p.get("facing", "camera").startswith("away"):
             rep["flags"].append(f"{p['char']}: face turned or lowered too far to measure in the staged crop" + (f" (reads {rec['identity']:.2f})" if rec.get("identity") is not None else "") + ": checked by eye")
-        ipd = 0.063 * cal.ppm(p["at"][1]) * Hc; front = not p.get("facing", "camera").startswith(("away", "profile")); big = ipd >= 20
+        ipd = scale.ipd_for(scene.bible, plan, p["char"], costume_of(scene, p), scale.height_of(plan, p["char"]) or float(p.get("height_m") or 1.65)) * cal.ppm(p["at"][1]) * Hc; front = not p.get("facing", "camera").startswith(("away", "profile")); big = ipd >= 20
         rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"),
                                    **({} if (big and front) else {"why": "turned away from the camera" if not front else f"small in this frame (about {ipd:.0f} px between the eyes): identity {rec.get('identity')} was measured in the staged crop"})}
     if fr_: rep["people"] = [_to_frame(r, ox, oy) for r in rep["people"]]      # from the enlarged plate to the frame's pixels, which is what other code reads

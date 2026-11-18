@@ -91,6 +91,14 @@ def ipd_for(bible, plan, cid, costume=None, h=None):
     return r * h if (r and h) else ipd_m(h or 1.65)
 
 
+def mouth_for(bible, cid, costume=None):
+    """How far below the eyes a character's mouth line is, in eye distances, on their face square to the camera
+    (Bible.face_shape from the full-length master: costume first, then the median over the costumes). None when it is
+    not known: the facing test then uses the fixed FACING_MOUTH range."""
+    try: return (bible.face_shape(cid, costume)["mouth_ratio"] or (bible.face_shape(cid)["mouth_ratio"] if costume else None)) if bible is not None else None
+    except Exception: return None
+
+
 def _faces(frame, gallery, chars, prev):
     """Faces with eye points, matched to characters and tracked. -> {cid: {"eye": (x, y), "ipd": px, "yaw": ..., "roll",
     "box", "mouth": px from the eye line's midpoint to the mouth line's midpoint, "size": facefix.face_size (a size that
@@ -280,7 +288,19 @@ def plate_view(scene, shot):
 
 
 FACING_YAW = 0.12           # a look that faces us: nose offset under this many eye distances ...
-FACING_MOUTH = (0.85, 1.35)  # ... and the eye line to the mouth line this many eye distances (under: lowered or raised; over: turned)
+FACING_ROLL = 0.15          # ... the head not tilted (eye line drop over eye distance) ...
+FACING_OFF = 0.15           # ... and the eye line to the mouth line within this share of the character's own (the master's, "mouth_ratio" in the layout record)
+FACING_MOUTH = (0.85, 1.35)  # without the master's: the eye line to the mouth line this many eye distances (under: lowered or raised; over: turned)
+
+
+def _facing(g, e):
+    """Is a look (g from _faces) square to us and level, for the layout person e? Measured against the character's own
+    face: on A02_MOTHER_SON (18 Nov 2026) the boy square to the camera has his mouth line 0.82 eye distances below his
+    eyes (0.94 on his master) and read as lowered against the fixed range; the woman turned and tilted (roll 0.35) read
+    yaw -0.08 and 1.30 and counted as facing."""
+    if abs(g["yaw"]) > FACING_YAW or g["roll"] > FACING_ROLL: return False
+    r = g["mouth"] / max(1e-6, g["ipd"]); m = e.get("mouth_ratio")
+    return abs(r / m - 1.0) <= FACING_OFF if m else FACING_MOUTH[0] <= r <= FACING_MOUTH[1]
 
 
 def against_layout(frames, side, gallery, chars, T):
@@ -288,8 +308,9 @@ def against_layout(frames, side, gallery, chars, T):
     size is one that does not shrink when the head turns (facefix.face_size: the eye distance or 0.95 x the eye line to
     the mouth line, the larger). Too BIG fails: a turned head only gets smaller. Too SMALL fails only when the looks
     that face us and are level say so as well, on at least 3 of them; otherwise it is a flag and the figure judges the
-    size. A02_MOTHER_SON (18 Nov 2026): NAINA, head turned about 35 degrees and lowered, read x0.78 and failed, while
-    her figure was x0.90. -> {"people": {cid: {"frames", "facing" (looks facing us), "size_x", "off_by"}}, "problems", "flags"}"""
+    size. A look faces us when it is square and level for THIS face (_facing: yaw, roll, and the eye-to-mouth distance
+    against the master's own, which the layout record carries as "mouth_ratio"). A02_MOTHER_SON (18 Nov 2026): NAINA,
+    head turned about 35 degrees and lowered, read x0.78 and failed, while her figure was x0.90. -> {"people": {cid: {"frames", "facing" (looks facing us), "size_x", "off_by"}}, "problems", "flags"}"""
     res = {"people": {}, "problems": [], "flags": []}; W = frames[0].shape[1]; H = frames[0].shape[0]; sw = side.get("size", [1024, 576])[0]
     ids = [c for c in chars if c in side.get("people", {})]; prev = {}; rows = {c: {"ratio": [], "pos": [], "facing": []} for c in ids}
     for key, snap in sorted(side["frames"].items(), key=lambda kv: int(kv[0])):
@@ -302,7 +323,7 @@ def against_layout(frames, side, gallery, chars, T):
             g = got[c]
             if abs(g["yaw"]) > 0.22 or g["ipd"] < 12: continue      # beyond 0.22 the key points of a face near profile are not trusted for its size; under 12 px too small to read
             r_ = g["size"] / (e["ipd_px"] * W / sw); rows[c]["ratio"].append(r_); rows[c]["pos"].append(float(np.hypot(g["eye"][0] / W - e["eye"][0], (g["eye"][1] / H - e["eye"][1]) * H / W)))
-            if abs(g["yaw"]) <= FACING_YAW and FACING_MOUTH[0] <= g["mouth"] / max(1e-6, g["ipd"]) <= FACING_MOUTH[1]: rows[c]["facing"].append(r_)
+            if _facing(g, e): rows[c]["facing"].append(r_)
     for c, r in rows.items():
         nf = len(r["facing"])
         if len(r["ratio"]) < 3:
