@@ -326,7 +326,10 @@ trees hardly changed. One fit over the whole frame follows the far features and 
 back and put the room back where the frame differed, and the held take showed two benches (the room's at its old
 place, the take's own beside the boy). It passed. Now the camera is also fitted on the still's far features (above
 the horizon + 0.10 of the height) and on its near ones (below the horizon + 0.30), people left out, and
-`hold.travel` = near scale / far scale over the last third of the take. Over 3 percent from 1 the take fails: *the
+`hold.travel` = near scale / far scale over the last third of the take. The near band has a keypoint search of its
+own (the camera fit's 3000 strongest keypoints were all trees on the forest and street stills, none on the ground);
+the far side uses the camera fit's matches, or a search of its own where the floor took them (`hold.travel_keypoints`).
+This is for the measure only: the camera that is taken back is fitted as before. Over 3 percent from 1 the take fails: *the
 camera travelled (near things grew x1.NN against far things) ... render again*. A zoom reads 1.00. The horizon is the
 location's calibration, carried through the still's `frame` (`hold.horizon_y`, `hold.horizon_from`; 0.5 of the height
 when the plate has no calibration). When fewer than 6 frames can be measured (a dark floor, nothing near the camera:

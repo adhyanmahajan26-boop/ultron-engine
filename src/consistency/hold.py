@@ -27,9 +27,12 @@ forward along the path: the near bench slid down and grew, the boy grew x1.2, fa
 whole frame follows the far features and read x1.0208, so the hold took back 2 percent and then put the room back where
 the frame differed: the held take showed two benches from frame 60 (the room's at its old place, the take's own beside
 the boy, where nothing is put back), and it passed with 15 percent put back. A move through the place changes what is
-in front of what; no one warp undoes it. So the camera is fitted twice more on the same matches, once on the still's
-keypoints well above the horizon (far: rows above horizon + 0.10 H) and once on those well below it (near: below
-horizon + 0.30 H), people left out. A zoom or a push-in grows both alike; a camera that moves forward grows near things
+in front of what; no one warp undoes it. So the size change is measured twice more, on the still's keypoints well
+above the horizon (far: rows above horizon + 0.10 H) and on those well below it (near: below horizon + 0.30 H), people
+left out, for this measure only (the camera that is taken back is fitted as before). The near band has a keypoint pass
+of its own (1500, a frame's band from horizon + 0.20 H): the camera fit's 3000 strongest were all foliage and far
+texture on FOREST_TWO and STREET_TWO, 0 of them on the ground (1399 and 1015 in a pass of its own). The far side uses
+the camera fit's own matches while they give 12 inliers, else a pass of its own too ("travel_keypoints"). A zoom or a push-in grows both alike; a camera that moves forward grows near things
 more. "travel" = near scale / far scale, smoothed like the camera path, the median over the last third: over 3 percent
 from 1 the take fails ("render again"). The horizon is the location's calibration carried through the still's "frame"
 (0.5 H when the plate has none, and the report says so). Where it cannot be measured (fewer than 6 frames with both
@@ -68,6 +71,7 @@ TRAVEL_INLIERS, TRAVEL_FRAMES = 12, 6      # a half counts on a frame with at le
 CLIMB, CLIMB_END = 0.12, 0.18      # no travel measured: the share put back over the last third of the take more than 0.12 above the first third's, and over 0.18 at the end, is a camera or a place that drifted
 ALIVE_SIGMA = 0.02      # in a living part of the picture (leaves, water, a fire, a screen) the frame and the room are compared blurred at 2 percent of the width: a mass that changed survives it, leaves and ripples do not. STREET_LAB S01 (18 Nov 2026) froze 3.3 percent of the moving tree, FOREST_LAB F01 18 percent of the canopy (its motion halved)
 ALIVE_KEEP_KP = 60      # the still's keypoints in living parts are left out of the camera fit when at least this many remain outside them
+BAND_KP, BAND_WIDEN = 1500, 0.10      # the travel's own keypoint passes: at most 1500 per band, and a frame's NEAR band searched 0.10 H wider toward the horizon than the still's, so ground that slid is still inside it. The camera fit's 3000 strongest were all foliage and far texture on FOREST_TWO and STREET_TWO (0 near keypoints off the people; 1604 and 1029 without the cap, 18 Nov 2026)
 
 
 def _feat(gray, sift):
@@ -96,15 +100,37 @@ def _scale_of(src, dst):
     return float(np.hypot(M[0, 0], M[1, 0])) if M is not None and inl is not None and int(inl.sum()) >= TRAVEL_INLIERS else None
 
 
+def _band(gray, sift, y0, y1, people=None):
+    """Keypoints of one band of rows (y0 to y1, px) of a prepared grey picture, from SIFT on that band alone, people
+    (uint8, 1 where they are) left out. -> (positions in the picture's pixels, descriptors)"""
+    y0, y1 = max(0, int(y0)), min(gray.shape[0], int(np.ceil(y1)))
+    if y1 - y0 < 16: return np.zeros((0, 2), np.float32), None
+    k, d = sift.detectAndCompute(np.ascontiguousarray(gray[y0:y1]), None if people is None else np.ascontiguousarray((people[y0:y1] == 0).astype(np.uint8) * 255))
+    return (np.float32([(q.pt[0], q.pt[1] + y0) for q in k]) if k else np.zeros((0, 2), np.float32)), d
+
+
+def _band_scale(pa, da, pb, db, bf):
+    """The size change between two bands' keypoints: the camera fit's ratio test and similarity RANSAC (_scale_of)."""
+    if da is None or db is None or len(pa) < TRAVEL_INLIERS or len(pb) < 2: return None
+    g = [x for x, y in (p for p in bf.knnMatch(da, db, k=2) if len(p) == 2) if x.distance < 0.75 * y.distance]
+    return _scale_of([pa[x.queryIdx] for x in g], [pb[x.trainIdx] for x in g])
+
+
 def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
     """Where the start still sits inside each frame: a 2x3 (scale, turn, shift) per frame, measured every `step` frames
     and smoothed. -> (list of 2x3 still->frame, {"scale_end", "scale_far", "shift_far", "measured", "lost"})
-    horizon (share of the height): the camera is also fitted on the same matches split by where the still's keypoints
-    lie, far (above horizon + FAR_BELOW) and near (below horizon + NEAR_BELOW), keypoints on `people` (uint8, the
-    still's people grown) left out. "travel" is near scale / far scale, smoothed like the path, the median over the
-    last third of the take (None when fewer than TRAVEL_FRAMES frames gave both halves); "travel_frames" how many did;
-    "travel_far" / "travel_near" the two scales as measured over the last third. A pure zoom grows near and far alike
-    (1.00); a camera that moves forward grows near things more.
+    horizon (share of the height): the size change is also measured on the far and on the near part of the picture, for
+    the travel only (the path above is not touched by it). Near: a keypoint pass of its own (BAND_KP) on the still's
+    rows below horizon + NEAR_BELOW and on each measured frame's rows below horizon + NEAR_BELOW - BAND_WIDEN, matched
+    and fitted like the camera. Far: the camera fit's own matches on still keypoints above horizon + FAR_BELOW when
+    they give TRAVEL_INLIERS inliers ("travel_keypoints": "shared"), else a pass of its own on the rows above, the same
+    rows on the frame ("own pass", or "mixed" when frames differ; far things hardly move, and a frame band widened
+    downward let a busy floor fill its cap: synthetic, 18 Nov 2026, 1 frame of 17 measured). People (`people`, uint8, the still's people
+    grown) are left out of every pass, on the frames too (no frame has its own people mask yet at this point).
+    "travel" is near scale / far scale, smoothed like the path, the median over the last third of the take (None when
+    fewer than TRAVEL_FRAMES frames gave both); "travel_frames" how many did; "travel_far" / "travel_near" the two
+    scales as measured over the last third. A pure zoom grows near and far alike (1.00); a camera that moves forward
+    grows near things more.
     alive: uint8, the living parts of the still: its keypoints there are left out of every fit when at least
     ALIVE_KEEP_KP remain outside them ("alive_keypoints_left_out"; 0 = all were used)."""
     sift = cv2.SIFT_create(nfeatures=3000, contrastThreshold=0.015); prep = lambda im: cv2.createCLAHE(2.0, (8, 8)).apply(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY))
@@ -116,20 +142,33 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
     if horizon is not None:
         onp = on(people) if people is not None else np.zeros(len(pa), bool)
         far_k = (pa[:, 1] < (horizon + FAR_BELOW) * H) & ~onp; near_k = (pa[:, 1] > (horizon + NEAR_BELOW) * H) & ~onp
-        tr = {}; extra.update(travel=None, travel_frames=0, keypoints_far=int(far_k.sum()), keypoints_near=int(near_k.sum()))
+        bs = cv2.SIFT_create(nfeatures=BAND_KP, contrastThreshold=0.015); gr = prep(ref); hp = people if people is not None else np.zeros((H, W), np.uint8)
+        def still_band(y0, y1):      # the still's own pass on a band; keypoints in living parts left out as in the camera fit
+            q, d = _band(gr, bs, y0, y1, hp)
+            if alive is not None and d is not None and len(q):
+                ia = alive[np.clip(q[:, 1].astype(int), 0, H - 1), np.clip(q[:, 0].astype(int), 0, W - 1)] > 0
+                if (~ia).sum() >= ALIVE_KEEP_KP: q, d = q[~ia], d[~ia]
+            return q, d
+        tt = time.time(); nq = still_band((horizon + NEAR_BELOW) * H, H); fq = None; nfr, ffr, srcs, bt = [], [], [], [time.time() - tt]
+        tr = {}; extra.update(travel=None, travel_frames=0, keypoints_far=int(far_k.sum()), keypoints_near=len(nq[0]), keypoints_near_shared=int(near_k.sum()), keypoints_far_own=None)
     for i in sorted(set(list(range(0, n, step)) + [n - 1])):
-        pb, db = _feat(prep(frames[i]), sift)
+        gi = prep(frames[i]); pb, db = _feat(gi, sift)
         if da is None or db is None or len(pa) < 12 or len(pb) < 12: continue
         g = [x for x, y in (p for p in bf.knnMatch(da, db, k=2) if len(p) == 2) if x.distance < 0.75 * y.distance]
         if len(g) < 14: continue
         M, inl = cv2.estimateAffinePartial2D(np.float32([pa[x.queryIdx] for x in g]), np.float32([pb[x.trainIdx] for x in g]), method=cv2.RANSAC, ransacReprojThreshold=2.5, maxIters=3000)
         if M is None or inl is None or int(inl.sum()) < 12: continue
         got[i] = M
-        if horizon is not None:      # the same matches, fitted again on the far keypoints and on the near ones
-            sf, sn = [_scale_of([pa[x.queryIdx] for x in g if sel[x.queryIdx]], [pb[x.trainIdx] for x in g if sel[x.queryIdx]]) for sel in (far_k, near_k)]
-            if sf is not None and sn is not None: tr[i] = (sf, sn)
+        if horizon is not None:      # far: the camera fit's own matches on far keypoints, else a pass of its own; near: always a pass of its own
+            tt = time.time(); sf = _scale_of([pa[x.queryIdx] for x in g if far_k[x.queryIdx]], [pb[x.trainIdx] for x in g if far_k[x.queryIdx]]); src = "shared"
+            if sf is None:
+                if fq is None: fq = still_band(0, (horizon + FAR_BELOW) * H); extra["keypoints_far_own"] = len(fq[0])
+                q = _band(gi, bs, 0, (horizon + FAR_BELOW) * H, hp); ffr.append(len(q[0])); sf = _band_scale(*fq, *q, bf); src = "own pass"
+            q = _band(gi, bs, (horizon + NEAR_BELOW - BAND_WIDEN) * H, H, hp); nfr.append(len(q[0])); sn = _band_scale(*nq, *q, bf); bt.append(time.time() - tt)
+            if sf is not None and sn is not None: tr[i] = (sf, sn); srcs.append(src)
     if horizon is not None:
-        extra["travel_frames"] = len(tr)
+        k_ = srcs.count("shared"); extra.update(travel_frames=len(tr), travel_keypoints=None if not srcs else ("shared" if k_ == len(srcs) else "own pass" if k_ == 0 else f"mixed ({k_} frames shared, {len(srcs) - k_} own pass)"),
+                                                 keypoints_near_frame=int(np.median(nfr)) if nfr else None, keypoints_far_frame_own=int(np.median(ffr)) if ffr else None, travel_ms_per_frame=round(1000 * float(np.mean(bt[1:])), 1) if len(bt) > 1 else None)
         if len(tr) >= TRAVEL_FRAMES:
             kt = sorted(tr); t3 = n // 3; cv = _curve(np.array(kt, float) / max(1, n - 1), np.array([tr[k][1] / tr[k][0] for k in kt]), n); late = [k for k in kt if k >= n - t3] or kt[-1:]
             extra.update(travel=round(float(np.median(cv[n - t3:])), 4), travel_far=round(float(np.median([tr[k][0] for k in late])), 4), travel_near=round(float(np.median([tr[k][1] for k in late])), 4))
