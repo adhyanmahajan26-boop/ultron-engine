@@ -34,7 +34,8 @@ def video_model(scene, shot):
     return vm
 
 
-ANCHOR_DEFAULT = {"frames": ["middle", "end"], "strength": 0.7}      # a held shot's start still pinned again at its middle and last frame (19 Nov 2026, docs/STAGE.md "Anchors"); the strength is chosen on real renders there
+END_TAIL = 8      # frames rendered past an end anchor and cut off: the anchored frame jumps back to the start still (frame 119 -> 120 changed 9.7 to 18 grey levels against 0.3 to 1.3 elsewhere; both people of A02 back in their start poses, 19 Nov 2026)
+ANCHOR_DEFAULT = {"frames": ["end"], "strength": 0.4}      # a held talk shot's start still pinned again lightly at its last frame only, with overscan where the still allows it (19 Nov 2026, docs/STAGE.md "Anchors", "Overscan"). Middle + end at 0.7 held the camera and froze the people (listeners 5-8 -> 0.1-0.5); overscan alone let B03 push in x1.30-1.56 (refused, 3 of 3); end-only 0.4 with overscan held B03 at 0.999 with 91% of the old take's body motion
 
 
 def anchor_of(scene, shot):
@@ -45,13 +46,13 @@ def anchor_of(scene, shot):
     keyframes, a layout clip or h3. Why only talk by default (19 Nov 2026): on A03 (a beat, the boy is to pick the doll
     up) the anchor at 0.7 held the camera and the doll, and the boy never picked it up: he stepped toward the window
     and was back in his start pose at frames 48 and 96. A held shot where someone must DO something asks for it itself.
-    A shot rendered with overscan (consistency.overscan) gets no anchor by default (19 Nov 2026): the anchor held the
+    A shot rendered with overscan (consistency.overscan) gets the same light end anchor (19 Nov 2026): the old anchor held the
     camera and froze the people with it (head motion 9.6 -> 4.3, listeners 5-8 -> 0.1-0.5); with overscan the hold takes
-    the camera back without a border reaching anyone. An "anchor" written on the shot is still used.
+    the camera back without a border reaching anyone, and the light end anchor stops the push-in beyond x1.30 that overscan alone cannot take back. An "anchor" written on the shot is still used.
     -> {"frames": [int, ...], "strength": float} or None"""
     from . import overscan
     a = shot.get("anchor")
-    if a is False or a is None and not (hold_applies(scene, shot) and shot.get("kind", "beat") == "talk" and overscan.plan(scene, shot) is None): return None
+    if a is False or a is None and not (hold_applies(scene, shot) and shot.get("kind", "beat") == "talk"): return None
     if shot.get("control") or shot.get("keyframes") or (shot.get("end_still") and shot["end_still"] != shot.get("still")): return None
     a = dict(ANCHOR_DEFAULT, **(a if isinstance(a, dict) else {})); n = int(shot["frames"]); fr = []
     for f in a["frames"]:
@@ -72,7 +73,9 @@ def render(scene, shot, seed, out, log=print):
     from . import overscan
     ov = overscan.prepare(scene, shot, log); W_, H_ = (ov["box"][2], ov["box"][3]) if ov else (cfg.W, cfg.H)
     pic = lambda n: pathlib.Path(ov["files"]["still"]) if (ov and n == shot["still"]) else scene.still_path(n)      # the start still (and the same picture as end still or keyframe): the wide render still
-    common =["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(H_), "--width", str(W_), "--frames", str(shot["frames"]),
+    an = anchor_of(scene, shot); n = int(shot["frames"])
+    tail = END_TAIL if (an and (n - 1) in an["frames"] and not shot.get("end_still")) else 0      # an anchor on the last frame snaps it back to the still: render past it and cut the extra off
+    common =["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(H_), "--width", str(W_), "--frames", str(n + tail),
               "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out)]
     if shot.get("control"):      # the take follows a grey layout clip (camera, framing, movement); the still sets who and how it looks
         ctrl = layout.prepare(scene, shot, log)
@@ -84,16 +87,25 @@ def render(scene, shot, seed, out, log=print):
         cmd += ["--image", str(pic(shot["end_still"])), str(shot["frames"] - 1), str(shot.get("end_strength", 1.0))]
     for kf in shot.get("keyframes", []):   # optional middle anchors: {"still": NAME, "frame": 24, "strength": 0.8}
         cmd += ["--image", str(pic(kf["still"])), str(kf["frame"]), str(kf.get("strength", 1.0))]
-    an = anchor_of(scene, shot)
     for f in (an or {}).get("frames", []):      # the start still again at reduced strength: the camera is held to it (anchor_of)
         if shot.get("end_still") and f == shot["frames"] - 1: continue      # an end_still of the same picture already pins the last frame
-        cmd += ["--image", str(pic(shot["still"])), str(f), str(an["strength"])]
+        cmd += ["--image", str(pic(shot["still"])), str(f + tail if f == n - 1 else f), str(an["strength"])]
     if an: log(f"[take] {shot['id']} seed {seed}: start still anchored at frames {an['frames']}, strength {an['strength']}")
     if ov: log(f"[take] {shot['id']} seed {seed}: overscan: rendered {W_}x{H_} on the staged picture round the frame (x{ov['zoom'][0]:.2f} across, x{ov['zoom'][1]:.2f} down); cut back to the frame after the hold")
     t = time.time()
     with heavy("ltx", log):
         rc = subprocess.run(cmd, cwd=cfg.LTX_RUNNER, stdout=open(scene.D / "logs" / f"ltx_{out.stem}.log", "w"), stderr=subprocess.STDOUT).returncode
+    if rc == 0 and out.exists() and tail:
+        cut_tail(out, n); log(f"[take] {shot['id']} seed {seed}: rendered {tail} frames past the end anchor and cut them off (the anchored last frame snaps back to the still)")
     return rc == 0 and out.exists(), time.time() - t
+
+
+def cut_tail(clip, frames):
+    """Keep the first `frames` frames of a take (and its sound to the same length), in place."""
+    secs = frames / cfg.FPS; tmp = clip.with_name(clip.stem + ".tail.mp4")
+    subprocess.run([cfg.FF, "-v", "error", "-y", "-i", str(clip), "-map", "0:v:0", "-map", "0:a:0?", "-frames:v", str(frames), "-af", f"atrim=end={secs:.6f}",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "14", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(tmp)], check=True)
+    tmp.replace(clip)
 
 
 H3_FPS = 24      # mlx-serve's MiniMax-H3 answers at 24 fps (its complete event carries "fps"; content-studio falls back to 24)
