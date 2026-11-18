@@ -23,6 +23,9 @@ usage: python -m consistency.bible <project> build [CHAR ...] | sheets | lock [-
            again without touching the front (look at every back on the sheet for front details drawn on the back).
        python -m consistency.bible <project> accept-bodies [CHAR ...] [--costume day]
            after a person approved them: they become masters (then renew the lock).
+       python -m consistency.bible <project> accept-bodies CHAR --costume day --pick N [--view front|back] --by NAME
+           candidate N of a build (also of one that failed its score), accepted by eye: the same cut-out, the state says
+           who picked it and its scores (then renew the lock). A film may instead set "thresholds": {"body_id": ...}.
        python -m consistency.bible <project> recut-bodies [CHAR ...]
            the cut-outs of the accepted full-length masters made again from their pictures (then renew the lock).
 """
@@ -446,12 +449,16 @@ class Bible:
                     log(f"[bible] {cid}: full-length {view} for {cos} ready ({best[0]:.2f}) in bible/pending/{cid}/ : it is NOT a master yet. After a person has looked (face, neck, hands, shoes): bible accept-bodies {cid} --costume {cos}")
                 else:
                     rec[view] = {"failed": True, "score": round(best[0], 3) if best else 0, "candidates": rows}; out.unlink(missing_ok=True); rgba.unlink(missing_ok=True)
-                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (best {best[0] if best else 0:.2f}, needs {need_v}); the candidates are kept in bible/pending/{cid}/ as {out.stem}.cand<N>.png. A still falls back to the grey dummy for this person")
+                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (best {best[0] if best else 0:.2f}, needs {need_v}); the candidates are kept in bible/pending/{cid}/ as {out.stem}.cand<N>.png. A still falls back to the grey dummy for this person. "
+                        f"A person who looks at them and sees {c['who']} may accept one by eye: bible accept-bodies {cid} --costume {cos} --pick N{' --view back' if view == 'back' else ''} --by NAME"
+                        + (f"; or the film may set its own bar in bible.json, \"thresholds\": {{\"body_id\": ...}} (now {need_v})" if view == "front" else ""))
                 self.save_state()
 
-    def accept_bodies(self, cid, costumes=None, log=print):
+    def accept_bodies(self, cid, costumes=None, log=print, pick=None, view="front", by=None):
         """A person has approved the pending full-length pictures: they become masters (bible/masters/<CHAR>/body_*.png
-        and cut-outs). The bible lock must be renewed afterwards, like after any new master. -> what was accepted"""
+        and cut-outs). The bible lock must be renewed afterwards, like after any new master. pick: accept candidate N of
+        a build instead (pick_body), by eye. -> what was accepted"""
+        if pick is not None: return self.pick_body(cid, (costumes or [None])[0] if costumes and len(costumes) == 1 else None, int(pick), view or "front", by, log)
         st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); pend = self.D / "pending" / cid; done = []
         for cos, views in list(st.get("bodies_pending", {}).items()):
             if costumes and cos not in costumes: continue
@@ -462,6 +469,34 @@ class Bible:
                 st.setdefault("bodies", {}).setdefault(cos, {})[view] = rec; views.pop(view); done.append(f"{cos} {view}")
             if not views: st["bodies_pending"].pop(cos, None)
         self.save_state(); log(f"[bible] {cid}: accepted as masters: {done or 'nothing was waiting'}" + ("; now renew the lock: bible lock --by NAME" if done else "")); return done
+
+    def pick_body(self, cid, cos, n, view, by, log=print):
+        """A person accepts candidate n of a full-length build by eye (bible/pending/<CHAR>/body_<cos>[_back].cand<n>.png),
+        also when the build failed its score: MAAJI's front body (munh, 18 Nov 2026) failed at 0.38 against 0.42 and is
+        recognisably herself. The candidate gets the same cut-out an accepted body gets and becomes the master; the state
+        says it was picked by eye, by whom, with its scores. The lock is not touched: renew it (bible lock --by NAME).
+        -> what was accepted"""
+        if not by: raise BibleError("accept-bodies --pick needs --by NAME: who looked at the candidate and accepts it")
+        if not cos: raise BibleError("accept-bodies --pick needs exactly one --costume")
+        if view not in self.BODY: raise BibleError(f"--view is front or back, not {view!r}")
+        st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}}); pend = self.D / "pending" / cid; name = f"body_{cos}{'_back' if view == 'back' else ''}"
+        cand = pend / f"{name}.cand{n}.png"
+        if not cand.exists():
+            have = sorted(p_.name for p_ in pend.glob(f"{name}.cand*.png")); raise BibleError(f"{cid}: there is no {cand.name} in bible/pending/{cid}/" + (f" (there are {', '.join(have)})" if have else " (no candidates of this build are on disk: run bible bodies first)"))
+        rec = st.get("bodies_pending", {}).get(cos, {}).get(view) or {}; row = next((r_ for r_ in rec.get("candidates", []) if r_.get("n") == n), {})
+        out = pend / f"{name}.png"; rgba = out.with_suffix(".rgba.png"); shutil.copy(cand, out); cut = compose.cutout_full(out, rgba)      # the cut-out step every accepted body gets (build_bodies)
+        need = self.T.get("body_id", 0.42) if view == "front" else 0.9
+        new = {"score": row.get("score"), "size": row.get("size"), "box": cut["box"], "frame": cut["size"], "from": cand.name, "candidates": rec.get("candidates", []),
+               "picked_by_eye": {"by": by, "candidate": n, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "score": row.get("score"), "identity": row.get("identity"), "second_scorer": row.get("second_scorer"), "bar": need,
+                                 "build_failed": bool(rec.get("failed")), **({"cut_touches": cut["touches"]} if any(cut["touches"][:2]) else {})}}
+        shutil.move(str(out), str(self.M / cid / out.name)); shutil.move(str(rgba), str(self.M / cid / rgba.name))
+        st.setdefault("bodies", {}).setdefault(cos, {})[view] = new; pv = st.get("bodies_pending", {}).get(cos)
+        if pv is not None:
+            pv.pop(view, None)
+            if not pv: st["bodies_pending"].pop(cos, None)
+        self.save_state()
+        log(f"[bible] {cid}: {cand.name} accepted by eye by {by} as the {view} full-length master for {cos} (score {row.get('score')}, the bar is {need}); now renew the lock: bible lock --by NAME")
+        return [f"{cos} {view} (candidate {n}, by eye)"]
 
     def recut_bodies(self, cid, log=print):
         """Make the cut-outs of the accepted full-length masters again from their pictures (after the cut-out itself
@@ -692,8 +727,16 @@ def main(argv):
             if only and cid not in only: continue
             b.build_bodies(cid, force="--force" in rest, costumes=cos or None, facefix="--no-facefix" not in rest, views=tuple(vw) or None)
         b.sheets()
-    elif cmd == "accept-bodies":      # accept-bodies [CHAR ...] [--costume day]: after a person approved the pending pictures
-        cos = [rest[i + 1] for i, a_ in enumerate(rest) if a_ == "--costume" and i + 1 < len(rest)]; only = [a_ for a_ in rest if a_ not in set(cos) | {"--costume"} and not a_.startswith("--")]
+    elif cmd == "accept-bodies":      # accept-bodies [CHAR ...] [--costume day]: after a person approved the pending pictures; CHAR --costume X --pick N [--view front|back] --by NAME: candidate N, by eye
+        val = lambda f_: [rest[i + 1] for i, a_ in enumerate(rest) if a_ == f_ and i + 1 < len(rest)]
+        cos, pick, vw = val("--costume"), val("--pick"), val("--view"); only = [a_ for a_ in rest if a_ not in set(cos) | set(pick) | set(vw) | set(val("--by")) | {"--costume", "--pick", "--view", "--by"} and not a_.startswith("--")]
+        if pick:
+            if len(only) != 1 or len(cos) != 1:
+                print("accept-bodies --pick N needs one CHAR and one --costume (and --by NAME)"); return 2
+            try: b.accept_bodies(only[0], cos, pick=int(pick[0]), view=vw[0] if vw else "front", by=by)
+            except (BibleError, ValueError) as e:
+                print(f"[bible] {e}"); return 2
+            b.sheets(); return 0
         for cid in b.chars:
             if only and cid not in only: continue
             b.accept_bodies(cid, cos or None)

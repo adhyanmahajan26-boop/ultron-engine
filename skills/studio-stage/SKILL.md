@@ -68,8 +68,25 @@ not rooms"). A still that uses none of this gets exactly the prompt and numbers 
   auto-rickshaw roof 1.70, kerb 0.15, bench or chair seat 0.45, table 0.75, shop counter 1.05, bicycle saddle 1.00,
   motorbike seat 0.80, one storey floor to floor 3.0, an adult already standing in the plate 1.65 to 1.75.
 
-## Reading the record (`stills/<NAME>.json`, block `stage`)
+## What the recipe checks and corrects by itself (18 Nov 2026; `docs/STAGE.md`, "What happens for each person")
+- People after the first are drawn ALONE (the cut of the empty room, no "keep the people already there") and laid in,
+  far ones first; only someone whose target box overlaps an already drawn person's by more than 15 percent sees
+  them. Then the clothes check guards: torso and legs colours nearer another cast member's full-length master than
+  their own throws the try away and the rest is drawn alone. Needs a full-length master per person.
+- Place: `e` = (drawn feet - `at`) / target height must lie in -0.10 to +0.20. Standing, walking, running, leaning,
+  crouching, kneeling and sitting on the floor are FITTED when the size or the place is off (one scale 0.40 to 1.12
+  about the feet; feet in the band stay, feet outside it move to the target, at most 0.75 target heights): far,
+  small people (down to about 70 px tall) are possible now. A sitter is only checked: put `at` under the front of
+  the seat.
+- A cut already sent is never sent again (the edit is deterministic).
+- Dark places: a figure is held to 1.8 x the plate's light round it (mean of the 50th and 75th percentile, + 12);
+  `"exposure": 0.7` overrides. Its colours are never moved toward the plate's.
+
+## Reading the record (`stills/<NAME>.json`, block `stage`; every try in `stills/_work/<NAME>/stage.json`)
 - `people[].size_x`: the drawn figure against the room's demand. 0.92 to 1.09 is accepted; `tries` shows the corrections.
+- `people[].tries[]`: the prompt sent, `crop`, `alone`, `room_kept`, `clothes`, `size_x`, `e`, `fit`, and `why`.
+- `people[].fit`: scale, shift_px, ratio_before, e_before when the figure was fitted (the figure box is the one after).
+- `people[].exposure`, `exposure_rules` (old / new); `drawn_with_others`, `alone_why`.
 - `people[].identity`: likeness to the master, measured in the cut where the face is large. Under 0.50 on a face turned to
   us fails the still.
 - `people[].holds.ok`, `prop_tries[].prop_m`: the prop went in, at about its real size.

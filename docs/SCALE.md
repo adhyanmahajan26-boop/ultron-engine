@@ -219,6 +219,21 @@ down the back: 18 Nov 2026, ISHAAN night, NAINA day and night). Redo one alone w
 `bodies CHAR --costume X --view back --force` (`bible_bodies(..., view="back", force=True)`): the front master is not
 touched. Then accept it (`accept-bodies`) and renew the lock.
 
+A full-length master that fails its face score but is plainly the person (munh, 18 Nov 2026: MAAJI's front body
+failed at 0.38 against the bar 0.42, the second scorer gave 0.59; she is recognisably herself) can be accepted by a
+person who has looked at it. Every candidate of a build, failed or not, stays in `bible/pending/<CHAR>/` as
+`body_<costume>[_back].cand<N>.png` (the front ones with the master face already swapped back on), and the build's
+record in `bible/state.json` (`bodies_pending`) keeps each candidate's scores (but not its prompt):
+
+    $PY -m consistency.bible <film> accept-bodies MAAJI --costume saree --pick 1 --by NAME          # --view back for a back one
+    # MCP: accept_bodies(film, ["MAAJI"], "saree", pick=1, by="NAME")
+
+The candidate gets the same cut-out an accepted body gets and becomes the master; `state.json` records under
+`bodies.<costume>.<view>.picked_by_eye` who picked it, which candidate, its scores and the bar it missed. `--by` is
+required. The lock is not touched: renew it (`bible lock --by NAME`) after looking at the sheet. A back view can only
+be made once there is a front (`bodies CHAR --costume X --view back`). A film whose cast is generally hard to score
+(old faces, strong make-up) may instead lower the bar for itself in bible.json: `"thresholds": {"body_id": 0.38}`.
+
 Dummy postures in a blocking: `standing`, `sitting` (on an edge, shins down), `sitting_up` (legs stretched out, as in
 bed), `lying` (on the back at `seat_m`; `facing` is where the top of the head points). `facing` is in the room: 180
 looks at the front camera, 0 at the back wall, 90 toward the left wall, 270 toward the right wall; the report's
