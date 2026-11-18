@@ -58,9 +58,13 @@ def load_plan(film):
 
 
 def camera_for(plan, shot=None):
-    """The camera a shot is filmed with: the film's one camera unless the shot overrides it (and says why)."""
+    """The camera a shot is filmed with: the film's one camera unless the shot overrides it (and says why).
+    A shot's "camera" is also the hold switch ("camera": "free", a push-in that is wanted): a word there is not a lens
+    override (19 Nov 2026, V2_NIGHT1 B04: "scale check could not run (AttributeError: 'str' object has no attribute
+    'items')" on every take of a free-camera shot, so its proportions were never checked)."""
     cam = dict(STD["camera"], **((plan or {}).get("camera", {})))
-    over = (shot or {}).get("camera") or {}
+    over = (shot or {}).get("camera")
+    if not isinstance(over, dict): over = {}
     return dict(cam, **{k: v for k, v in over.items() if k in ("lens_mm", "height_m", "sensor_mm")}, overridden=bool(over), why=over.get("why", ""))
 
 
