@@ -47,8 +47,9 @@ measure from. A camera that PULLED BACK (under x0.92) fails too: taking it back 
 (STREET_LAB S02: x0.8354, the car's sharpness 1215 in the still, 365 held at the end). The horizon is the location's calibration
 carried through the still's "frame" (0.5 H when the plate has none, and the report says so). A second, independent net,
 always applied: a room that changes more and more, the share put back over the last third more than 0.17 above the
-first third's and over 0.20, fails the take ("put_back_first_third", "_last_third"; good takes climbed up to 0.13, the
-forest dolly 0.21).
+first third's and over 0.20, fails the take, counted inside the area the take rendered ("put_back_inside": the border a
+push-in uncovers is filled from the room by design and is not the place changing; good takes climbed up to 0.13 in
+all, the forest dolly 0.21).
 
 LIVING BACKGROUNDS: trees, water, a fire, a screen, a flag, curtains in wind move by themselves, and the room put back
 froze them (STREET_LAB S01: 3.3 percent of the moving tree pixels; FOREST_LAB F01: 18 percent of the canopy, its motion
@@ -81,7 +82,7 @@ SLIDE_RATE_MAX = 0.015      # the near ground sliding more than 1.5 percent of t
 TRAVEL_RATE_MIN = (6, 15)      # the rate needs at least 6 measured frames spanning at least 15 frames; otherwise it is null
 FAR_BELOW, NEAR_BELOW = 0.10, 0.30      # the camera is fitted again on the still's keypoints above the horizon + 0.10 H (far) and below the horizon + 0.30 H (near), people left out
 TRAVEL_INLIERS, TRAVEL_LATE = 12, 3      # a half counts on a frame with at least 12 inliers; "travel" (the last third's median ratio, for information only) needs 3 such frames in the last third
-CLIMB, CLIMB_END = 0.17, 0.20      # always, travel measured or not (a second, independent net): the share put back over the last third of the take more than 0.17 above the first third's, and over 0.20, is a camera or a place that drifted. Real replays, 18 Nov 2026, first -> last third: F01 0.034 -> 0.248 (bad, +0.21); A03 0.174 -> 0.286, 0.176 -> 0.308, 0.178 -> 0.308, P01 0.076 -> 0.181 (good, up to +0.13). 0.12 / 0.18 failed two good takes (A03 up to +0.132)
+CLIMB, CLIMB_END = 0.17, 0.20      # always, travel measured or not (a second, independent net), counted inside the area the take rendered (put_back_inside; the border a push-in uncovers is filled from the room by design): the share put back over the last third of the take more than 0.17 above the first third's, and over 0.20, is a camera or a place that drifted. Real replays, 18 Nov 2026, first -> last third: F01 0.034 -> 0.248 (bad, +0.21); A03 0.174 -> 0.286, 0.176 -> 0.308, 0.178 -> 0.308, P01 0.076 -> 0.181 (good, up to +0.13). 0.12 / 0.18 failed two good takes (A03 up to +0.132)
 ALIVE_SIGMA = 0.02      # in a living part of the picture (leaves, water, a fire, a screen) the frame and the room are compared blurred at 2 percent of the width: a mass that changed survives it, leaves and ripples do not. STREET_LAB S01 (18 Nov 2026) froze 3.3 percent of the moving tree, FOREST_LAB F01 18 percent of the canopy (its motion halved)
 ALIVE_MOST = 0.80      # alive over more than this share of the picture ("all", a forest): the travel's passes keep living keypoints, there is nothing else to measure from
 ALIVE_KEEP_KP = 60      # the still's keypoints in living parts are left out of the camera fit when at least this many remain outside them
@@ -282,7 +283,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     for k in keys:
         q = _people(st[k]); pk[k] = q if q is not None else np.zeros((H, W), np.uint8)
     # ---- first pass: where each frame differs from the still, away from the people
-    P, PN, CH, G, V, shares = [], [], np.zeros((n, H, W), np.uint8), [], [], []
+    P, PN, CH, G, V, shares, inside = [], [], np.zeros((n, H, W), np.uint8), [], [], [], []
     for i in range(n):
         valid = cv2.erode(cv2.warpAffine(ones, inv[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), np.ones((5, 5), np.uint8)).astype(np.float32) / 255.0
         p = pk[i] if i in pk else cv2.bitwise_or(pk[max(k for k in keys if k < i)], pk[min(k for k in keys if k > i)])
@@ -298,6 +299,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
             d = np.where(alive > 0, np.abs(cv2.GaussianBlur(st[i], (0, 0), sa).astype(np.float32) - np.clip(refa * g, 0, 255)).max(2), d)
         ch = ((d > 26) & (guard == 0)).astype(np.uint8); ch = cv2.morphologyEx(ch, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)); ch = cv2.dilate(ch, np.ones((15, 15), np.uint8)); ch[guard > 0] = 0
         shares.append(float(ch.sum()) / max(1.0, float((guard == 0).sum())))
+        vi = valid > 0.5; inside.append(float(ch[vi].sum()) / max(1.0, float(((guard == 0) & vi).sum())))      # only where the take rendered: the border a push-in uncovers is the room's by design, not the place changing
         if alive is not None: la = (alive > 0) & (guard == 0); alive_sh.append(float(ch[la].sum()) / max(1.0, float(la.sum())))
         CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); PN.append(p); G.append(g); V.append(valid)      # PN: people in THIS frame only (the border goes by them)
     # ---- what is put back must not flicker: a place that differs on one frame and not on the next (the difference sits
@@ -332,8 +334,10 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
             if d_: hits[e].append((i, d_))
     reach = [max(d_ for _, d_ in h) if len(h) >= CUT_FRAMES else 0 for h in hits]      # a cut on one or two frames is a matte blip, not a person
     med = float(np.median(shares)); worst = float(np.max(shares)); t3 = n // 3; first, last = float(np.mean(shares[:t3])), float(np.mean(shares[n - t3:]))
-    climb = last - first > CLIMB and last > CLIMB_END; rs = info.get("travel_rate_per_s"); travelled = rs is not None and abs(rs) > TRAVEL_RATE_MAX; sl = info.get("slide_rate_per_s"); slid = sl is not None and sl > SLIDE_RATE_MAX
-    rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "put_back_first_third": round(first, 4), "put_back_last_third": round(last, 4), "climbing": bool(climb), "rim_px": rim, "view": None, "frames": len(out)}
+    ifirst, ilast = float(np.mean(inside[:t3])), float(np.mean(inside[n - t3:]))      # the climb rule is judged inside the rendered area (a synthetic push to x1.20 climbed 4 -> 22 percent on its uncovered border alone, 18 Nov 2026); MAX_REPAIR still judges the whole share
+    climb = ilast - ifirst > CLIMB and ilast > CLIMB_END; rs = info.get("travel_rate_per_s"); travelled = rs is not None and abs(rs) > TRAVEL_RATE_MAX; sl = info.get("slide_rate_per_s"); slid = sl is not None and sl > SLIDE_RATE_MAX
+    rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "put_back_first_third": round(first, 4), "put_back_last_third": round(last, 4),
+           "put_back_inside": {"median": round(float(np.median(inside)), 4), "first_third": round(ifirst, 4), "last_third": round(ilast, 4)}, "climbing": bool(climb), "rim_px": rim, "view": None, "frames": len(out)}
     if alive is not None: rep["alive_put_back"] = round(float(np.median(alive_sh)), 4)      # the median share of the living parts (people left out) that was put back
     if any(h for h in hits):
         rep["cut_by_border"] = {s_: {"frames": len(h), "first": h[0][0], "last": h[-1][0], "deepest_px": max(d_ for _, d_ in h)} for s_, h in zip(("top", "bottom", "left", "right"), hits) if h}
@@ -348,7 +352,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         out = [apply_view(f, view) for f in out]
     if not rep["ok"]: rep["problem"] = f"the room changed in {med * 100:.0f}% of the picture away from the people (more than {MAX_REPAIR * 100:.0f}% is not put back): the take wandered from its start still"
     elif climb:      # always, travel measured or not: a room that changes more and more is a camera or a place that drifted
-        return None, dict(rep, ok=False, frames=0, problem=f"the room kept changing more and more ({first * 100:.0f} percent put back at the start, {last * 100:.0f} percent at the end): the camera or the place drifted")
+        return None, dict(rep, ok=False, frames=0, problem=f"the room kept changing more and more ({ifirst * 100:.0f} percent put back at the start, {ilast * 100:.0f} percent at the end, inside the picture the take rendered): the camera or the place drifted")
     return out, rep
 
 

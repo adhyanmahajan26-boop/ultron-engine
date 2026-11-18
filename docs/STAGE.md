@@ -485,8 +485,9 @@ place, the take's own beside the boy). It passed. Four tests now catch a camera 
 4. **The room keeps changing more and more.** Always, measured travel or not: when the share put back over the last
    third of the take is more than **0.17** above the first third's and over **0.20**, the take fails
    (`hold.put_back_first_third`, `hold.put_back_last_third`; the forest dolly +0.21 to 0.25, good takes up to +0.13).
-   The border a push-in uncovers is filled from the room and counts as put back here: a synthetic push to x1.20 climbs
-   from 4 to 22 percent and fails this test (18 Nov 2026), and the A03 push-ins (x1.15 to x1.18) come within 0.04 of it.
+   It is counted only inside the part of the picture the take rendered (`hold.put_back_inside`): the border a push-in
+   uncovers is filled from the room by design and is not the place changing (a synthetic push to x1.20 climbed from 4
+   to 22 percent in all, from 0.5 to 0.8 inside). The 28 percent limit still judges the whole share.
 
 The fix is the prompt (a camera that stays where it is),
 not `"camera": "free"`, unless the move is wanted: then it needs a layout clip from the blockout.

@@ -206,6 +206,39 @@ def _wanted(sn, people, W, H):
     return out
 
 
+def _on(bx, e):
+    """Does a person area stand on a wanted body (bodies' own test: half its width, 0.3 of its height)?"""
+    ex0, ey0, ex1, ey1 = e["inside"]; ox = min(bx[2], ex1) - max(bx[0], ex0); oy = min(bx[3], ey1) - max(bx[1], ey0)
+    return ox >= 0.5 * (ex1 - ex0) and oy >= 0.3 * (ey1 - ey0)
+
+
+def second_look(frames, rows, side, chars=None):
+    """The person finder is a salient-object matte: it marks the picture's dominant figure, not every person. In S02
+    (round 2, 18 Nov 2026) it gave the boy (122 px, beside a walking man) 0.00 on the whole frame, marked the car on the
+    left half alone, and found him exactly on a crop round where the layout puts him; the take failed "nobody stands
+    where the layout puts ISHAAN". So for every look and every wanted person no person area stands on, the finder runs
+    again on a square crop of that frame round the wanted box (3 x its height, clipped to the picture); what it finds
+    there that stands on that person is added, moved back to frame pixels. One matte call per missed person per look.
+    frames: {look index: picture} or a list. -> (rows with the additions, {cid: [looks found only by the second look]})"""
+    from . import presence
+    ks = sorted(int(k) for k in side.get("frames", {})); out, found = {}, {}
+    if not ks: return dict(rows), found
+    for i, areas in rows.items():
+        out[i] = list(areas)
+        try: f = frames[i]
+        except (IndexError, KeyError): continue
+        H, W = f.shape[:2]; want = _wanted(side["frames"][str(min(ks, key=lambda k: abs(k - i)))], side.get("people", {}), W, H)
+        for c, e in want.items():
+            if (chars is not None and c not in chars) or any(_on(q["box"], e) for q in areas): continue
+            ex0, ey0, ex1, ey1 = e["inside"]; half = 1.5 * (ey1 - ey0); cx, cy = (ex0 + ex1) / 2, (ey0 + ey1) / 2
+            x0, y0, x1, y1 = int(max(0, cx - half)), int(max(0, cy - half)), int(min(W, cx + half)), int(min(H, cy + half))
+            if x1 - x0 < 16 or y1 - y0 < 16: continue
+            for q in presence.people(np.ascontiguousarray(f[y0:y1, x0:x1])) or []:
+                b = q["box"]; bb = [b[0] + x0, b[1] + y0, b[2] + x0, b[3] + y0]
+                if _on(bb, e): out[i].append(dict(q, box=bb, second_look=True)); found.setdefault(c, []).append(i); break
+    return out, found
+
+
 def bodies(rows, side, T, chars=None, size=(1024, 576), need=3):
     """Check 'bodies': people measured by their whole figure, with no face needed. rows: {frame index: person areas of
     that frame} (presence.people); side: the layout's projection file. For every look, each person area is matched to
@@ -451,8 +484,9 @@ def check_take(scene, shot, frames, rows=None, view=None):
     if ref and rows:      # by the whole figure: works when faces are small, turned away or not there at all
         use_rows = rows if (side or loose.get("_still")) else {i: v for i, v in rows.items() if i <= 4}      # a moving blocking without its clip holds for the start only
         if loose and shot.get("use") and shot["use"][0]: use_rows = {} if not loose.get("_still") else use_rows
+        use_rows, again = second_look(frames, use_rows, ref, list(chars) or None)      # someone small beside a larger figure: looked for again on a crop round where the layout puts them
         bd = bodies(use_rows, ref, T, list(chars) or None, (frames[0].shape[1], frames[0].shape[0]))
-        out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"]}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]; out["_measured"] = bd["measured"]
+        out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"], **({"second_look": again} if again else {})}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]; out["_measured"] = bd["measured"]
     out["flags"] += _faceless(chars, out.get("bodies"))
     if out["camera"]["overridden"] and not out["camera"]["why"]:
         out["flags"].append("the shot sets its own camera without saying why: the film camera is "
@@ -489,9 +523,10 @@ def check_still(scene, spec, img):
         try:      # and by the whole figure: a dummy drawn up to twice its size has no face problem at all
             from . import presence
             pp_ = presence.people(img)
-            if pp_ is not None:
-                bd = bodies({0: pp_}, dict(side, frames={"0": sn}), T, None, (img.shape[1], img.shape[0]), need=1)
-                out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"]}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]
+            if pp_ is not None:      # the same blind spot as a take's (a small person beside a large one is not marked; with one look a miss was silent: unmeasured, never reported)
+                rows_, again = second_look([img], {0: pp_}, dict(side, frames={"0": sn}))
+                bd = bodies(rows_, dict(side, frames={"0": sn}), T, None, (img.shape[1], img.shape[0]), need=1)
+                out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"], **({"second_look": again} if again else {})}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]
         except Exception as e:
             out["flags"].append(f"figure size check could not run ({type(e).__name__}: {e})")
         out["flags"] += _faceless(chars, out.get("bodies"))
