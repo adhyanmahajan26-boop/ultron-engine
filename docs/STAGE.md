@@ -577,7 +577,7 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 | `the plate ... is not calibrated` | `calib solve` for that location, look at the sheet |
 | `X is an animal: an animal's posture is "free" ...` | write `"posture": "free", "pose": "stands on all four legs", "tall_m": 0.75, "wide_m": 1.0` (to the top of its head in that pose, its length side-on: a medium dog) |
 | `X is "posture": "free" without "pose" / a "tall_m" over 0` | say the pose in words and its height from the ground to the top of the head (or the highest point) in metres |
-| `X: her face is showing: it is hidden in this costume` (a try, or the still) | the next try is made by itself; if every try shows it, make the `"hidden"` words plainer, or look at her masters (a master that shows the face carries it into every still) |
+| `X: her face is showing: it is hidden in this costume` (a try, or the still) | the next try is made by itself. If every try shows it: the picture model draws a face on anyone who faces the camera, whatever the words say (HALL_GHOST, 18 Nov 2026: 8 tries of 8, with the hidden words and with the head bowed). Stage her from behind (`"facing": "away"`): accepted on the first try. A master that shows the face carries it into every still: look at her masters too |
 | `X: no side master, the front master was used` (a flag) | build the side (`bible bodies X --view side`, or `"seed_view": "side"` when the seed is side-on), accept, lock, stage again |
 | `X: no readable face in this costume: who it is, is checked by eye` (a flag) | look at the still: nothing measured who it is |
 
@@ -605,3 +605,19 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
   lowest part is not in the picture. Its eye height in the layout record (`eye_m`) is `tall_m` less 0.064 of the
   character's height, which for an animal means nothing (no check reads it for someone with no readable face).
 - Nobody and nothing measures who an animal or a hidden face is. The clothes check only says the colours are its own.
+- A hidden face cannot be drawn from the front. Facing the camera, the picture model draws a face whatever the prompt
+  says; the checks refuse every such try, master and still (18 Nov 2026: GHOST, hair over the face: all three front
+  bodies and 8 staged tries of 8). Such a character is staged from behind, or far and small. Its key master (head and
+  shoulders) did come out hidden.
+- Someone walking toward a locked camera makes the video model pull the camera back (STREET S02 x0.84, S03 x0.86,
+  18 Nov 2026). Down to x0.84 the take is held and flagged (the people are enlarged by that much and are soft);
+  further it is refused. Let the walker cross the frame or walk away, or shorten the take.
+- On a path or a road that runs away from the camera the video model often travels or rises along it: of four forest
+  takes two were refused (near things growing 6.6 percent a second; the ground sliding 3.4 and 5.3 percent of the
+  height a second) and one held clean. Render another seed; do not loosen the rule.
+- The picture model lights a person from the front whatever the place. In dusk and backlit places the figure is
+  brought down to the plate's level by the brightness rule, but its light still comes from the wrong side: say the
+  light in `light`, lower `"exposure"` by hand where it shows, or stage the person where frontal light is believable.
+- Models: Krea-2 is listed by the model server but its weights are not on this machine (`NoWeightFiles`).
+  MiniMax-H3 needs about 74 GB free and this machine idles at 65 to 67: it starts only with other apps closed, waits
+  at most three minutes and then says so. Its path is wired and tested on stand-in data, never on a real take.
