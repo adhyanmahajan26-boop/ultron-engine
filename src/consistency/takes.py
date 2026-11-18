@@ -41,10 +41,11 @@ def render(scene, shot, seed, out, log=print):
 
 def turn_spec(shot):
     """The "turn" switch of a shot (also spelled "facefix_before_qc"): true, a list of characters, or
-    {"chars": [...], "model": "hyperswap", "detail": 0.8}. -> dict or None"""
+    {"chars": [...], "model": "hyperswap", "detail": 0.8}. The model is "auto" unless the shot names one: each
+    character gets the candidate swap the independent scorer rates highest on this take (facefix._choose). -> dict or None"""
     v = shot.get("turn", shot.get("facefix_before_qc"))
     if not v: return None
-    d = {"model": "hyperswap", "detail": 0.8, "chars": None}
+    d = {"model": "auto", "detail": 0.8, "chars": None}
     if isinstance(v, dict): d.update(v)
     elif isinstance(v, (list, tuple)): d["chars"] = list(v)
     return d
@@ -159,13 +160,15 @@ def face_first(scene, shot, out, ts, log=print):
         log(f"[take] {shot['id']}: the master face is put on again: {why}")
         back = out.with_suffix(".unfixed.mp4"); shutil.copyfile(raw, back); back.replace(out)      # the take back to the raw render (copied: the raw stays as it is)
     tmp = out.with_suffix(".ffx.mp4")
-    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot, hold.view_of(out)))
+    rep = ff.fix_clip(out, tmp, scene.bible.gallery(), chars, ts["model"], float(ts["detail"]), log=lambda *_: None, place=_place(scene, shot, hold.view_of(out)), bible=scene.bible)
     if not raw.exists(): out.replace(raw)      # the first time the take itself becomes the raw; a raw that exists is never written over
     tmp.replace(out)
     rec = {"raw": f"_raw/{raw.name}", "raw_sha": sha(raw), "model": ts["model"], "detail": ts["detail"], "chars": chars, "frames": rep["frames"], "faces_fixed": rep["faces_fixed"],
            "by_char": rep.get("by_char"), "left_unfixed": rep.get("left_unfixed"), "matched_by": rep.get("matched_by")}
+    if rep.get("lock"): rec["lock"] = rep["lock"]      # "model" stays the one the shot asks for ("auto"); what was chosen for each person is here
     rp.write_text(json.dumps(rec, ensure_ascii=False, indent=1))      # last: a crash before it leaves a raw with no record, and the next run swaps again
-    log(f"[take] {shot['id']}: master face put on before the checks ({rep['faces_fixed']} faces over {rep['frames']} frames, {ts['model']}, detail {ts['detail']}); raw render kept as clips/_raw/{raw.name}")
+    how_ = ", ".join(f"{c} {v['model']}/{v['source']}" for c, v in (rep.get("lock") or {}).items()) or ts["model"]
+    log(f"[take] {shot['id']}: master face put on before the checks ({rep['faces_fixed']} faces over {rep['frames']} frames, {how_}, detail {ts['detail']}); raw render kept as clips/_raw/{raw.name}")
     return rec
 
 
@@ -353,7 +356,7 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
         take = scene.D / "clips" / best["clip"]; link.symlink_to(best["clip"])
         rec = {"id": sid, "status": "accepted", "take": best["clip"], "sha": sha(take), "qc": best, "takes": slim, "rejected": sorted(rejected)}
         unflag(scene, sid)
-        if best.get("face_first"): rec["face_first"] = {k: best["face_first"].get(k) for k in ("raw", "raw_sha", "model", "detail", "chars", "second_scorer")}
+        if best.get("face_first"): rec["face_first"] = {k: best["face_first"].get(k) for k in ("raw", "raw_sha", "model", "lock", "detail", "chars", "second_scorer")}
         log(f"[take] {sid}: ACCEPTED {best['clip']} (flags for review: {best['flags']})" + (" [master face put on before the checks]" if best.get("face_first") else ""))
         steps = finish_mod.steps_for(scene, qshot)
         if best.get("face_first"): steps = [x for x in steps if x != "facefix"]      # the face is already the master's: no second swap on top

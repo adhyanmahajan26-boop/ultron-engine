@@ -318,11 +318,13 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             if f is not None and cid in g.mean:
                 # Detail carried over from the drawn face brings the drawn face's features back with it (measured on this
                 # scene: 0.68 without, 0.40 with 0.8). The swap is 256 px, so a face under about 200 px needs none.
-                detail = 0.0 if (f["box"][2] - f["box"][0]) <= 200 else 0.35; src = {cid: ff.source_vec(g, cid, "hyperswap")}
-                after = ff.fix_frame(after.copy(), {cid: f}, src, "hyperswap", detail, 40.0); swapped = True; f2 = _face_of(ff.detect_kps(after), got["box"], want_ipd)
-                if f2 is not None and g.sim(f2["emb"], cid) < scene.T["still_id"]:      # once more on its own result: a little closer each time
-                    again = ff.fix_frame(after.copy(), {cid: f2}, src, "hyperswap", detail, 40.0); f3 = _face_of(ff.detect_kps(again), got["box"], want_ipd)
-                    if f3 is not None and g.sim(f3["emb"], cid) > g.sim(f2["emb"], cid): after, f2 = again, f3
+                # Which swap: every candidate (hyperswap from the gallery mean and from the front master view, inswapper
+                # from both when the face is under 110 px wide in the finished still) is tried, and the one the
+                # independent scorer rates highest is kept (facefix.lock_face; 18 Nov 2026, the child ISHAAN in A02: 0.45
+                # from the gallery mean, 0.87 with inswapper). face_px is the face's width in the still, not in the cut.
+                detail = 0.0 if (f["box"][2] - f["box"][0]) <= 200 else 0.35
+                after, lk = ff.lock_face(after, f, cid, g, b, (f["box"][2] - f["box"][0]) / ky, detail, 40.0); swapped = lk["model"] is not None; rec["face_lock"] = lk
+                f2 = _face_of(ff.detect_kps(after), got["box"], want_ipd)
                 if f2 is not None:
                     k_ = f2["kps"]; ipd_ = float(np.linalg.norm(k_[1] - k_[0])) + 1e-6; rec["identity"] = round(float(g.sim(f2["emb"], cid)), 3); rec["face_px_in_crop"] = round(float(f2["box"][2] - f2["box"][0]))
                     rec["yaw"] = round(float((k_[2][0] - (k_[0][0] + k_[1][0]) / 2) / ipd_), 2); rec["face_readable"] = bool(abs(rec["yaw"]) <= scene.T["yaw_max"])

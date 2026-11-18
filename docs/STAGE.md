@@ -125,6 +125,15 @@ Preview before spending an edit, then build:
    face (that brought the drawn face back: 0.68 without, 0.40 with). Identity is measured there too
    (`people[].identity` in the still's record), which is the only place a face in a wide shot can be measured at all.
    On a face turned to us, under 0.50 fails the still and under 0.58 is flagged.
+   Which swap (18 Nov 2026): every candidate is tried on the cut and the one the independent scorer (glintr100) rates
+   highest is kept: hyperswap from the gallery mean (the old swap, which keeps a tie), hyperswap from the front master
+   view, and, only when the face is under 110 px wide in the finished still, inswapper from both. inswapper is a
+   128 px model and soft on a large face, hence the limit. No one recipe wins: on V1_ARRIVAL A02 the child ISHAAN (99
+   px in the cut) read 0.45 / 0.54 (gallery / glintr100) with hyperswap from the mean, which fails, 0.73 / 0.72 from
+   his front view and 0.87 / 0.84 with inswapper; NAINA (91 px) 0.70 / 0.69, 0.67 / 0.65, 0.77 / 0.80; KABIR (A01, 84
+   px) 0.80 / 0.81, 0.78 / 0.79, 0.86 / 0.88. The still's record keeps what was tried and kept as `people[].face_lock`.
+   An inswapper face is sharpened and its colour moved most of the way to the drawn face's; a face over 110 px that
+   no hyperswap candidate holds at 0.50 is tried with inswapper as well (identity first; see FINISH.md).
 7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
    far brighter than its surroundings is brought down.
 8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
