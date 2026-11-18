@@ -136,10 +136,18 @@ Preview before spending an edit, then build:
    An inswapper face is sharpened and its colour moved most of the way to the drawn face's; a face over 110 px that
    no hyperswap candidate holds at 0.50 is tried with inswapper as well (identity first; see FINISH.md).
 7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
-   far brighter than its surroundings is brought down.
+   far brighter than its surroundings is brought down. The slow brightness correction is read from the room round the
+   figure and carried smoothly into it; it used to switch to "no correction" where no room was within reach, which put
+   a pale patch with a hard edge in the middle of large figures (an oval on NAINA's kurta in V2_NIGHT1 B03_DOORWAY).
 8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
    read from the room's pixels only, never from the figure's own: blurred over both, dark hair against a pale wall
    drew a dark glow round the silhouette (A02_MOTHER_SON, 18 Nov 2026).
+   The shadow is kept only where the person touches the room: in full up to 0.25 m above the feet (or above the seat
+   of someone sitting), fading out by 0.60 m, measured in metres through the calibration. Higher up the plate stays as
+   photographed: there the map only kept what the edit repainted beside the person (a white line along KABIR's sleeve
+   and greyer glass beside him in A01_FAMILY; with no map the edge was clean). `"shadow"` on a person: `true` (the
+   default, this contact shadow), `false` (none), `"all"` (the drawn darkening at every height, for someone against a
+   wall under a hard light).
 
 The still gets a layout record `stills/<NAME>.scale.json` in the same form as a blockout's projection file, so every
 size check that exists reads it: `scale.bodies` on the still, and on every take that starts from it.

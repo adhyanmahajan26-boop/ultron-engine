@@ -35,6 +35,9 @@ ROOM_KEPT = 0.35        # the room's light-and-dark pattern in the edit against 
 MIN_SIDE = 220          # px of a 1024-wide plate: the smallest cut handed to the edit (a 160 px cut blown up six times was re-imagined every time; 300 px was kept as it is)
 GATE = (0.92, 1.09)      # a drawn figure against the size the calibration demands: inside this it is accepted
 LIMIT = (0.86, 1.16)     # the best of all tries outside this: the person failed, the still fails
+CONTACT_FULL_M = 0.25   # the drawn shadow is kept in full up to this height above where the person touches the room (feet, or a seat): a contact shadow
+CONTACT_ZERO_M = 0.60   # and none from this height up: higher, the "darkening" is the edit repainting the room beside the person (A01_FAMILY: frame, mullion, glass beside KABIR)
+SHADOWS = (True, False, "all")      # person["shadow"]: the contact band (default), none, or the map at every height (someone against a wall under a hard light)
 POSTURE = {      # how high the top of the figure is above its base, as (base raise, own height) in terms of seat and the person's height h
     "standing": lambda h, seat: (0.0, h), "sitting": lambda h, seat: (0.0, seat + 0.52 * h), "sitting_floor": lambda h, seat: (0.0, 0.55 * h),
     "kneeling": lambda h, seat: (0.0, 0.74 * h),
@@ -137,12 +140,30 @@ def measure(before, after, t_in_crop, taken=None):
 def tone_back(before, after, figure):
     """The edit model shifts the exposure and colour of the whole crop. Bring it back to the plate's: one gain per
     channel read where the figure is NOT (white balance and exposure), then the slow left-over difference in
-    brightness only, kept small. Per-channel local ratios in dark rooms tinted people purple (first night test)."""
+    brightness only, kept small (slow_ratio). Per-channel local ratios in dark rooms tinted people purple (first night
+    test)."""
     bg = (cv2.dilate(figure, np.ones((41, 41), np.uint8)) == 0).astype(np.float32); g = _gain(before, after, bg)
-    out = np.clip(after.astype(np.float32) * g, 0, 255); s = max(15.0, 0.06 * max(before.shape[:2])); wb = cv2.GaussianBlur(bg, (0, 0), s) + 1e-3
-    la = cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32) * bg, (0, 0), s) / wb; lb = cv2.GaussianBlur(cv2.cvtColor(out.astype(np.uint8), cv2.COLOR_BGR2GRAY).astype(np.float32) * bg, (0, 0), s) / wb
-    r = np.clip((la + 8.0) / (lb + 8.0), 0.75, 1.33); r = np.where(cv2.GaussianBlur(bg, (0, 0), s) > 0.02, r, 1.0)[..., None]
-    return np.clip(out * r, 0, 255).astype(np.uint8)
+    out = np.clip(after.astype(np.float32) * g, 0, 255)
+    return np.clip(out * slow_ratio(before, out.astype(np.uint8), bg)[..., None], 0, 255).astype(np.uint8)
+
+
+def slow_ratio(before, out, bg):
+    """The slow brightness correction, one factor per pixel (0.75 to 1.33): the plate's luminance over the gained
+    edit's, both blurred over the room only (bg: 1 where the figure is not). Read at scale s where enough room is
+    within reach, else at 4 s, else one number for the whole cut, blended smoothly by how much room each scale sees.
+    It switched to exactly 1.0 where no room was within s, and deep inside a large figure that left a pale patch with
+    a hard edge in the middle of the clothes: an oval on NAINA's kurta in V2_NIGHT1 B03_DOORWAY, a patch on the boy's
+    back in B04_TURN (largest step between neighbouring pixels inside the figure 0.25 and 0.265; 7.6 and 12.4 percent
+    of the figure in the 1.0 island; 18 Nov 2026)."""
+    s = max(15.0, 0.06 * max(before.shape[:2])); Lb = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32); La = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+    def at(sig):      # the ratio read from the room within reach at this scale, and how much room that is
+        w = cv2.GaussianBlur(bg, (0, 0), sig)
+        return np.clip((cv2.GaussianBlur(Lb * bg, (0, 0), sig) / (w + 1e-3) + 8.0) / (cv2.GaussianBlur(La * bg, (0, 0), sig) / (w + 1e-3) + 8.0), 0.75, 1.33), w
+    r1, w1 = at(s); r2, w2 = at(4 * s); k = bg > 0
+    rg = float(np.clip((np.median(Lb[k]) + 8.0) / (np.median(La[k]) + 8.0), 0.75, 1.33)) if k.sum() >= 500 else 1.0      # the whole cut's
+    t1 = np.clip(w1 / 0.2, 0, 1); t2 = np.clip(w2 / 0.2, 0, 1)
+    return t1 * r1 + (1 - t1) * (t2 * r2 + (1 - t2) * rg)
 
 
 def shadow_of(before, toned, figure):
@@ -151,7 +172,9 @@ def shadow_of(before, toned, figure):
     Both pictures are blurred over the ROOM's pixels only (outside the figure grown by 3 px; a normalised blur), so the
     figure's own darkness is never spread outward: blurred over everything, dark hair against a pale wall pulled the
     ratio down in a 5 px band round the silhouette and drew a dark glow round NAINA's head in A02_MOTHER_SON (the ring
-    1 to 4 px outside her upper body -16 grey levels against the room, on a wall with no shadow; 18 Nov 2026)."""
+    1 to 4 px outside her upper body -16 grey levels against the room, on a wall with no shadow; 18 Nov 2026).
+    The map covers every height; draw_person keeps it only near where the person touches the room (contact_band)
+    unless the person says "shadow": "all"."""
     w = (cv2.dilate(figure, np.ones((7, 7), np.uint8)) == 0).astype(np.float32); wb = cv2.GaussianBlur(w, (0, 0), 5)
     room_blur = lambda im: cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32) * w, (0, 0), 5) / np.maximum(wb, 1e-3)
     lb = room_blur(before) + 6.0; la = room_blur(toned) + 6.0
@@ -159,6 +182,23 @@ def shadow_of(before, toned, figure):
     ys, xs = np.nonzero(figure); reach = max(12, int(0.22 * (ys.max() - ys.min() + 1))) | 1
     near = cv2.GaussianBlur(cv2.dilate(figure, np.ones((reach, reach), np.uint8)).astype(np.float32), (0, 0), reach / 3.0)
     return cv2.GaussianBlur(1.0 - (1.0 - r) * near, (0, 0), 2)
+
+
+def shadow_mode(person):
+    """person["shadow"], checked: True (the default: kept where the person touches the room), False (none), "all"."""
+    v = person.get("shadow", True)
+    if not (v is True or v is False or v == "all"): raise ValueError(f"{person.get('char', 'someone')}: \"shadow\" is {v!r}; it is true (where the person touches the room, the default), false (none) or \"all\" (at every height)")
+    return v
+
+
+def contact_band(rows, feet_row, px_per_m, lift=0.0):
+    """How much of the drawn shadow is kept on each row of the cut: 1 up to CONTACT_FULL_M above the contact row
+    (feet_row, minus `lift` metres for a seat), falling to 0 at CONTACT_ZERO_M, none above. Metres through the
+    calibration, so a child and an adult get the same band. Above it the plate stays as photographed: there the map
+    only kept what the edit repainted beside the person (A01_FAMILY, 18 Nov 2026: a white line along KABIR's sleeve
+    and greyer glass beside him; without the map the edge was clean). -> float32 (rows, 1)"""
+    y = np.arange(rows, dtype=np.float32)[:, None]; full = feet_row - (lift + CONTACT_FULL_M) * px_per_m; zero = feet_row - (lift + CONTACT_ZERO_M) * px_per_m
+    return np.clip((y - zero) / max(1e-6, full - zero), 0.0, 1.0).astype(np.float32)
 
 
 def _face_of(dets, fig_box, want_ipd):
@@ -343,10 +383,13 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 toned = np.clip(toned.astype(np.float32) * ex, 0, 255).astype(np.uint8); rec["exposure"] = round(ex, 2)      # only the figure is laid onto the plate, so only the figure is changed by this
     except Exception as e: rec["exposure_note"] = f"{type(e).__name__}: {e}"
     alpha = np.maximum(got["soft"], cv2.GaussianBlur(cv2.erode(fig, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2)); alpha = np.clip(cv2.GaussianBlur(alpha, (0, 0), 1.2), 0, 1)
-    sh = shadow_of(before, toned, fig) if person.get("shadow", True) else np.ones(fig.shape, np.float32)
+    mode = shadow_mode(person); sh = shadow_of(before, toned, fig) if mode is not False else np.ones(fig.shape, np.float32)
+    if mode is True:      # the shadow is kept where the person touches the room: the floor under the feet (and the seat of a sitter)
+        fys = np.nonzero(fig)[0]; feet_row = (t["bottom"] - Y0) * ky if (clipped["bottom"] and t["bottom"] > H) else float(fys.max())      # feet below the plate: the band may lie below the cut, and then there is no shadow at all
+        sh = 1.0 - (1.0 - sh) * contact_band(sh.shape[0], feet_row, cal.ppm(person["at"][1]) * H * ky, float(person.get("seat_m", 0.45)) if t["posture"] == "sitting" else 0.0)
     edge = np.zeros(fig.shape, np.float32); m_ = max(8, int(0.07 * min(fig.shape))); edge[m_:-m_, m_:-m_] = 1.0; edge = cv2.GaussianBlur(edge, (0, 0), m_ / 2.0); sh = 1.0 - (1.0 - sh) * edge      # no shadow reaches the edge of the cut
     small = cv2.resize(toned, (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32); al = cv2.resize(alpha, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]; sh = cv2.resize(sh, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]
-    free = (1.0 - cv2.resize(cv2.dilate(tk, np.ones((5, 5), np.uint8)).astype(np.float32), (cw, ch)))[..., None]      # nobody's shadow is painted over a person who is already there
+    free = (1.0 - cv2.resize(np.clip(cv2.GaussianBlur(cv2.dilate(tk, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 8) * 2.0, 0, 1), (cw, ch)))[..., None]      # nobody's shadow is painted over a person who is already there, fading out softly: the hard hole left a pale band 1 px outside them and a dip at 2 px (KABIR's right shoulder in A01: 141 then 126)
     out = base.astype(np.float32); reg = out[Y0:Y1, X0:X1]; reg = reg * (1 - free * (1 - sh)); out[Y0:Y1, X0:X1] = reg * (1 - al) + small * al
     mask = np.zeros((H, W), np.uint8); mask[Y0:Y1, X0:X1] = (cv2.resize(fig, (cw, ch), interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
     ys, xs = np.nonzero(fig); top_rows = ys <= ys.min() + 0.13 * (ys.max() - ys.min() + 1); rec["head_x"] = round(float(X0 + xs[top_rows].mean() / kx), 1)
@@ -445,6 +488,7 @@ def build(scene, name, spec, out, log=print, dry=False):
     """A staged still. -> report {"ok", "problems", "people": [records], "chars", "calib", "plate", "guide"}"""
     for p_ in spec.get("people", []):
         if p_.get("posture", "standing") in IN_BED: raise ValueError(NOT_IN_BED.format(who=p_.get("char", "someone"), posture=p_["posture"]))
+        shadow_mode(p_)
         if p_.get("posture", "standing") not in POSTURE: raise ValueError(f"still {name}: {p_.get('char')} has posture \"{p_['posture']}\"; the postures are standing, sitting, sitting_floor, kneeling")
     from .stills import resolve
     from . import scale
