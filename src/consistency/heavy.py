@@ -27,10 +27,11 @@ STUDIO_LOCK = pathlib.Path(os.environ.get("CONTENT_STUDIO_OUT", pathlib.Path.hom
 PAT = "mflux-generate|ltx-2-mlx (generate|a2v)|scripts/lipsync.py|scripts/inference.py|hyperframes render|mlx_lm|llama"
 
 
-def unload_mlx(log=print):
+def unload_mlx(log=print, keep=()):
+    """Unload every loaded mlx-serve model except the ids in keep (an H3 take keeps H3 resident between takes)."""
     try:
         for m in httpx.get(f"{cfg.MLX_API}/v1/models", timeout=5).json()["data"]:
-            if m.get("state") not in (None, "unloaded"):
+            if m.get("state") not in (None, "unloaded") and m["id"] not in keep:
                 httpx.post(f"{cfg.MLX_API}/v1/unload-model", json={"model": m["id"]}, timeout=120)
     except Exception as e:  # the server being down is fine for an LTX job
         log(f"[heavy] unload: {e}")

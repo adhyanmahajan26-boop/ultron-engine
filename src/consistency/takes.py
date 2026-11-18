@@ -1,4 +1,4 @@
-"""Render takes for a scene with LTX and keep ONLY a take that passes QC. Hard fail, no fallback.
+"""Render takes for a scene with LTX (or MiniMax-H3: "video_model" / bible.json "models") and keep ONLY a take that passes QC. Hard fail, no fallback.
 
 usage: python -m consistency.takes <project> <SCENE> [SHOT ...] [--takes N] [--redo]
 Per shot: render seed -> QC against the masters -> stop at the first clean pass.
@@ -7,9 +7,10 @@ Per shot: render seed -> QC against the masters -> stop at the first clean pass.
 The old runner picked the best FAILED take when all takes failed. This one never does.
 """
 import json, pathlib, shutil, subprocess, sys, time
+import httpx
 from . import cfg
 from .bible import BibleError, sha
-from .heavy import heavy
+from .heavy import heavy, unload_mlx
 from .scene import Scene
 from .shotqc import qc_take
 from . import stills as stills_mod
@@ -18,10 +19,25 @@ from . import finish as finish_mod
 
 
 SOFT = ("checked by eye", "clothing colours change", "possible extra hand in 1/")      # properties of the shot (or a one-frame blip), not worth another take
+LTX_ONLY = {"control": "a layout control clip (ltx-2-mlx ic-lora)", "keyframes": "middle keyframes (--image at a frame)"}      # what only the LTX command line takes
+H3_SIZE = (cfg.W, cfg.H)      # the canvas H3 is asked for: the stills' own size (both multiples of 32, which mlx-serve requires), so the first frame is not resampled twice; content-studio asks 896x512
+
+
+def video_model(scene, shot):
+    """The video model a shot is rendered with: its own "video_model", else the film's (bible.json "models"), else ltx.
+    A shot on h3 that needs something only the LTX command line has is refused here, before anything is spent.
+    -> short name; ValueError for an unknown name (with the known ones) or an LTX-only feature on h3"""
+    vm = cfg.model_name("video", shot.get("video_model") or scene.bible.models["video"])
+    bad = [f'{what} ("{k}")' for k, what in LTX_ONLY.items() if shot.get(k)] if vm == "h3" else []
+    if bad:
+        raise ValueError(f"shot {shot.get('id')}: the video model h3 cannot take {' or '.join(bad)}: only LTX has it. Put \"video_model\": \"ltx\" on this shot, or take it off")
+    return vm
 
 
 def render(scene, shot, seed, out, log=print):
-    common = ["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(cfg.H), "--width", str(cfg.W), "--frames", str(shot["frames"]),
+    if video_model(scene, shot) == "h3":
+        return render_h3(scene, shot, seed, out, log)
+    common =["--model", str(cfg.LTX_PACK), "--prompt", shot["prompt"], "--height", str(cfg.H), "--width", str(cfg.W), "--frames", str(shot["frames"]),
               "--frame-rate", str(cfg.FPS), "--seed", str(seed), "-o", str(out)]
     if shot.get("control"):      # the take follows a grey layout clip (camera, framing, movement); the still sets who and how it looks
         ctrl = layout.prepare(scene, shot, log)
@@ -37,6 +53,117 @@ def render(scene, shot, seed, out, log=print):
     with heavy("ltx", log):
         rc = subprocess.run(cmd, cwd=cfg.LTX_RUNNER, stdout=open(scene.D / "logs" / f"ltx_{out.stem}.log", "w"), stderr=subprocess.STDOUT).returncode
     return rc == 0 and out.exists(), time.time() - t
+
+
+H3_FPS = 24      # mlx-serve's MiniMax-H3 answers at 24 fps (its complete event carries "fps"; content-studio falls back to 24)
+
+
+def h3_request(scene, shot, seed):
+    """The body for mlx-serve's /v1/video/generations, in the order content-studio's generate_video builds it for engine
+    h3 (model, prompt, width, height, num_frames, turbo, seed, first_frame_image, then stream), plus last_frame_image
+    (the shot's end_still), which mlx-serve's own help names for H3 ("first_frame_image / last_frame_image").
+    Images go as base64 of the PNG file, as content-studio's _b64_file sends them. -> dict"""
+    import base64
+    w, h = H3_SIZE
+    body = {"model": cfg.model_id("video", "h3"), "prompt": shot["prompt"], "width": w, "height": h,
+            "num_frames": int(round(shot["frames"] / cfg.FPS * H3_FPS)), "turbo": True, "seed": int(seed)}
+    body["first_frame_image"] = base64.b64encode(scene.still_path(shot["still"]).read_bytes()).decode()
+    if shot.get("end_still"):
+        body["last_frame_image"] = base64.b64encode(scene.still_path(shot["end_still"]).read_bytes()).decode()
+    body["stream"] = True
+    return body
+
+
+def _h3_complete(body, logf):
+    """POST with stream:true and return the final `complete` event (content-studio's _post_sse, without asyncio)."""
+    with httpx.stream("POST", f"{cfg.MLX_API}/v1/video/generations", json=body, timeout=httpx.Timeout(3600, connect=10)) as r:
+        if r.status_code >= 400:
+            raise RuntimeError(f"mlx-serve /v1/video/generations HTTP {r.status_code}: {r.read()[:500]!r}")
+        for line in r.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            try:
+                ev = json.loads(line[5:].strip())
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") == "progress":
+                logf.write(json.dumps({k: v for k, v in ev.items() if k not in ("type", "preview")}) + "\n"); logf.flush()
+            elif ev.get("type") == "error":
+                raise RuntimeError(ev.get("message") or ev.get("error") or json.dumps(ev)[:500])
+            elif ev.get("type") == "complete":
+                return ev
+    raise RuntimeError("stream ended without a complete event")
+
+
+def _h3_save(ev, raw):
+    """The complete event (raw rgb8 frames + s16le PCM, both base64) encoded as an H.264/AAC MP4, as content-studio's
+    _save_video does. -> what came back (size, fps, frames, sound)"""
+    import base64, tempfile
+    if ev.get("format") != "rgb8" or not isinstance(ev.get("data"), str):
+        raise RuntimeError(f"unrecognised video response: { {k: v for k, v in ev.items() if not isinstance(v, str) or len(v) < 100} }")
+    w, h, fps = ev["width"], ev["height"], ev.get("fps", H3_FPS); got = {"width": w, "height": h, "fps": fps, "frames": ev.get("frames"), "sound": False}
+    with tempfile.TemporaryDirectory(dir=raw.parent) as td:
+        fr = pathlib.Path(td) / "frames.rgb"; fr.write_bytes(base64.b64decode(ev["data"]))
+        cmd = [cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", str(fr)]
+        if isinstance(ev.get("audio_data"), str) and ev["audio_data"]:
+            pcm = pathlib.Path(td) / "audio.pcm"; pcm.write_bytes(base64.b64decode(ev["audio_data"]))
+            cmd += ["-f", "s16le", "-ar", str(ev.get("audio_sample_rate", 32000)), "-ac", str(ev.get("audio_channels", 2)), "-i", str(pcm), "-c:a", "aac", "-b:a", "192k", "-shortest"]
+            got.update(sound=True, sample_rate=ev.get("audio_sample_rate", 32000), channels=ev.get("audio_channels", 2))
+        cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags", "+faststart", str(raw)]
+        subprocess.run(cmd, check=True)
+    return got
+
+
+def normalise(src, dst, frames, log=print):
+    """Any clip made into what an LTX take is, so hold, face-first, the checks and finish read the same kind of file:
+    H.264 yuv420p at cfg.W x cfg.H (scaled to cover, centre-cropped), cfg.FPS, exactly `frames` frames (a longer clip is
+    trimmed, a shorter one holds its last frame), and its sound as AAC 48 kHz stereo cut or padded with silence to the
+    same length. (An LTX take, measured 18 Nov 2026 on Flat 1104 A03: h264 High yuv420p 1024x576 24 fps 97 frames,
+    AAC LC 48 kHz stereo; the later steps read the sound through ffmpeg at 48 kHz / 16 kHz and copy it with "1:a?".)
+    A clip without sound gets none (the presence and sound checks then say the take has no sound). -> probe of dst"""
+    secs = frames / cfg.FPS
+    has_a = bool(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout.strip())
+    vf = (f"fps={cfg.FPS},scale={cfg.W}:{cfg.H}:force_original_aspect_ratio=increase:flags=lanczos,crop={cfg.W}:{cfg.H},setsar=1,"
+          f"tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},setpts=PTS-STARTPTS")
+    cmd = [cfg.FF, "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-vf", vf, "-frames:v", str(frames), "-r", str(cfg.FPS),
+           "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-crf", "16"]
+    cmd += (["-map", "0:a:0", "-af", f"aresample=48000,apad=whole_dur={secs:.6f},atrim=end={secs:.6f},asetpts=PTS-STARTPTS", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "192k"]
+            if has_a else ["-an"])
+    subprocess.run(cmd + ["-movflags", "+faststart", str(dst)], check=True)
+    pr = json.loads(subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_type,width,height,r_frame_rate,nb_read_frames,sample_rate,channels",
+                                    "-of", "json", str(dst)], capture_output=True, text=True).stdout or "{}")
+    v = next((s for s in pr.get("streams", []) if s.get("codec_type") == "video"), {}); a = next((s for s in pr.get("streams", []) if s.get("codec_type") == "audio"), None)
+    return {"size": f"{v.get('width')}x{v.get('height')}", "fps": v.get("r_frame_rate"), "frames": int(v.get("nb_read_frames") or 0),
+            "sound": {"sample_rate": a.get("sample_rate"), "channels": a.get("channels")} if a else None}
+
+
+def render_h3(scene, shot, seed, out, log=print):
+    """One take with MiniMax-H3 inside mlx-serve: first frame = the shot's start still, last frame = its end_still when
+    it has one, the prompt as it is, the length from shot["frames"]. What H3 returns is kept as clips/_raw/<take>.h3.mp4
+    (with <take>.h3.json: what was asked and what came back) and normalised to an LTX-shaped take (normalise).
+    The lock is heavy("mlx"), the kind for a model inside mlx-serve; other loaded studio models are unloaded first,
+    because the "mlx" memory guard (28 GB) is sized for picture edits and H3 is 70 GB on disk. -> (ok, seconds)"""
+    t = time.time(); body = h3_request(scene, shot, seed); rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True)
+    raw = rawd / (out.stem + ".h3.mp4"); rec_p = rawd / (out.stem + ".h3.json")
+    asked = {k: (f"<{len(v)} base64 chars>" if k.endswith("_image") else v) for k, v in body.items()}
+    with open(scene.D / "logs" / f"h3_{out.stem}.log", "w") as lf:
+        lf.write(json.dumps({"asked": asked}) + "\n"); lf.flush()
+        try:
+            with heavy("mlx", log):
+                unload_mlx(log, keep=(body["model"],))
+                ev = _h3_complete(body, lf)
+            got = _h3_save(ev, raw)
+            norm = normalise(raw, out, shot["frames"], log)
+        except Exception as e:
+            lf.write(f"FAILED: {type(e).__name__}: {e}\n"); log(f"[take] {shot['id']}: h3 render failed: {type(e).__name__}: {e}")
+            return False, time.time() - t
+        rec = {"asked": asked, "got": got, "normalised": norm, "seconds": round(time.time() - t)}
+        if got.get("frames") and got["frames"] != shot["frames"]:
+            rec["note"] = (f"H3 returned {got['frames']} frames for {shot['frames']} asked: " + ("trimmed" if got["frames"] > shot["frames"] else "the last frame held")
+                           + (" (the end_still is H3's LAST frame, so a trimmed take does not end on it)" if shot.get("end_still") and got["frames"] > shot["frames"] else ""))
+            log(f"[take] {shot['id']}: {rec['note']}")
+        rec_p.write_text(json.dumps(rec, indent=1)); lf.write(json.dumps(rec) + "\n")
+    return out.exists() and norm["frames"] == shot["frames"], time.time() - t
 
 
 def turn_spec(shot):
@@ -258,15 +385,18 @@ def unflag(scene, shot_id):
 
 
 def take_tag(scene, shot):
-    """Six characters that name one exact prompt + length + start/end frame. Change any of them and old takes are not reused."""
+    """Six characters that name one exact prompt + length + start/end frame (+ the video model when it is not ltx).
+    Change any of them and old takes are not reused."""
     import hashlib
+    vm = video_model(scene, shot)      # 18 Nov 2026: an LTX take of a shot is never taken for its H3 take; with ltx the signature is what it always was
     sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)]
-                   + ([layout.signature(scene, shot)] if shot.get("control") else []))
+                   + ([layout.signature(scene, shot)] if shot.get("control") else []) + ([f"video={vm}"] if vm != cfg.DEFAULT_MODELS["video"] else []))
     return hashlib.sha1(sig.encode()).hexdigest()[:6]
 
 
 def run_shot(scene, shot, max_takes=None, redo=False, log=print):
     sid = shot["id"]; rec_p = scene.D / "qc" / f"{sid}.json"
+    video_model(scene, shot)      # an unknown model, or h3 with something only LTX has, stops here before a still or a layout is made
     if not redo and scene.accepted(sid)[0] is not None:
         rec = json.loads(rec_p.read_text()); parts = pathlib.Path(rec["take"]).stem.split("_")
         stale = len(parts) >= 3 and all(scene.still_ok(shot[k])[0] for k in ("still", "end_still") if shot.get(k)) and parts[-1] != take_tag(scene, shot)

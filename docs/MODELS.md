@@ -18,3 +18,36 @@ Run `python3 ultron.py models` for the live table. Sizes are from our disks; `se
 | model3d_hunyuan | Hunyuan3D 2.1 | `ddalcu/Hunyuan3D-2.1-MLX-Serve-8bit` | optional |
 
 Models we tried and dropped (so you do not repeat it): LongCat (quality and speed), Wan 2.2 and InfiniteTalk (replaced by LTX), a 4-bit H3 (lower quality), LatentSync 1.6 (we kept 1.5). LTX audio-to-video mode hallucinated props in 4 of 5 tests, so we use native speech plus voice conversion.
+
+## Choosing models
+
+What the film engine (`src/consistency`) may use is one table, `MODELS` in `src/consistency/cfg.py`, by short name:
+
+| kind | name | model | for |
+|---|---|---|---|
+| edit | `mage` (default) | `ddalcu/Mage-Flow-Edit-Turbo-MLX-Serve-8bit` | every picture edit of a film: masters, set views, scene stills, staged people, replated rooms |
+| t2i | `qwen` (default) | `ddalcu/Qwen-Image-2.1-MLX-Serve-8bit` | text to image: a location plate or a character's seed portrait, when there is nothing to edit yet |
+| t2i | `krea` | `ddalcu/Krea-2-Turbo-MLX-Serve-mixed-4-8` | text to image (faster). Not an edit model: whether it takes reference pictures is not known yet |
+| video | `ltx` (default) | the `ltx-2-mlx` command line (`cfg.LTX_RUNNER`) | takes, with layout control clips (`control`), middle `keyframes`, end frames |
+| video | `h3` | `ddalcu/MiniMax-H3-FL2VA-MLX-Serve-8bit` in mlx-serve | takes from a first frame (the start still) and an optional last frame (`end_still`), with sound; no control clips, no keyframes |
+
+A film chooses in `bible/bible.json` (every key may be left out; nothing chosen = the defaults, and then every request, command line and take name is what it was before the table existed):
+
+```json
+"models": {"edit": "mage", "t2i": "qwen", "video": "ltx"}
+```
+
+A shot may choose its own video model with `"video_model": "h3"` (not `"model"`: a shot's `"turn"` block already has one, for the face swap). An unknown name is an error that lists the known ones; `h3` on a shot with `control` or `keyframes` is refused before anything is rendered.
+
+- Edits: the film's choice is resolved once by its `Bible` (`bible.edit_model`) and passed to every edit. A scene still's json says `"edit_model"` only when it is not `mage`; a still drawn by one edit model is not current when the film asks for another, so it is drawn again (as-is, dim and paste-only stills are not drawn by the model and stay).
+- Takes: an `h3` take's file name tag includes the model, so an LTX take of a shot is never taken for its H3 take. What H3 returns is kept in `clips/_raw/<take>.h3.mp4` (`.h3.json` says what was asked and what came back) and normalised to an LTX-shaped take: 1024x576, 24 fps, exactly the shot's frames (trimmed, or the last frame held), AAC 48 kHz stereo sound of the same length. Hold, face-first, the checks and finish then read it as they read an LTX take. H3 runs under `heavy("mlx")` and unloads the other studio models first (it is 70 GB).
+
+Trying a model by hand (each command takes the heavy lock itself; run from `src`):
+
+```bash
+python -m consistency.imagegen generate "<prompt>" out.png [--size 1024x576] [--model qwen|krea] [--seed N]
+python -m consistency.imagegen edit out.png "<prompt>" ref1.png [ref2.png ...] [--model mage] [--size 1024x576] [--seed N]
+python tools/h3_take.py start.png "<prompt>" take.mp4 [--frames 73] [--end end.png] [--seed N]      # one H3 take through takes.render, no film needed
+```
+
+`edit --model` also accepts a text-to-image name or a full server id, only to test whether that model takes references; a film cannot choose it.

@@ -116,6 +116,7 @@ def guide() -> dict:
             "Places: a house is a set with rooms (SET/ROOM), exits and items (bible/sets.json). Shoot a room only from its locked views; watch_room tells you whether a frame is that room and what is out of place.",
             "One heavy job at a time is enforced for you. Launch long runs through these tools (they run in the background).",
             "LTX prompts: present tense, what CHANGES, one paragraph of 60-110 words, at most two camera moves, no negations.",
+            "Models: edits are Mage-Flow (mage), text to image Qwen-Image (qwen) or Krea (krea), takes LTX-2.5 (ltx) unless the film says otherwise in bible.json \"models\": {\"edit\": \"mage\", \"t2i\": \"qwen\", \"video\": \"ltx\"}. A shot may take MiniMax-H3 with \"video_model\": \"h3\" (first frame = its still, last frame = its end_still, with sound; no control clip, no keyframes). Changing the film's edit model draws its stills again. See docs/MODELS.md, Choosing models.",
         ],
         "scene_file_fields": {
             "stills.<NAME>": {"recipe": "stage (THE way to put whole people in a room: \"plate\": \"loc:ID/variant\" of a calibrated photo plate, \"light\", \"people\": [{\"char\", \"at\": [x, y] of the feet, \"posture\", \"facing\", \"doing\", \"holds\": PROP}]; each person is drawn in place, measured against the room's camera, corrected, face locked; docs/STAGE.md) | compose | edit (default) | as-is (use_ref_as_is) | blocking (\"shot\": ID, \"frame\": 0|last|N: people placed by the scaled set, never by hand; needs the shot's \"blocking\" and an adopted plate)", "refs": ["char:MEERA/night", "loc:KITCHEN/night", "still:OTHER", "frame:T02:last"],
@@ -127,7 +128,8 @@ def guide() -> dict:
                         "control": "grey layout clip (Blender blockout, or footage with control_from: 'footage'): the take follows its camera and movement frame by frame; see docs/LAYOUT.md",
                         "turn": "true on a shot where someone turns from a back view to the camera: the master face is put on each take BEFORE it is judged (raw kept in clips/_raw), a second face network must agree; see docs/FINISH.md",
                         "blocking": "who stands where in the room in metres, for blockout_shot: {room, camera: {view, from, look, moves}, people: [{char, at, posture, facing, moves}]}; see docs/SCALE.md",
-                        "camera": "only when this shot must depart from the film camera: {lens_mm, height_m, why}"},
+                        "camera": "only when this shot must depart from the film camera: {lens_mm, height_m, why}",
+                        "video_model": "\"h3\" renders this shot with MiniMax-H3 instead of the film's video model (ltx unless bible.json \"models\" says otherwise); not with control or keyframes"},
             "edit": {"order": ["T01", "T02", {"black": 1.0}], "match_cuts": ["A>B"], "morph": {"A>B": 4}, "grade": "ffmpeg filter", "music": {"file": "...", "gain": -19}, "sfx": [], "subs": True},
         },
         "tools_by_purpose": {
