@@ -79,11 +79,29 @@ Everything above assumes a human face the face network (InsightFace / ArcFace) c
 without one. Declare them in `bible/bible.json`:
 
 ```
-"GHOST": {"face": false, "who": "the woman in white", "pos": "her", "subj": "she", ...}        never readable (hair over the face, a mask always worn)
-"MEERA": {..., "costumes": {"bride": {"face": false, ...}, "plain": {...}}}                   hidden in that costume only (a veil down, a helmet on)
-"DOG":   {"kind": "animal", "who": "the dog", "pos": "its", "subj": "it", "keep": "...",
+"GHOST": {"face": false, "hidden": "her long wet black hair hangs straight down over her whole face; no part of her face can be seen",
+          "who": "the woman in white", "pos": "her", "subj": "she", ...}                         never readable (hair over the face, a mask always worn)
+"MEERA": {..., "costumes": {"bride": {"face": false, "hidden": "...", ...}, "plain": {...}}}    hidden in that costume only (a veil down, a helmet on)
+"DOG":   {"kind": "animal", "seed_view": "side", "who": "the dog", "pos": "its", "subj": "it", "keep": "...",
           "costumes": {"coat": {"seed": true, "desc": "a short golden-brown coat with a white chest patch"}}}
 ```
+
+A **person** whose face is hidden must say what hides it, in `"hidden"` (on the costume when only that costume hides
+it), written as a statement. Without it the bible refuses to build or stage them and says what to write. A hidden
+face must stay hidden and be said: round 3 (18 Nov 2026) the GHOST's seed had her hair over the whole face, and her
+key, all her front bodies and her staged still showed the full face, because the generic key prompt said "Keep the
+person exactly the same: same face, ..." and nothing looked. Now:
+
+* Every edit prompt for that person in that costume carries the `hidden` words as a sentence of their own: the
+  costume master (after the clothes), the key (her own `keep` text in place of the generic "same face, hair, ..."
+  sentence, then the hidden sentence, then the backdrop words), the front body (after the clothes; the back needs
+  none) and the stage prompt (after the facing). Characters with a face, and animals, get the prompts they had.
+* And it is checked, the one place the face network still runs for such a person: a face found on a master candidate
+  (detection at least 0.6, at least 2 percent of the picture's width) makes it not whole ("the face is showing"); a
+  face on the figure in a staged cut (detection 0.6, at least 12 px) throws the try away ("her face is showing: it is
+  hidden in this costume") and the next try is made as usual; a face found on that person's figure in a finished
+  staged still fails the still with the same words (and such a person no longer allows "one extra face" as a back
+  view does). When the face network cannot run, the master check is noted and the staged check is flagged for the eye.
 
 `"kind"` is `"person"` (the default) or `"animal"`; an animal never has a readable face. `Bible.reads_face(cid,
 costume)` and `Bible.kind(cid)` answer it for the code. A character or costume that says nothing new is built and
@@ -113,7 +131,10 @@ What is built for them:
   (`cutout_full`), since the head-and-shoulders cut-out needs a face.
 * **An animal** also gets a third full-length view, `side` (`body_<costume>_side.png`, standing side-on, facing the
   left of the picture, drawn on a landscape picture), because that is how an animal is mostly seen
-  (`bible bodies DOG --view side`, `accept-bodies DOG --costume coat --pick N --view side`). Its body prompts have no
+  (`bible bodies DOG --view side`, `accept-bodies DOG --costume coat --pick N --view side`). With `"seed_view": "side"`
+  (default `"front"`) the seed IS its side view: the side body is the seed cut out, no edit (`"judged": "seed"`), the
+  front is edited from it and the back from the front. Round 3: six side edits made from the front all came back as
+  close-ups of the chest and collar while the seed was a perfect side view. Its body prompts have no
   human words ("standing on all four legs, seen from the front ...", "It looks like this: <desc>"), it needs no
   `"legs"`, and its costume must be `"seed": true`: the seed picture is its look (the costume edit is a portrait
   prompt of a person and is refused for an animal).
@@ -141,6 +162,10 @@ shoulders) against its own accepted front body is 0.54 to 0.88 (KABIR day 0.88),
 against another's 0.73 to 0.97. The key's bands fall on the face and the chest, the body's on the chest and the legs,
 so no number can judge the front body against its key: it is judged by eye (above). Front against back is 0.05 to
 0.40: the back and side are judged by look against the front.
+
+On the character sheet a full-length body tile shows the WHOLE picture, fitted inside the tile (round 3: the landscape
+crop of a tall body showed a chest or a back, so what was marked "BY EYE: look at it" could not be looked at). The
+head-and-shoulders tiles are as they were.
 
 The ad-hoc tools that pick a character by its face do not recognise a character without a face: `watch.frame`
 (`watch_frame`), `refsheet.py`, `creator/motion.py` and `cinema/angles.py`. Use them for characters with a face only.

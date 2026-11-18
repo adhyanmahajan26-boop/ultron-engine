@@ -207,12 +207,14 @@ Usual heights to use as references (metres, from the ground to the top):
 
 ## Free poses, animals, people with no readable face (18 Nov 2026)
 
-    {"char": "DOG", "at": [0.58, 0.86], "posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9, "facing": "profile_left"}
+    {"char": "DOG", "at": [0.58, 0.86], "posture": "free", "pose": "stands on all four legs", "tall_m": 0.75, "wide_m": 1.0, "facing": "profile_left"}
     {"char": "KABIR", "at": [0.55, 0.9], "posture": "free", "pose": "crawls on hands and knees", "tall_m": 0.5, "wide_m": 1.2, "facing": "left"}
 
 - `"posture": "free"` is for any pose the list does not have, for animals and for people. `"pose"` says it in words
   and goes into the prompt as it is: "{He} {pose}, {facing}." `"tall_m"` is the height in metres from the ground to
-  the top of the figure in that pose: the top of the target is `tall_m` above `at`. The size is fitted by arithmetic
+  the top of the head (or the highest point) in that pose: the top of the target is `tall_m` above `at`. A medium dog
+  standing is about 0.75 there (its back about 0.5; round 3: 0.6 made a small dog). The `--dry` guide labels a free
+  figure with its `tall_m`. The size is fitted by arithmetic
   as for the ground postures (scale 0.25 to 1.35 about the feet); nothing posture-specific is checked (no standing
   width check, no seat). Missing `pose` or `tall_m` is refused with what to write. `"wide_m"` (optional) is how far
   the figure reaches across the picture in metres (a dog side-on 0.9, a crawling man 1.2): the target box takes its
@@ -223,7 +225,9 @@ Usual heights to use as references (metres, from the ground to the top):
   with an example. Facing `left`, `right`, `profile_left` or `profile_right` it is drawn from its side master (which
   faces the left of the picture); facing to the right that master is mirrored left to right (`cv2.flip` about the
   vertical axis, written to the still's work folder, the record says `"ref_mirrored": true`), and the prompt says the
-  direction in words anyway. `camera` uses the front master, `away` the back. Its prompt says "{It} looks exactly as
+  direction in words anyway. `camera` uses the front master, `away` the back. When the master a view wants does not
+  exist, the nearest one is used AND said: the person's record has `"ref_fallback"` and the still the flag
+  "<CHAR>: no side master, the front master was used" (round 3: a profile dog was drawn from the front silently). Its prompt says "{It} looks exactly as
   in the second picture." where a person's says "wears exactly the clothes of the second picture", and "falls on it"
   for the light. An animal cannot `hold` a prop (that step draws hands round it): refused.
 - Someone whose face cannot be read in the costume worn (an animal, `"face": false` on the character or the costume):
@@ -231,6 +235,11 @@ Usual heights to use as references (metres, from the ground to the top):
   rejection on their account; the record says `"face": "no readable face in this costume: not locked, not scored"`,
   the still's cast says `{"face": false, "why": "no face"}`, and the still is flagged
   "<CHAR>: no readable face in this costume: who it is, is checked by eye".
+- A PERSON whose face is hidden (`docs/CONSISTENCY.md`): the bible's `"hidden"` words come right after the facing in
+  the prompt, and a face the face network finds on the drawn figure (detection 0.6, at least 12 px in the cut) throws
+  the try away, "her face is showing: it is hidden in this costume"; the next cut is a little smaller, as after any
+  rejected try. The finished still fails with the same words when a face is found on her figure. Without `"hidden"`
+  the still is refused before anything is drawn.
 - What the checks then do and do not say: the size of the figure against the still's layout record is checked
   (`scale.bodies`); identity, the face size and the same face twice are not, and each says so in a flag. A `"turn"`
   shot naming them is refused. Look at every such still and take for who it is.
@@ -554,8 +563,10 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 | `the doll could not be put in his hands` | drop `holds` and say it in `doing`, or stage the person nearer the camera |
 | `X: identity 0.49 < 0.50 ..., measured in the staged crop` | the face is raised, lowered or in bad light: have them face the camera (`doing`: "his face toward the camera"), or stage them nearer the light |
 | `the plate ... is not calibrated` | `calib solve` for that location, look at the sheet |
-| `X is an animal: an animal's posture is "free" ...` | write `"posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9` (its height in that pose, its length side-on) |
-| `X is "posture": "free" without "pose" / a "tall_m" over 0` | say the pose in words and its height from the ground to the top of the figure in metres |
+| `X is an animal: an animal's posture is "free" ...` | write `"posture": "free", "pose": "stands on all four legs", "tall_m": 0.75, "wide_m": 1.0` (to the top of its head in that pose, its length side-on: a medium dog) |
+| `X is "posture": "free" without "pose" / a "tall_m" over 0` | say the pose in words and its height from the ground to the top of the head (or the highest point) in metres |
+| `X: her face is showing: it is hidden in this costume` (a try, or the still) | the next try is made by itself; if every try shows it, make the `"hidden"` words plainer, or look at her masters (a master that shows the face carries it into every still) |
+| `X: no side master, the front master was used` (a flag) | build the side (`bible bodies X --view side`, or `"seed_view": "side"` when the seed is side-on), accept, lock, stage again |
 | `X: no readable face in this costume: who it is, is checked by eye` (a flag) | look at the still: nothing measured who it is |
 
 ## What it cannot do

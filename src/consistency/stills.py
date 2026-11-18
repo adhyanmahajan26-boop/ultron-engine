@@ -67,8 +67,24 @@ def check_still(scene, img_path, spec, log=None):
     for c, v in chars.items():
         if not v.get("face", True):
             flags.append(f"{c}: {v.get('why', 'seen from behind')}, identity is checked by eye on the scene sheet")
+    # A person whose face is hidden in this costume (18 Nov 2026, round 3: HALL_GHOST passed with her face uncovered): a
+    # face found on that person's figure (detection 0.6, at least 12 px wide) fails the still, and such a person no longer
+    # allows "one extra face" as a back view does. Where the figure is comes from the still's layout record (a staged
+    # still); without one, a face anywhere counts against the extra faces.
+    hidden_p = [c for c, v in chars.items() if v.get("why") == "no face" and c in scene.bible.chars and scene.bible.kind(c) != "animal"]
+    if hidden_p:
+        figs = {}
+        try:
+            sn_ = json.loads(pathlib.Path(spec["_sidecar"]).read_text())["frames"]["0"]["people"] if spec.get("_sidecar") and pathlib.Path(spec["_sidecar"]).exists() else {}
+            figs = {c: sn_[c]["drawn"]["figure"] for c in hidden_p if (sn_.get(c) or {}).get("drawn", {}).get("figure")}
+        except Exception: figs = {}
+        for c in hidden_p:
+            bx = figs.get(c)
+            if not bx: continue
+            on = [f for f in extras if f["det"] >= 0.6 and f["box"][2] - f["box"][0] >= 12 and bx[0] <= (f["box"][0] + f["box"][2]) / 2 <= bx[2] and bx[1] <= (f["box"][1] + f["box"][3]) / 2 <= bx[3]]
+            if on: fails.append(f"{c}: {scene.bible.chars[c]['pos']} face is showing: it is hidden in this costume"); extras = [f for f in extras if all(f is not o for o in on)]
     big_extras = [f for f in extras if f["w"] >= T["small_px"]]
-    allowed = sum(1 for v in chars.values() if not v.get("face", True))   # a back-view character may show a sliver of face
+    allowed = sum(1 for c, v in chars.items() if not v.get("face", True) and c not in hidden_p)   # a back-view character may show a sliver of face (a hidden face may not)
     allowed += scene.bible.prop_faces(spec["props"] if spec.get("props") is not None else scene.spec.get("props"))      # a doll's face is not an extra person (18 Nov 2026)
     if len(big_extras) > allowed and not spec.get("crowd"):
         fails.append(f"{len(big_extras)} extra face(s) in frame that are not in the shot's cast")

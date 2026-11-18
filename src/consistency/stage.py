@@ -106,7 +106,7 @@ GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling"
 # crawling man 1.2); the target's width comes from it (default half of tall_m, as before), the cut holds both (its side
 # is the larger of the height and the width it needs, _crop_for), and the size is still read by height.
 FREE = "free"
-FREE_EXAMPLE = "\"posture\": \"free\", \"pose\": \"stands on all four legs\", \"tall_m\": 0.6, \"wide_m\": 0.9 for a side view"
+FREE_EXAMPLE = "\"posture\": \"free\", \"pose\": \"stands on all four legs\", \"tall_m\": 0.75, \"wide_m\": 1.0 for a medium dog side-on"      # tall_m to the top of the HEAD (round 3: 0.6 made a small dog; a medium dog's back is about 0.5)
 
 
 def _obj(subj):
@@ -127,7 +127,7 @@ def free_problem(person, kind="person"):
     tall = person.get("tall_m"); ok_tall = isinstance(tall, (int, float)) and not isinstance(tall, bool) and tall > 0
     if not str(person.get("pose") or "").strip() or not ok_tall:
         return (f"{who} is \"posture\": \"free\" without " + " and ".join(x for x in ("\"pose\"" if not str(person.get("pose") or "").strip() else "", "a \"tall_m\" over 0" if not ok_tall else "") if x)
-                + f": write \"pose\": what the body does, in words, and \"tall_m\": metres from the ground to the top of the figure in that pose, for example {FREE_EXAMPLE}, or \"pose\": \"crawls on hands and knees\", \"tall_m\": 0.5")
+                + f": write \"pose\": what the body does, in words, and \"tall_m\": metres from the ground to the top of the head (or the highest point) in that pose, for example {FREE_EXAMPLE}, or \"pose\": \"crawls on hands and knees\", \"tall_m\": 0.5")
     return None
 # Clothes: colour signatures of two bands of the figure's own mask (shares of its height from the top of the hair):
 # below the head and above the feet, so back views (no face) work too. continuity._hist / dist, as cfg "costume_dist".
@@ -263,8 +263,9 @@ def pose_words(person, posture, ground="floor", place="room"):
     return (FEET_OFF if feet == "off" else WORDS[posture]).format(on=person.get("on", "the edge of the bed"), ground=ground)
 
 
-def prompt_for(bible, person, t, cut, light, style, n_refs, others, ground="floor", place="room"):
+def prompt_for(bible, person, t, cut, light, style, n_refs, others, ground="floor", place="room", costume=None):
     c = bible.chars[person["char"]]; who, pos, subj = c["who"], c["pos"], c["subj"]; posture = t["posture"]; animal = bible.kind(person["char"]) == "animal"
+    hid = bible.hidden(person["char"], costume or person.get("costume")); hid = f" {hid}" if hid else ""      # a person whose face is hidden: what hides it, a sentence of its own after the facing (18 Nov 2026)
     pose = pose_words(person, posture, ground, place)
     face = FACING.get(person.get("facing", "camera"), person.get("facing", "facing the camera"))
     frame = (f"{pos.capitalize()} whole figure is in the picture: the top of {pos} head just under the top edge" + (f", {pos} feet just above the bottom edge." if not (cut or t.get("feet_off")) else ".") + cut)      # feet off: the cut reaches down to the ground under the seat, so the feet are not at its bottom edge
@@ -272,7 +273,7 @@ def prompt_for(bible, person, t, cut, light, style, n_refs, others, ground="floo
     doing = (" " + person["doing"].strip().rstrip(".") + ".") if person.get("doing") else ""
     keep = ("Keep everything else in the first picture exactly as it is: the room, the furniture, the light" if place == "room" else f"Keep everything else in the first picture exactly as it is: the {place} and everything in it, the light") + (", and the people already there" if others else "") + "."
     wears = f"{subj.capitalize()} looks exactly as in the second picture." if animal else f"{subj.capitalize()} wears exactly the clothes of the second picture."      # an animal's costume is its coat (18 Nov 2026)
-    return (f"Add {who} from the second picture into the first picture. {subj.capitalize()} {pose}, {face}.{doing} {frame} {wears}{holds} "
+    return (f"Add {who} from the second picture into the first picture. {subj.capitalize()} {pose}, {face}.{hid}{doing} {frame} {wears}{holds} "
             f"{('It is ' + light.strip().rstrip('.') + '. The same light falls on ' + _obj(subj) + '.') if light else 'The light of the ' + place + ' falls on ' + _obj(subj) + '.'} {keep} {style}").replace("  ", " ")
 
 
@@ -538,9 +539,13 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     if side and (b.M / cid / f"body_{cos}_side.png").exists():
         ref = b.M / cid / f"body_{cos}_side.png"
         if fc in ("profile_right", "right"): mp_ = work / f"{cid}.body_{cos}_side.mirrored.png"; cv2.imwrite(str(mp_), cv2.flip(cv2.imread(str(ref)), 1)); ref = mp_; mirrored = True
+    want_v = "side" if side else "back" if back else "front"      # the view this person is drawn from; a missing one is replaced by the nearest that exists, and that is SAID (18 Nov 2026, round 3: a profile dog was drawn from the front master silently)
     if not ref.exists(): ref = b.M / cid / f"body_{cos}.png"
     if not ref.exists(): ref = b.M / cid / f"costume_{cos}.png" if cos and (b.M / cid / f"costume_{cos}.png").exists() else b.seed(cid)
-    rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span", "width")}, "tries": [], "ok": False, "ref": ref.name, **({"ref_mirrored": True} if mirrored else {})}
+    got_v = "side" if ref.name.startswith(f"body_{cos}_side") or ref.name.startswith(f"{cid}.body_{cos}_side") else "back" if ref.name == f"body_{cos}_back.png" else "front" if ref.name == f"body_{cos}.png" else "costume" if ref.name.startswith("costume_") else "seed"
+    fallback = None if got_v == want_v else f"no {want_v} master, the {got_v} master was used" if got_v in ("front", "back", "side") else f"no {want_v} master, the {'costume master' if got_v == 'costume' else 'seed picture'} was used"
+    rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span", "width")}, "tries": [], "ok": False, "ref": ref.name, **({"ref_mirrored": True} if mirrored else {}), **({"ref_fallback": fallback} if fallback else {})}
+    hidp = b.hides_person_face(cid, cos)      # a person whose face is hidden in this costume: the one place the face network looks at them, for a face showing (18 Nov 2026)
     if person["at"][1] > 1.0: rec["measured_by"] = "the head's height above the bottom edge"      # the feet are below the plate itself: nothing shows where they are (see _ratio)
     scale_k = 1.0; best = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8); room = base if room is None else room
     # Clothes (18 Nov 2026, FOREST_TWO): the boy drawn second wore the woman's mustard kurta and white leggings, already in
@@ -569,7 +574,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         # prompt does not ask to keep the people already there; the figure is laid in as always (far ones first).
         ew, eh = _size(cw, ch); before = cv2.resize((room if alone else base)[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
         bp = work / f"{cid}.try{n}.in.png"; ap = work / f"{cid}.try{n}.out.png"; cv2.imwrite(str(bp), before)
-        cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others and not alone, ground, place) + ("" if n < 2 else " Natural, unretouched photograph." if animal else " Natural unretouched skin.")
+        cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others and not alone, ground, place, costume=cos) + ("" if n < 2 else " Natural, unretouched photograph." if animal else " Natural unretouched skin.")
         q = {"n": n, "crop": box, "alone": alone, **({"alone_why": alone_why} if alone_why else {}), "prompt": pr}; rec["tries"].append(q)
         try: imagegen.edit([bp, ref], pr, ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
         except Exception as e:
@@ -587,6 +592,14 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             g_ = grown(t, W, scale_k)
             if g_ is None: q["why"] += ": the cut cannot grow further"; break
             scale_k = g_; continue
+        if hidp:      # her face is hidden in this costume: a face on the new figure (detection 0.6, at least 12 px in the cut) means the edit uncovered it (18 Nov 2026)
+            try:
+                gx0, gy0, gx1, gy1 = got["box"]
+                shown = [d for d in ff.detect_kps(after) if d.get("det", 1.0) >= 0.6 and d["box"][2] - d["box"][0] >= 12 and gx0 <= (d["kps"][0][0] + d["kps"][1][0]) / 2 <= gx1 and gy0 <= (d["kps"][0][1] + d["kps"][1][1]) / 2 <= gy1
+                         and tkm[int(min(eh - 1, max(0, (d["kps"][0][1] + d["kps"][1][1]) / 2))), int(min(ew - 1, max(0, (d["kps"][0][0] + d["kps"][1][0]) / 2)))] == 0]
+            except Exception as e_: shown = None; q["face_check"] = f"not run ({type(e_).__name__}: {e_})"; rec["face_check"] = "the face network did not run: whether the face is showing is checked by eye"
+            if shown:
+                q.update(face_showing=True, why=f"{c['pos']} face is showing: it is hidden in this costume"); log(f"[stage] {cid} try {n}: {q['why']}: thrown away"); scale_k *= 0.94; continue
         try:      # one person was asked for: two faces in the new figure means the edit drew two. Not for someone with no readable face (18 Nov 2026): the face network is not asked
             if not reads: raise LookupError("no readable face")
             gx0, gy0, gx1, gy1 = got["box"]; mx_, my_ = 0.06 * (gx1 - gx0), 0.06 * (gy1 - gy0); want_f = t["ipd_px"] * ky
@@ -867,7 +880,7 @@ def guide(plate, cal, people, plan, out):
     for p in people:
         t = target(p, cal, scale.height_of(plan, p["char"]) or 1.65, W, H); x0, x1 = int(t["cx"] - t["width"] / 2), int(t["cx"] + t["width"] / 2)
         cv2.rectangle(im, (x0, int(t["top"])), (x1, int(t["bottom"])), (0, 255, 255), 2); cv2.circle(im, (int(p["at"][0] * W), int(min(H - 2, p["at"][1] * H))), 4, (0, 80, 255), -1)
-        cv2.putText(im, f"{p['char']} {t['posture']} {t['height_m']:.2f} m", (x0, max(12, int(t["top"]) - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(im, f"{p['char']} {t['posture']} {(t['top_m'] if t['posture'] == FREE else t['height_m']):.2f} m", (x0, max(12, int(t["top"]) - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1, cv2.LINE_AA)
     cv2.imwrite(str(out), im, [cv2.IMWRITE_JPEG_QUALITY, 90]); return out
 
 
@@ -976,6 +989,8 @@ def build(scene, name, spec, out, log=print, dry=False):
         except Exception as e: raise ValueError(f"still {name}: {e}")
         fp_ = free_problem(p_, kind)      # an animal is only "free"; "free" needs "pose" and "tall_m" (18 Nov 2026)
         if fp_: raise ValueError(f"still {name}: {fp_}")
+        try: scene.bible.hidden(p_["char"], costume_of(scene, p_)) if p_.get("char") in scene.bible.chars else None      # a hidden face must be said: refused here, before anything is drawn (18 Nov 2026)
+        except Exception as e: raise ValueError(f"still {name}: {e}")
         if kind == "animal" and p_.get("holds"): raise ValueError(f"still {name}: {p_['char']} is an animal and \"holds\" puts a prop in a person's hands (\"in front of the chest with both hands\"): leave \"holds\" out, or make the prop part of the animal's own look")
         if p_.get("posture", "standing") in IN_BED: raise ValueError(NOT_IN_BED.format(who=p_.get("char", "someone"), posture=p_["posture"]))
         shadow_mode(p_)
@@ -1013,6 +1028,8 @@ def build(scene, name, spec, out, log=print, dry=False):
         if not rec["ok"] or rec.get("problem"): rep["problems"].append(rec.get("problem", f"{p['char']} failed"))
         if rec.get("measured_by"): rep["flags"].append(f"{p['char']}: feet below the plate's own bottom edge, so the size was measured by the head's height only: look at the still")
         cos_ = costume_of(scene, p)
+        if rec.get("ref_fallback"): rep["flags"].append(f"{p['char']}: {rec['ref_fallback']}")      # the nearest master stood in, said (18 Nov 2026)
+        if rec.get("face_check"): rep["flags"].append(f"{p['char']}: {rec['face_check']}")
         if not scene.bible.reads_face(p["char"], cos_):      # no readable face in this costume (18 Nov 2026): no face lock, no identity, said for the eye; the clothes check ran as for anyone
             rep["flags"].append(f"{p['char']}: no readable face in this costume: who it is, is checked by eye")
             rep["chars"][p["char"]] = {"face": False, "why": "no face", "posture": p.get("posture", "standing"), **({"level_m": level_of(p)} if level_of(p) else {}), **({"costume": cos_} if cos_ else {})}
