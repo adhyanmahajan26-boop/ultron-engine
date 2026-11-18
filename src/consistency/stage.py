@@ -660,6 +660,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     # ---- the thing in their hands. Its own master picture, cut out, is laid on the person at its real size and in the
     # light the person stands in: described in words a 35 cm doll came out 60 cm three times, and with its master as a
     # second picture (or its description in the prompt) the doll's plaits grew on the boy.
+    prop_cut = None
     if person.get("holds"):
         pid = person["holds"]; pspec = b.spec["props"][pid]; desc = pspec.get("desc", "the " + pid.lower()); pname = pspec.get("name", "the " + pid.lower().replace("_", " ")); where = person.get("holds_at", "chest")
         size_m = float(pspec.get("size_m") or 0.26 * h); px_per_m = cal.ppm(t["ground_y"]) * H * ky; ys, xs = np.nonzero(got["mask"]); y0f, y1f = int(ys.min()), int(ys.max()); hf = y1f - y0f + 1; done = None
@@ -697,6 +698,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 pic, (tx, ty) = lay(0); pa_ = np.clip(got["soft"], 0, 1)[..., None]; mix = np.clip(pic * (1 - pa_) + after.astype(np.float32) * pa_, 0, 255).astype(np.uint8)
                 full = np.zeros(after.shape[:2], np.float32); full[ty:ty + ph_, tx:tx + pw_] = ca; got = dict(got, mask=cv2.bitwise_or(got["mask"], (full > 0.5).astype(np.uint8)), soft=np.maximum(got["soft"], full))
                 after = mix; rec["holds"] = {"prop": pid, "ok": True, "how": "laid behind the hand, no edit"}; rec["prop_tries"] = [{"n": 0, "prop_m": round(size_m, 2), "kept": 1.0}]
+                prop_cut = (full > 0.5) & (pa_[..., 0] < 0.5)      # where the prop shows (not behind the hand): the prop check follows it through takes (consistency.props)
                 log(f"[stage] {cid}: {pid.lower()} at {c['pos']} side, {size_m:.2f} m, as its master (no edit)")
             else:
                 pp_in = work / f"{cid}.prop.in.png"; cv2.imwrite(str(pp_in), after)
@@ -727,6 +729,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                             done = (mix, stays, (f2["ratio_after"], f2["figure"]), f2); break
                         done = (mix, stays, r2, None); break
                 rec["holds"] = {"prop": pid, "ok": done is not None}
+                if done is not None: prop_cut = np.zeros(after.shape[:2], bool); prop_cut[ty:ty + ph_, tx:tx + pw_] = ca > 0.5
                 if done is not None: after, got, (ratio, figbox), fit = done[0], done[1], done[2], done[3]
                 else: rec["prop_problem"] = f"{cid}: the {pid.lower()} could not be put in {c['pos']} hands as it is without changing {c['pos']} own size ({len(rec.get('prop_tries', []))} tries)"
     fig = got["mask"]; want_ipd = t["ipd_px"] * ky; swapped = False      # want_ipd: the character's own face size (scale.ipd_for), as the layout record and the two-people check use it
@@ -758,6 +761,11 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         Mf = np.float32([[1, 0, ox - U0], [0, 1, oy - V0]])
         warp = lambda im_, fill: cv2.warpAffine(cv2.resize(im_, (sw, sh_h), interpolation=cv2.INTER_AREA), Mf, (U1 - U0, V1 - V0), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=fill)      # a whole-pixel shift: a copy
         mask[V0:V1, U0:U1] = (warp(fig.astype(np.float32), 0) > 1e-3).astype(np.uint8)
+    if prop_cut is not None:      # the prop in the plate, the way the figure was laid (19 Nov 2026): kept beside the work files, cut to the still's frame by build()
+        pm_ = np.zeros((H, W), np.uint8)
+        if fit is None: pm_[Y0:Y1, X0:X1] = (cv2.resize(prop_cut.astype(np.float32), (cw, ch), interpolation=cv2.INTER_AREA) > 0.5).astype(np.uint8)
+        else: pm_[V0:V1, U0:U1] = (warp(prop_cut.astype(np.float32), 0) > 0.5).astype(np.uint8)
+        cv2.imwrite(str(work / f"{cid}.prop_mask.png"), pm_ * 255); rec["holds"]["mask"] = f"{cid}.prop_mask.png"
     # In a dark place the edit still draws a well-exposed person: a boy in pale pyjamas glowing at the foot of a bed that
     # moonlight barely reaches. Old rule: nobody is three times as bright as the brightest tenth of the cut round them.
     # New rule (18 Nov 2026): 1.8 x the mean of the 50th and 75th percentile of the PLATE in a ring round the figure,
@@ -1048,6 +1056,8 @@ def build(scene, name, spec, out, log=print, dry=False):
     if fr_: rep["people"] = [_to_frame(r, ox, oy) for r in rep["people"]]      # from the enlarged plate to the frame's pixels, which is what other code reads
     side = sidecar(people_f, rep["people"], cal_f, plan, W, H, bottom=Hc - oy, scene=scene); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
     cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.people.png"), win(taken) * 255)      # where the still has people: a take held on this still never has the room put back there
+    pms = [cv2.imread(str(work / r["holds"]["mask"]), cv2.IMREAD_GRAYSCALE) for r in rep["people"] if (r.get("holds") or {}).get("mask") and (work / r["holds"]["mask"]).exists()]
+    if pms: cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.props.png"), win(np.maximum.reduce(pms)))      # where the held props are: consistency.props follows them through every take (19 Nov 2026)
     cv2.imwrite(str(out), win(base)); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])
     (work / "stage.json").write_text(json.dumps(rep, indent=1)); return rep
 
