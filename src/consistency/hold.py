@@ -74,7 +74,8 @@ import numpy as np, cv2
 from . import cfg, compose
 
 MAX_REPAIR = 0.28      # share of the picture (people left out) that may be put back from the room, as the median over the take. The wide proof take needed 0.16 to 0.18 (a 6 to 9 percent push-in re-imagines every edge, and the people's shadows count too) and is right by eye after it
-MAX_SCALE = (0.92, 1.30)      # a camera that went further than this cannot be taken back without showing it. Below 0.92 it pulled back: taking it back enlarges the picture and blurs it (STREET_LAB S02, round 2, 18 Nov 2026: x0.8354, enlarged x1.2, the car's sharpness 1215 in the still, 920 held at frame 0, 365 at frame 120; it passed). Above 1.30 a push-in, which shrinks the frame and loses nothing (was 0.80 to 1.30)
+MAX_SCALE = (0.84, 1.30)      # a camera that went further than this cannot be taken back without showing it. Below the lower end it pulled back too far: taking it back enlarges everything; with the room's detail (DETAIL_SIGMA) the background is the plate's again, the people are what is enlarged. Round 2/3 street takes, 18 Nov 2026: the walker held 254 / 177 (S03, x0.856) and 270 / 214 (S02, x0.835) at frames 60 / 120 against 326 / 211 and 331 / 200 raw: the model's own softening costs more than the enlargement; soft but clean at 2x. Was 0.92 (0.80 before that). Above 1.30 a push-in, which shrinks the frame and loses nothing
+PULL_FLAG = 0.92      # under this, a held take says the people are enlarged
 MAX_VIEW = 1.12      # the most a held take may be framed tighter so that nobody stands in an uncovered border
 CUT_NEAR, CUT_ALONG, CUT_FRAMES = 2, 8, 3      # someone is cut off by a border where their matte lies within 2 px of it along at least 8 px of its length, on at least 3 frames of the take
 TRAVEL_RATE_MAX = 0.05      # near things growing (or shrinking) more than 5 percent a second against far things: the camera travelled through the place and cannot be taken back. FOREST_LAB F01 (18 Nov 2026) dollied along the path, the near bench and the boy grew x1.2 while the one-fit camera read x1.0208: the hold put the room's bench back beside the take's own, two benches, and the take passed. The near/far ratio is measured only on the first 27 to 39 frames of most takes (near matches die as the ground slides), so its RATE decides, not its value at the end. Real takes, 18 Nov 2026, ratio per frame: F01 about 0.003 (7 percent a second, bad); A03 x3 about 0.001 (2.4 to 2.8 percent a second, good: the room stands still, the boy keeps his size); P01 about 0.0003 (under 1, good)
@@ -84,6 +85,7 @@ FAR_BELOW, NEAR_BELOW = 0.10, 0.30      # the camera is fitted again on the stil
 TRAVEL_INLIERS, TRAVEL_LATE = 12, 3      # a half counts on a frame with at least 12 inliers; "travel" (the last third's median ratio, for information only) needs 3 such frames in the last third
 CLIMB, CLIMB_END = 0.17, 0.20      # always, travel measured or not (a second, independent net), counted inside the area the take rendered (put_back_inside; the border a push-in uncovers is filled from the room by design): the share put back over the last third of the take more than 0.17 above the first third's, and over 0.20, is a camera or a place that drifted. Real replays, 18 Nov 2026, first -> last third: F01 0.034 -> 0.248 (bad, +0.21); A03 0.174 -> 0.286, 0.176 -> 0.308, 0.178 -> 0.308, P01 0.076 -> 0.181 (good, up to +0.13). 0.12 / 0.18 failed two good takes (A03 up to +0.132)
 ALIVE_SIGMA = 0.02      # in a living part of the picture (leaves, water, a fire, a screen) the frame and the room are compared blurred at 2 percent of the width: a mass that changed survives it, leaves and ripples do not. STREET_LAB S01 (18 Nov 2026) froze 3.3 percent of the moving tree, FOREST_LAB F01 18 percent of the canopy (its motion halved)
+DETAIL_SIGMA, DETAIL_AGREE, DETAIL_MARGIN = 4.0, (8.0, 14.0), 18      # a held take gets the room's fine detail (the picture minus its blur at sigma 4) where the slow parts agree within 8 grey levels (none from 14 up), feathered at sigma 6 over a margin of 18 px kept from people, living parts and the border. The video model softens the background as a take goes on, held or not: S02's car 1216 in the still, 884 / 667 / 394 in the raw take at frames 0 / 60 / 120; A03 s1148's bed 129 in the room picture, 76 / 74 / 73 held; with the room's detail 123 / 124 / 121, the mean change 2.5 to 2.9 grey levels (prototype, 18 Nov 2026)
 ALIVE_MOST = 0.80      # alive over more than this share of the picture ("all", a forest): the travel's passes keep living keypoints, there is nothing else to measure from
 ALIVE_KEEP_KP = 60      # the still's keypoints in living parts are left out of the camera fit when at least this many remain outside them
 BAND_KP, BAND_WIDEN = 1500, 0.10      # the travel's own keypoint passes: at most 1500 per band, and a frame's NEAR band searched 0.10 H wider toward the horizon than the still's, so ground that slid is still inside it. The camera fit's 3000 strongest were all foliage and far texture on FOREST_TWO and STREET_TWO (0 near keypoints off the people; 1604 and 1029 without the cap, 18 Nov 2026)
@@ -241,7 +243,7 @@ def _people(frame, fast=True):      # fast: the quicker matte network, for video
     return keep
 
 
-def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=None, alive=None):
+def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=None, alive=None, detail="room"):
     """-> (held frames, report). still: the start still at the frames' size (the camera is matched to it). room: the
     same view with nobody in it (what is put back). Without it the still itself is used, which is only right while
     nobody leaves the place the still has them in: where someone leans or steps away, the still would put them back
@@ -260,7 +262,15 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     alive: uint8 mask of the living parts of the picture (leaves, water, a fire, a screen; 0 elsewhere) or None. There
     the take's own pixels stay unless a mass changed: the difference is taken on both pictures blurred at ALIVE_SIGMA
     of the width, so leaves and ripples are not put back and a new object (or one that went) is. With no alive mask
-    every frame is exactly what it was before these two rules (18 Nov 2026, proved on synthetic takes)."""
+    every frame is exactly what it was before these two rules (18 Nov 2026, proved on synthetic takes).
+    detail: "room" (the default): where nobody is, nothing lives and the take's slow light agrees with the room's, each
+    frame keeps its own slow part (blur at DETAIL_SIGMA: its light, flicker and soft shadows) and takes the room's fine
+    detail, brought to the frame's exposure, instead of its own, which the video model softens as the take goes on.
+    The weight is 0 on people now and where the still has them (the put-back guard, kept DETAIL_MARGIN px further off),
+    in living parts and where the take was never rendered; it falls from 1 to 0 as the slow parts differ by 8 to 14 grey
+    levels; it is feathered (sigma 6) and smoothed over frames as the put-back is. "take": the take's own detail
+    everywhere, every frame as before. Without a room picture it does not run. Report "detail" and "detail_share" (the
+    mean weight over the picture and the take)."""
     H, W = frames[0].shape[:2]; ref = room if room is not None else still
     if start_people is None:
         q0 = _people(still, fast=False); start_people = q0 if q0 is not None else np.zeros((H, W), np.uint8)
@@ -277,7 +287,8 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         return None, {"ok": False, "problem": f"the camera pulled back x{info['scale_far']:.2f}: taking it back would enlarge the picture and blur it; render again", **info}
     if not MAX_SCALE[0] <= info["scale_far"] <= MAX_SCALE[1]:
         return None, {"ok": False, "problem": f"the camera went too far to take back (x{info['scale_far']} against the start still)", **info}
-    n = len(frames); ones = np.full((H, W), 255, np.uint8); refb = cv2.GaussianBlur(ref, (0, 0), 3).astype(np.float32); sa = ALIVE_SIGMA * W; refa = cv2.GaussianBlur(ref, (0, 0), sa).astype(np.float32) if alive is not None else None; alive_sh = []
+    n = len(frames); use_detail = detail == "room" and room is not None; WD = np.zeros((n, H, W), np.float16) if use_detail else None; refd = cv2.GaussianBlur(ref, (0, 0), DETAIL_SIGMA).astype(np.float32) if use_detail else None
+    ones = np.full((H, W), 255, np.uint8); refb = cv2.GaussianBlur(ref, (0, 0), 3).astype(np.float32); sa = ALIVE_SIGMA * W; refa = cv2.GaussianBlur(ref, (0, 0), sa).astype(np.float32) if alive is not None else None; alive_sh = []
     inv = [cv2.invertAffineTransform(m) for m in Ms]; st = [cv2.warpAffine(frames[i], inv[i], (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE) for i in range(n)]
     keys = sorted(set(list(range(0, n, 2)) + [n - 1])); pk = {}      # people are looked for on every second frame; a frame between two takes both
     for k in keys:
@@ -302,6 +313,9 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         vi = valid > 0.5; inside.append(float(ch[vi].sum()) / max(1.0, float(((guard == 0) & vi).sum())))      # only where the take rendered: the border a push-in uncovers is the room's by design, not the place changing
         if alive is not None: la = (alive > 0) & (guard == 0); alive_sh.append(float(ch[la].sum()) / max(1.0, float(la.sum())))
         CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); PN.append(p); G.append(g); V.append(valid)      # PN: people in THIS frame only (the border goes by them)
+        if use_detail:      # where the frame may take the room's detail: away from people, living parts and the border, where the slow parts agree
+            agree = np.clip((DETAIL_AGREE[1] - np.abs(cv2.GaussianBlur(st[i], (0, 0), DETAIL_SIGMA).astype(np.float32) - np.clip(refd * g, 0, 255)).max(2)) / (DETAIL_AGREE[1] - DETAIL_AGREE[0]), 0, 1)
+            WD[i] = cv2.GaussianBlur(_detail_room(P[i], valid, alive) * agree, (0, 0), 6).astype(np.float16)
     # ---- what is put back must not flicker: a place that differs on one frame and not on the next (the difference sits
     # at the threshold) would blink between the take and the still. Each place is put back for as long as it differs
     # anywhere within a third of a second, and comes and goes over a few frames.
@@ -316,6 +330,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     # take). There the take is framed tighter instead: every border someone is cut off by is measured here, and cut away
     # below. Someone only NEAR a border is not cut by it and gets the room beside them, which is what is really there
     # (P1_NIGHT: the man's head 7 px below the top border, the mother's toes 5 px above the bottom one).
+    dsh = []
     out, rim, hits = [], 0, [[], [], [], []]      # per side (top, bottom, left, right): how deep the border is where someone is cut off by it, on each frame they are
     for i in range(n):
         ab = np.clip(1.0 - cv2.GaussianBlur(V[i], (0, 0), 3), 0, 1)      # the border, blending a few pixels into the frame: from the room
@@ -326,7 +341,14 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         keep = np.clip(cv2.GaussianBlur(cv2.bitwise_or(pg, pe).astype(np.float32), (0, 0), 3), 0, 1)
         ab *= 1 - keep * V[i]      # (the border itself stays the room's: where someone is cut off by it, it is cut away)
         a = np.clip(cv2.GaussianBlur(sm[i], (0, 0), 4), 0, 1); a[cv2.dilate(P[i], np.ones((9, 9), np.uint8)) > 0] = 0; a = np.clip(cv2.GaussianBlur(a, (0, 0), 1.5), 0, 1 - ab)      # what changed away from people: from the room
-        out.append(np.clip(st[i].astype(np.float32) * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * (a + ab)[..., None], 0, 255).astype(np.uint8))
+        base = st[i].astype(np.float32)
+        if use_detail:      # the room's fine detail in place of the take's own, smoothed over frames as the put-back is, and never inside this frame's margin round people
+            wd = sum(ker[j] * WD[min(n - 1, max(0, i + j - 3))].astype(np.float32) for j in range(7)) * cv2.GaussianBlur(_detail_room(P[i], V[i], alive), (0, 0), 6)
+            wd[cv2.dilate(P[i], np.ones((49, 49), np.uint8)) > 0] = 0      # the feather's last thousandth too, over the guard and the 4 px a tighter view's resampling reaches: inside the guard every pixel stays the take's, exactly (B02 s1148, reframed x1.03: 1-level differences at the guard's edge otherwise)
+            if alive is not None: wd[alive > 0] = 0      # and in living parts
+            dsh.append(float(wd.mean()))
+            rg = np.clip(ref.astype(np.float32) * G[i], 0, 255); base = base + wd[..., None] * ((rg - np.clip(refd * G[i], 0, 255)) - (base - cv2.GaussianBlur(st[i], (0, 0), DETAIL_SIGMA).astype(np.float32)))
+        out.append(np.clip(base * (1 - a - ab)[..., None] + np.clip(ref.astype(np.float32) * G[i], 0, 255) * (a + ab)[..., None], 0, 255).astype(np.uint8))
         cx, cy = (inv[i] @ np.float32([[0, W, 0, W], [0, 0, H, H], [1, 1, 1, 1]]))      # where the take's corners land: how wide the uncovered border is at its widest on each side
         wt, wb, wl, wr = [int(np.ceil(v)) + 3 if v > 0 else 0 for v in (max(cy[0], cy[1]), H - min(cy[2], cy[3]), max(cx[0], cx[2]), W - min(cx[1], cx[3]))]      # (+3: the valid mask is eroded by 2, and a pixel of rounding)
         rim = max(rim, int(np.ceil(max(cy[0], cy[1], H - cy[2], H - cy[3], cx[0], cx[2], W - cx[1], W - cx[3], 0))))
@@ -338,7 +360,10 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     climb = ilast - ifirst > CLIMB and ilast > CLIMB_END; rs = info.get("travel_rate_per_s"); travelled = rs is not None and abs(rs) > TRAVEL_RATE_MAX; sl = info.get("slide_rate_per_s"); slid = sl is not None and sl > SLIDE_RATE_MAX
     rep = {"ok": med <= MAX_REPAIR, **info, "put_back_median": round(med, 4), "put_back_most": round(worst, 4), "put_back_first_third": round(first, 4), "put_back_last_third": round(last, 4),
            "put_back_inside": {"median": round(float(np.median(inside)), 4), "first_third": round(ifirst, 4), "last_third": round(ilast, 4)}, "climbing": bool(climb), "rim_px": rim, "view": None, "frames": len(out)}
-    if alive is not None: rep["alive_put_back"] = round(float(np.median(alive_sh)), 4)      # the median share of the living parts (people left out) that was put back
+    rep["detail"] = ("room" if use_detail else "take") if room is not None else None
+    if use_detail: rep["detail_share"] = round(float(np.mean(dsh)), 4)
+    if alive is not None: rep["alive_put_back"] = round(float(np.median(alive_sh)), 4)
+    if info["scale_far"] < PULL_FLAG: rep["flags"] = [f"the camera pulled back x{info['scale_far']:.2f}: the people are enlarged by that much"]      # the median share of the living parts (people left out) that was put back
     if any(h for h in hits):
         rep["cut_by_border"] = {s_: {"frames": len(h), "first": h[0][0], "last": h[-1][0], "deepest_px": max(d_ for _, d_ in h)} for s_, h in zip(("top", "bottom", "left", "right"), hits) if h}
     if slid and not travelled:      # first: a take whose camera moved through the place is not one the hold can mend, whatever else it shows
@@ -354,6 +379,14 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     elif climb:      # always, travel measured or not: a room that changes more and more is a camera or a place that drifted
         return None, dict(rep, ok=False, frames=0, problem=f"the room kept changing more and more ({ifirst * 100:.0f} percent put back at the start, {ilast * 100:.0f} percent at the end, inside the picture the take rendered): the camera or the place drifted")
     return out, rep
+
+
+def _detail_room(people, valid, alive):
+    """1 where a frame may take the room's fine detail: DETAIL_MARGIN px further from people (now and at the start) than
+    the put-back guard, inside what the take rendered by as much, and outside living parts. float32"""
+    m = (cv2.dilate(people, np.ones((41 + 2 * DETAIL_MARGIN,) * 2, np.uint8)) == 0) & (cv2.erode((valid > 0.5).astype(np.uint8), np.ones((2 * DETAIL_MARGIN + 1,) * 2, np.uint8)) > 0)
+    if alive is not None: m &= cv2.dilate(alive, np.ones((2 * DETAIL_MARGIN + 1,) * 2, np.uint8)) == 0
+    return m.astype(np.float32)
 
 
 def border_cut(people, valid, widths):
@@ -400,10 +433,10 @@ def view_of(clip):
     except (OSError, ValueError): return None
 
 
-def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, alive=None):
+def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, alive=None, detail="room"):
     """The take `src`, held on its start still, written to `dst` (sound copied). room: picture of the same view with
     nobody in it (path); horizon: the still's horizon row (share of its height); alive: the living parts of the
-    picture (a path or a uint8 array, 0 elsewhere); see hold_frames. -> report"""
+    picture (a path or a uint8 array, 0 elsewhere); detail: "room" or "take"; see hold_frames. -> report"""
     from .heavy import heavy
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS; frames = []
     while True:
@@ -417,7 +450,7 @@ def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, 
     sp = cv2.imread(str(people), cv2.IMREAD_GRAYSCALE) if (people is not None and pathlib.Path(people).exists()) else None
     al = alive if (alive is None or isinstance(alive, np.ndarray)) else (cv2.imread(str(alive), cv2.IMREAD_GRAYSCALE) if pathlib.Path(alive).exists() else None)
     with heavy("cpu", log):
-        out, rep = hold_frames(frames, ref, rm, log, sp, horizon=horizon, alive=al)
+        out, rep = hold_frames(frames, ref, rm, log, sp, horizon=horizon, alive=al, detail=detail)
     rep["put_back_from"] = "the room without people" if rm is not None else "the start still"
     if out is None or not rep.get("ok"):
         log(f"[hold] {pathlib.Path(src).name}: NOT held: {rep.get('problem')}"); return rep
@@ -429,7 +462,7 @@ def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, 
     rep["seconds"] = round(time.time() - t, 1)
     fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
     tv_ = f"near against far {rep['travel_rate_per_s'] * 100:+.1f}% a second in size, {rep['slide_rate_per_s'] * 100:.1f}% of the height a second in place" if rep.get("travel_rate_per_s") is not None else f"travel not measured ({rep.get('travel_frames', 0)} frames)"
-    log(f"[hold] {pathlib.Path(dst).name}: camera taken back (it had gone x{rep['scale_far']}, {rep['shift_far'] * 100:.1f}% of the width, {tv_}){fr_}, {rep['put_back_median'] * 100:.1f}% of the room put back{'' if rm is not None else ' from the still'} (most {rep['put_back_most'] * 100:.1f}%; {rep['put_back_first_third'] * 100:.1f}% in the first third, {rep['put_back_last_third'] * 100:.1f}% in the last){', living parts kept' if rep.get('alive') else ''}, {rep['seconds']}s")
+    log(f"[hold] {pathlib.Path(dst).name}: camera taken back (it had gone x{rep['scale_far']}, {rep['shift_far'] * 100:.1f}% of the width, {tv_}){fr_}, {rep['put_back_median'] * 100:.1f}% of the room put back{'' if rm is not None else ' from the still'} (most {rep['put_back_most'] * 100:.1f}%; {rep['put_back_first_third'] * 100:.1f}% in the first third, {rep['put_back_last_third'] * 100:.1f}% in the last){', living parts kept' if rep.get('alive') else ''}{f", the room's detail on {rep['detail_share'] * 100:.0f}% of the picture" if rep.get('detail') == 'room' else ''}, {rep['seconds']}s")
     return rep
 
 

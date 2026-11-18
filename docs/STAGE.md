@@ -446,7 +446,16 @@ the room did not stay the room. So a take on a staged still with held people is 
    places the still has them in (`stills/<NAME>.people.png`), and the strip round both where shadows fall are never
    touched: there the take's own pixels stay. What is put back comes and goes over a few frames, so nothing blinks.
 
-Where the take agrees with the still its own pixels stay: it still looks like video. The raw render is kept as
+Where the take agrees with the still its own pixels stay: it still looks like video. Its **fine detail** does not: the
+video model softens the background as a take goes on, held or not (the car in the round-2 street take: 1216 in the
+still, 884 / 667 / 394 in the raw take at frames 0 / 60 / 120; the bed of A03: 129 in the room picture, 76 to 73 in the
+held take). So each held frame keeps its own slow part (the picture blurred at 4 px: its light, flicker and soft
+shadows) and takes the room's fine detail instead, brought to the frame's exposure, wherever nobody is (the put-back
+guard and 18 px more), nothing lives (`alive`), the take rendered the place, and the slow parts agree (within 8 grey
+levels in full, nothing from 14 up: a moving shadow edge or a new object keeps the take's own detail). The weight is
+feathered and smoothed over frames, so nothing blinks; people's pixels are exactly the take's. `hold.detail` says
+"room" and `hold.detail_share` how much of the picture got it. `"detail": "take"` on a shot keeps the take's own detail
+everywhere; without a room picture it does not run. The raw render is kept as
 `clips/_raw/<take>.unheld.mp4`, the record gets `hold` (how far the camera had gone, how much was put back) and
 `camera` (where the camera is after: it must be within 3 percent in size and 2 percent of the width of the still, or
 the take fails). A take that needs more than 28 percent of its room put back has wandered too far and fails (the wide proof take needed 16).
@@ -483,10 +492,13 @@ place, the take's own beside the boy). It passed. Four tests now catch a camera 
    F02 3.4, F01 2.6 (bad); A03 1.0 to 1.26, P01 0.14, P02 and T02 0.0 (good). Where `alive` covers most of the
    picture (over 80 percent, or `"all"`), these measurements keep the living keypoints: trunks, benches and ground
    are all there is to tell that the camera moved (`hold.travel_kept_alive`).
-3. **The camera pulled back.** Under **x0.92** against the still the take fails: *the camera pulled back x0.NN:
-   taking it back would enlarge the picture and blur it*. The round-2 street take pulled back to x0.835; held, the
-   car's sharpness (Laplacian variance) fell from 1215 in the still to 920 at the first frame and 365 at the last.
-   A push-in (up to x1.30) shrinks the frame and loses nothing.
+3. **The camera pulled back.** Under **x0.84** against the still the take fails: *the camera pulled back x0.NN:
+   taking it back would enlarge the picture and blur it*. Between x0.84 and x0.92 it is held, the background gets the
+   room's detail like any held take, and the record says `hold.flags`: *the people are enlarged by that much*. Most of
+   the softness of such takes is the video model's own, held or not (the round-2 street take, x0.835: the car 1216 in
+   the still, 884 / 667 / 394 raw at frames 0 / 60 / 120); the walker, enlarged x1.17 to x1.2, measured about what the
+   raw take has (S02: 270 / 214 held against 331 / 200 raw at frames 60 / 120) and is soft but clean. A push-in (up to
+   x1.30) shrinks the frame and loses nothing.
 4. **The room keeps changing more and more.** Always, measured travel or not: when the share put back over the last
    third of the take is more than **0.17** above the first third's and over **0.20**, the take fails
    (`hold.put_back_first_third`, `hold.put_back_last_third`; the forest dolly +0.21 to 0.25, good takes up to +0.13).

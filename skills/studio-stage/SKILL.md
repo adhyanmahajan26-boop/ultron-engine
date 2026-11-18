@@ -43,10 +43,12 @@ MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
 - A take on a staged still is held to it, and fails four tests: a camera that **travelled** (near things grew more
   than 5 percent a second against far ones, `hold.travel_rate_per_s` in the take's record); one that **moved through
   the place** (the near ground slid more than 1.5 percent of the picture's height a second against the far
-  background, `hold.slide_rate_per_s`: a rise or a sideways track); one that **pulled back** under x0.92 (taking it
+  background, `hold.slide_rate_per_s`: a rise or a sideways track); one that **pulled back** under x0.84 (taking it
   back blurs it); and a room that keeps changing more and more (put back over the last third more than 0.17 above the
   first third's and over 0.20). Render again with a camera that stays put; a wanted move needs a layout clip from the
   blockout. A forest declared `"alive": "all"` still has its trunks and ground measured for these.
+- A held take keeps the plate's sharpness where nobody is and nothing lives (the video model softens backgrounds as a
+  take goes on): `hold.detail` "room". `"detail": "take"` on a shot keeps the take's own detail everywhere.
 - Trees, water, fire, screens, flags, curtains in wind: declare them `"alive"` on the location in bible.json (`"all"`
   or boxes `[x0, y0, x1, y1]` of the plate; a still or shot may override, `false` switches off), or the hold freezes
   them. There only a new or vanished object is put back; leaves keep moving.

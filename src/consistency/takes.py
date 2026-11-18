@@ -256,7 +256,9 @@ def hold_take(scene, shot, out, log=print):
         old = cv2.imread(str(ap), cv2.IMREAD_GRAYSCALE) if ap.exists() else None
         if old is None or old.shape != al.shape or (old != al).any(): cv2.imwrite(str(ap), al)      # the picture beside the still is always what the hold used
     elif ap.exists() and not own: log(f"[take] {shot['id']}: nothing is alive in {shot['still']} now: its old living parts moved aside as {_aside(ap).name}")
-    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"), horizon=hz, alive=al)
+    dt = shot.get("detail", "room")
+    if dt not in ("room", "take"): raise ValueError(f"shot {shot['id']}: \"detail\" is {dt!r}; it is \"room\" (the default: where nobody is and nothing lives, the plate's fine detail) or \"take\" (the take's own everywhere)")
+    tmp = out.with_suffix(".held.mp4"); rep = hold.hold_clip(src, sp, tmp, log=lambda *_: None, room=rm, people=sp.with_name(f"{shot['still']}.people.png"), horizon=hz, alive=al, detail=dt)
     rep["horizon_from"] = hz_from if hz is not None else f"none ({hz_from}): 0.5 of the height assumed"
     if al is not None: rep["alive_from"] = "the shot" if own else ("the still" if "alive" in spec else "the location")
     if rep.get("ok") and tmp.exists():
