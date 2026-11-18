@@ -660,7 +660,7 @@ passed. The take checks now follow every prop a staged still's people hold throu
 | --- | --- | --- | --- | --- | --- |
 | A03 s1148 (held) | 0.33 | 0.28 | 0.41 | 0 | fails: size, shape |
 | A03 s2148 | 0.20 | 0.19 | 0.42 | 0 | fails: size, shape |
-| A03 s3148 | 0.36 | 0.25 | 0.37 | 0 | fails: size, shape |
+| A03 s3148 | 0.36 | 0.24 | 0.36 | 0 | fails: size, shape |
 | B02 s1148 / s2148 / s3148 | | | | | not judged: the colour model cannot tell the doll at night (0.51, 0.50, 0.52) |
 | A03 s1148 anchored at 0.7 (the doll stays on the floor, untouched) | 1.00 | 0.92 | 0.22 | 0 | passes |
 
