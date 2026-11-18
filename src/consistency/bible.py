@@ -486,7 +486,7 @@ class Bible:
                 log(f"[bible] {cid}/{cos}: no readable face and not \"seed\": true: allowed, built by the edit from the seed, judged BY EYE (the first whole one of {self.BY_EYE_N} candidates; the others stay as costume_{cos}.cand<N>.png). "
                     "Give the costume \"seed\": true when the seed already shows it")
                 hid = self.hidden(cid, cos); hs = f" {hid}" if hid else ""      # what hides the face, as a sentence of its own (a person; 18 Nov 2026)
-                base = (f"{c['keep']} Same person, now wearing {cs['desc']}.{hs} {cs.get('pose', 'Waist-up portrait, standing, facing the camera, arms relaxed, neutral calm expression, mouth closed')}, {STUDIO}")
+                base = (f"{c['keep']} Same person, now wearing {cs['desc']}.{hs} {cs.get('pose', 'Waist-up portrait, standing, facing the camera, arms relaxed')}, {STUDIO}")      # a hidden face: no "neutral calm expression, mouth closed", those words ask the edit for a face (18 Nov 2026)
                 r = self._first_whole([self.seed(cid)], [base + t for t in TWEAKS], out, self.look_of(self.seed(cid)), log, face_check=self.hides_person_face(cid, cos))
             else:
                 base = (f"{c['keep']} Same person, now wearing {cs['desc']}. {cs.get('pose', 'Waist-up portrait, standing, facing the camera, arms relaxed, neutral calm expression, mouth closed')}, {STUDIO}")
