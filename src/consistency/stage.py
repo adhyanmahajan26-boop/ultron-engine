@@ -280,12 +280,14 @@ def _gain(before, after, keep):
     return np.array([float(np.clip(np.median((before[..., c][k].astype(np.float32) + 6.0) / (after[..., c][k].astype(np.float32) + 6.0)), 0.4, 2.5)) for c in range(3)], np.float32)
 
 
-def measure(before, after, t_in_crop, taken=None):
+def measure(before, after, t_in_crop, taken=None, whole=False):
     """The figure the edit drew. The segmentation matte finds whole people (dark trousers on a dark floor included,
     which a before/after difference loses: first night test, 18 Nov 2026, measured a man as head-to-hips and shrank
     him); the difference only says which matte area is NEW. before, after: BGR at the same size. t_in_crop: the
-    target box in these pixels. taken: 1 where people drawn earlier are (they are not the new figure).
-    -> {"box", "mask" (uint8, the whole figure), "soft" (the matte, 0..1)} or None"""
+    target box in these pixels. taken: 1 where people drawn earlier are (they are not the new figure). whole: also every
+    other new part that overlaps the target and lies below the chosen one (a sitter cut in two by a tabletop: CAFE_TWO,
+    19 Nov 2026, NAINA's torso and her lap and legs were two parts, and only the torso was laid: a figure floating
+    behind the table over an empty chair). -> {"box", "mask" (uint8, the whole figure), "soft" (the matte, 0..1)} or None"""
     m = compose.matte(after)
     if m is None: return None
     solid = (m > 0.5).astype(np.uint8)
@@ -301,6 +303,12 @@ def measure(before, after, t_in_crop, taken=None):
         if best is None or score > best[0]: best = (score, k, [x, y, x + w, y + h])
     if best is None or best[0] <= 0: return None
     mask = (lab == best[1]).astype(np.uint8)
+    if whole:
+        for k in range(1, n):
+            x, y, w, h, a = [int(v) for v in st[k]]
+            if k == best[1] or a < 0.006 * solid.size or changed[lab == k].mean() < 0.2 or y < best[2][1]: continue
+            if min(x + w, t_in_crop[2]) - max(x, t_in_crop[0]) > 0 and min(y + h, t_in_crop[3]) - max(y, t_in_crop[1]) > 0:
+                mask |= (lab == k).astype(np.uint8); b_ = best[2]; best = (best[0], best[1], [min(b_[0], x), min(b_[1], y), max(b_[2], x + w), max(b_[3], y + h)])
     # Is the room still the room? Away from every figure, the light-and-dark pattern of the edit against the cut's
     # (measured: 0.57 to 0.87 where the edit added a person to the room, 0.04 where it painted a new room).
     away = (cv2.dilate(solid, np.ones((61, 61), np.uint8)) == 0)
@@ -564,7 +572,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             q.update(error=str(e)[:160], why="the edit failed"); sent.pop(); continue      # nothing came back: the same cut may be sent again
         after = cv2.resize(cv2.imread(str(ap)), (ew, eh)); tin = [(t["cx"] - t["width"] / 2 - X0) * kx, (t["top"] - Y0) * ky, (t["cx"] + t["width"] / 2 - X0) * kx, (t["bottom"] - Y0) * ky]
         tk = cv2.resize(taken[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_NEAREST); tkm = np.zeros_like(tk) if alone else tk      # alone: nobody else is in this cut
-        got = measure(before, after, tin, tkm)
+        got = measure(before, after, tin, tkm, whole=seated)
         if got is None:
             q.update(found=False, why="nobody new was found in the edit"); log(f"[stage] {cid} try {n}: nobody new found in the edit"); continue
         q["room_kept"] = round(got.get("room_kept", 1.0), 2)
