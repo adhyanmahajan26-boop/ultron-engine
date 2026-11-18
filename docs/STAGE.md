@@ -131,6 +131,8 @@ Preview before spending an edit, then build:
 
 The still gets a layout record `stills/<NAME>.scale.json` in the same form as a blockout's projection file, so every
 size check that exists reads it: `scale.bodies` on the still, and on every take that starts from it.
+The face size it expects (`ipd_px`) is the character's own, as their full-length master has it (`Bible.face_ratio`,
+eye distance as a share of body height), not the textbook 63 mm: ISHAAN's is 0.068 m at 1.22 m (docs/SCALE.md).
 
 ## People in bed (lying, sitting up under the covers): not with this recipe
 

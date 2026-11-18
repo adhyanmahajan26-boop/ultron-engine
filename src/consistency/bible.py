@@ -123,6 +123,40 @@ class Bible:
         """How many faces in a picture may belong to things: the props named that have a face."""
         return sum(1 for p in (names or []) if self.prop_has_face(p))
 
+    FACE_RATIO = (0.025, 0.075)      # eye distance as a share of body height that is believed (an adult about 0.04, a big-headed child 0.055)
+
+    def face_ratio(self, cid, costume=None):
+        """The character's own eye distance as a share of their body height, read from their full-length FRONT master
+        (body_<costume>.png: the largest face, the distance between its first two key points; the body's height is the
+        row extent of alpha > 128 in body_<costume>.rgba.png). The textbook 63 mm (56 mm for a child) is not what was
+        approved: NAINA 0.0406 / 0.0413 (day / night), KABIR 0.0386 / 0.0441, ISHAAN 0.0549 / 0.0555, a big-headed boy
+        (0.068 m at 1.22 m) by design (Flat 1104, 18 Nov 2026). costume: that costume's master, else the median over the
+        costumes that have one. Kept in bible/face_ratios.json by character and costume with the masters' sha.
+        -> float, or None (no full-length master, no face in it, or a share outside FACE_RATIO: the cache says why)"""
+        coss = [costume] if costume else list(self.chars.get(cid, {}).get("costumes", {}))
+        cp = self.D / "face_ratios.json"; cache = json.loads(cp.read_text()) if cp.exists() else {}; got = []; changed = False
+        for cos in coss:
+            p, pa = self.M / cid / f"body_{cos}.png", self.M / cid / f"body_{cos}.rgba.png"
+            if not (p.exists() and pa.exists()): continue
+            h, ha = sha(p), sha(pa); e = cache.get(cid, {}).get(cos)
+            if not e or e.get("sha") != h or e.get("rgba_sha") != ha:
+                from . import facefix as ff
+                try: dets = ff.detect_kps(cv2.imread(str(p))); al = cv2.imread(str(pa), cv2.IMREAD_UNCHANGED)
+                except Exception: continue
+                rows = np.nonzero((al[..., 3] > 128).any(1))[0] if (al is not None and al.ndim == 3 and al.shape[2] == 4) else []
+                e = {"sha": h, "rgba_sha": ha, "ratio": None}
+                if not dets: e["why"] = "no face in the full-length master"
+                elif not len(rows): e["why"] = "no body in the alpha of the cut-out"
+                else:
+                    f = max(dets, key=lambda d: d["box"][2] - d["box"][0]); eye = float(np.linalg.norm(f["kps"][1] - f["kps"][0])); body = int(rows.max() - rows.min() + 1); r = eye / body
+                    e.update(eye_px=round(eye, 1), body_px=body)
+                    if self.FACE_RATIO[0] <= r <= self.FACE_RATIO[1]: e["ratio"] = round(r, 5)
+                    else: e["why"] = f"eye distance {r:.4f} of the body height is outside {self.FACE_RATIO[0]} to {self.FACE_RATIO[1]}: not believed"
+                cache.setdefault(cid, {})[cos] = e; changed = True
+            if e.get("ratio"): got.append(float(e["ratio"]))
+        if changed: cp.write_text(json.dumps(cache, indent=1))
+        return float(np.median(got)) if got else None
+
     def resolve(self, ref):
         """'char:MEERA/night' | 'char:MEERA' (seed) | 'view:MEERA/left' | 'loc:KITCHEN/night' | 'prop:NECKLACE' -> path"""
         kind, _, rest = ref.partition(":")

@@ -79,15 +79,30 @@ def ipd_m(h):
     return STD["ipd_adult_m"] if h >= 1.4 else STD["ipd_child_m"]
 
 
+def ipd_for(bible, plan, cid, costume=None, h=None):
+    """The eye distance a character's face must have, in metres: their own, as their full-length master has it
+    (Bible.face_ratio x height), when both are known; else the textbook ipd_m(h). The textbook is not the approved
+    cast: ISHAAN is a big-headed boy (0.068 m at 1.22 m, not 0.056), and his face in A02_MOTHER_SON read x1.37 the size
+    the layout gave and x1.15 against his master (18 Nov 2026). costume: that costume's master first, then the median
+    over his costumes. h: the height the person is sized at (default: the plan's)."""
+    h = h or height_of(plan, cid); r = None
+    try: r = (bible.face_ratio(cid, costume) or (bible.face_ratio(cid) if costume else None)) if bible is not None else None
+    except Exception: r = None
+    return r * h if (r and h) else ipd_m(h or 1.65)
+
+
 def _faces(frame, gallery, chars, prev):
-    """Faces with eye points, matched to characters and tracked. -> {cid: {"eye": (x, y), "ipd": px, "yaw": ...}}"""
+    """Faces with eye points, matched to characters and tracked. -> {cid: {"eye": (x, y), "ipd": px, "yaw": ..., "roll",
+    "box", "mouth": px from the eye line's midpoint to the mouth line's midpoint, "size": facefix.face_size (a size that
+    does not shrink when the head turns)}}"""
     from . import facefix as ff
     got = ff.track_assign(ff.detect_kps(frame), gallery, list(chars), prev); out = {}
     for c, f in got.items():
         if f is None: continue
         le, re_, nose = f["kps"][0], f["kps"][1], f["kps"][2]; ipd = float(np.linalg.norm(re_ - le))
         yaw = float((nose[0] - (le[0] + re_[0]) / 2) / (ipd + 1e-6)); roll = float(abs(re_[1] - le[1]) / (ipd + 1e-6))
-        out[c] = {"eye": ((le[0] + re_[0]) / 2, (le[1] + re_[1]) / 2), "ipd": ipd, "yaw": yaw, "roll": roll, "box": f["box"]}
+        out[c] = {"eye": ((le[0] + re_[0]) / 2, (le[1] + re_[1]) / 2), "ipd": ipd, "yaw": yaw, "roll": roll, "box": f["box"],
+                  "mouth": float(np.linalg.norm((f["kps"][3] + f["kps"][4]) / 2 - (le + re_) / 2)), "size": ff.face_size(f)}
     return out, {c: v for c, v in got.items() if v is not None} or prev
 
 
@@ -264,10 +279,19 @@ def plate_view(scene, shot):
     return (plate, cam) if cam else None
 
 
+FACING_YAW = 0.12           # a look that faces us: nose offset under this many eye distances ...
+FACING_MOUTH = (0.85, 1.35)  # ... and the eye line to the mouth line this many eye distances (under: lowered or raised; over: turned)
+
+
 def against_layout(frames, side, gallery, chars, T):
-    """Check 'layout': each face against where the blockout's dummy is (size and place), frame by frame."""
+    """Check 'layout': each face against where the layout's person is (size and place), frame by frame. The face's
+    size is one that does not shrink when the head turns (facefix.face_size: the eye distance or 0.95 x the eye line to
+    the mouth line, the larger). Too BIG fails: a turned head only gets smaller. Too SMALL fails only when the looks
+    that face us and are level say so as well, on at least 3 of them; otherwise it is a flag and the figure judges the
+    size. A02_MOTHER_SON (18 Nov 2026): NAINA, head turned about 35 degrees and lowered, read x0.78 and failed, while
+    her figure was x0.90. -> {"people": {cid: {"frames", "facing" (looks facing us), "size_x", "off_by"}}, "problems", "flags"}"""
     res = {"people": {}, "problems": [], "flags": []}; W = frames[0].shape[1]; H = frames[0].shape[0]; sw = side.get("size", [1024, 576])[0]
-    ids = [c for c in chars if c in side.get("people", {})]; prev = {}; rows = {c: {"ratio": [], "pos": []} for c in ids}
+    ids = [c for c in chars if c in side.get("people", {})]; prev = {}; rows = {c: {"ratio": [], "pos": [], "facing": []} for c in ids}
     for key, snap in sorted(side["frames"].items(), key=lambda kv: int(kv[0])):
         i = int(key)
         if i >= len(frames): break
@@ -276,15 +300,21 @@ def against_layout(frames, side, gallery, chars, T):
             e = snap["people"].get(c)
             if not e or not e.get("in_front") or c not in got: continue
             g = got[c]
-            if abs(g["yaw"]) > 0.22 or g["ipd"] < 12: continue
-            rows[c]["ratio"].append(g["ipd"] / (e["ipd_px"] * W / sw)); rows[c]["pos"].append(float(np.hypot(g["eye"][0] / W - e["eye"][0], (g["eye"][1] / H - e["eye"][1]) * H / W)))
+            if abs(g["yaw"]) > 0.22 or g["ipd"] < 12: continue      # beyond 0.22 the key points of a face near profile are not trusted for its size; under 12 px too small to read
+            r_ = g["size"] / (e["ipd_px"] * W / sw); rows[c]["ratio"].append(r_); rows[c]["pos"].append(float(np.hypot(g["eye"][0] / W - e["eye"][0], (g["eye"][1] / H - e["eye"][1]) * H / W)))
+            if abs(g["yaw"]) <= FACING_YAW and FACING_MOUTH[0] <= g["mouth"] / max(1e-6, g["ipd"]) <= FACING_MOUTH[1]: rows[c]["facing"].append(r_)
     for c, r in rows.items():
+        nf = len(r["facing"])
         if len(r["ratio"]) < 3:
-            res["people"][c] = {"frames": len(r["ratio"])}; continue
+            res["people"][c] = {"frames": len(r["ratio"]), "facing": nf}; continue
         ratio, pos = float(np.median(r["ratio"])), float(np.median(r["pos"]))
-        res["people"][c] = {"frames": len(r["ratio"]), "size_x": round(ratio, 2), "off_by": round(pos, 3)}
+        res["people"][c] = {"frames": len(r["ratio"]), "facing": nf, "size_x": round(ratio, 2), "off_by": round(pos, 3)}
         lo, hi = T["scale_ratio"]
-        if not lo <= ratio <= hi: res["problems"].append(f"{c} is x{ratio:.2f} the size the scaled layout gives (allowed {lo}-{hi}): out of proportion with the room")
+        if ratio > hi: res["problems"].append(f"{c} is x{ratio:.2f} the size the scaled layout gives (allowed {lo}-{hi}): out of proportion with the room")
+        elif ratio < lo:
+            fr = float(np.median(r["facing"])) if r["facing"] else None
+            if nf >= 3 and fr < lo: res["problems"].append(f"{c} is x{ratio:.2f} the size the scaled layout gives (x{fr:.2f} on the {nf} looks facing us; allowed {lo}-{hi}): out of proportion with the room")
+            else: res["flags"].append(f"{c}'s face reads x{ratio:.2f} the size the layout gives, but the head is turned or lowered ({nf} of {len(r['ratio'])} looks facing us): size judged by the figure")
         if pos > T["scale_pos"]: res["flags"].append(f"{c} stands {pos * 100:.0f}% of the frame width from the place in the layout")
     return res
 

@@ -45,14 +45,15 @@ FACING = {"camera": "facing the camera", "left": "turned a little toward the lef
           "away_left": "seen from behind, turned a little to the left", "away_right": "seen from behind, turned a little to the right"}
 
 
-def target(person, cal, plan_h, W, H):
+def target(person, cal, plan_h, W, H, ipd_m=None):
     """Where a person's figure must be, from the calibration. -> {"top", "bottom" (rows, px), "cx", "span" (px),
     "width" (px), "top_m" (metres the figure rises above its base), "raise_m", "ipd_px" (eye distance the face must
-    have, px of the picture W x H)}"""
+    have, px of the picture W x H)}. ipd_m: the character's own eye distance in metres (scale.ipd_for, from their
+    full-length master); without it the textbook 63 mm (55 mm under 1.4 m)."""
     h = float(person.get("height_m") or plan_h); posture = person.get("posture", "standing"); seat = float(person.get("seat_m", 0.45))
     raise_m, own = POSTURE[posture](h, seat); x, y = person["at"]; top = cal.top(own, y, raise_m) * H; bottom = cal.row(y, raise_m) * H; span = bottom - top
     wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95}.get(posture, 0.5)
-    width = span * wide; ipd = (0.063 if h >= 1.4 else 0.055) * cal.ppm(y) * H
+    width = span * wide; ipd = (ipd_m or (0.063 if h >= 1.4 else 0.055)) * cal.ppm(y) * H
     return {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd}
 
 
@@ -178,6 +179,11 @@ def _ratio(got, t, person, cal, box, k, clipped, H, eh):
     return float((bot_f - top_f) / max(1.0, want)), figbox
 
 
+def costume_of(scene, person):
+    """The costume a person of a staged still wears: their own "costume", else the scene cast's."""
+    cid = person["char"]; return person.get("costume") or (scene.cast.get(cid) if isinstance(scene.cast.get(cid), str) else None)
+
+
 def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None):
     """One person drawn into the picture `base` (BGR: the plate at film size, or for a closer "frame" the whole plate
     enlarged so that the frame is film size, see canvas()). person["at"] and cal are the plate's (shares of base).
@@ -186,8 +192,8 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     LIMIT (the picture is then returned unchanged)."""
     from . import imagegen, facefix as ff, faces, scale
     b = scene.bible; H, W = base.shape[:2]; cid = person["char"]; plan = scale.load_plan(scene.P) or {}; c = b.chars[cid]
-    h = scale.height_of(plan, cid) or float(person.get("height_m") or 1.65); t = target(person, cal, h, W, H)
-    cos = person.get("costume") or (scene.cast.get(cid) if isinstance(scene.cast.get(cid), str) else None)
+    h = scale.height_of(plan, cid) or float(person.get("height_m") or 1.65); cos = costume_of(scene, person)
+    t = target(person, cal, h, W, H, ipd_m=scale.ipd_for(b, plan, cid, cos, h))      # the face size the character's own master has: it feeds the two-people check and _face_of
     back = person.get("facing", "camera").startswith("away"); ref = b.M / cid / f"body_{cos}{'_back' if back else ''}.png"
     if not ref.exists(): ref = b.M / cid / f"body_{cos}.png"
     if not ref.exists(): ref = b.M / cid / f"costume_{cos}.png" if cos and (b.M / cid / f"costume_{cos}.png").exists() else b.seed(cid)
@@ -237,7 +243,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     if person.get("holds"):
         pid = person["holds"]; pspec = b.spec["props"][pid]; desc = pspec.get("desc", "the " + pid.lower()); pname = pspec.get("name", "the " + pid.lower().replace("_", " ")); where = person.get("holds_at", "chest")
         size_m = float(pspec.get("size_m") or 0.26 * h); px_per_m = cal.ppm(person["at"][1]) * H * ky; ys, xs = np.nonzero(got["mask"]); y0f, y1f = int(ys.min()), int(ys.max()); hf = y1f - y0f + 1; done = None
-        try: fd = _face_of(ff.detect_kps(after), got["box"], scale.ipd_m(h) * px_per_m)
+        try: fd = _face_of(ff.detect_kps(after), got["box"], t["ipd_px"] * ky)
         except Exception: fd = None
         ztop = int(fd["box"][3] + 0.35 * (fd["box"][3] - fd["box"][1])) if fd is not None else int(y0f + 0.24 * hf); zbot = int(y0f + 0.86 * hf)
         zone = np.zeros(after.shape[:2], np.float32); zone[ztop:zbot] = 1.0; zone = cv2.GaussianBlur(zone, (0, 0), max(4.0, 0.025 * hf))      # only hands and trunk may change: the head, the hair and the feet stay the accepted drawing
@@ -341,13 +347,14 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     return np.clip(out, 0, 255).astype(np.uint8), rec, mask
 
 
-def sidecar(people, recs, cal, plan, W, H, bottom=None):
+def sidecar(people, recs, cal, plan, W, H, bottom=None, scene=None):
     """The staged still as a layout record, in the form the size checks read (the same as a blockout's projection
     file): where each person's head, eyes and feet are and how large the face must be. The place is where the figure
     was actually drawn; the SIZE is what the calibration demands there. No lens is known, so "cam" is empty.
     people, recs, cal: in the still's own picture (W x H). bottom: the row (px of the still) of the bottom edge of the
     picture the people were drawn on (the plate's own bottom edge; below H for a closer "frame"); a figure that reaches
-    it has its feet cut off there."""
+    it has its feet cut off there. scene: the face size ("ipd_px") is then the character's own, as their full-length
+    master has it (scale.ipd_for); without it the textbook 63 / 56 mm."""
     from . import scale
     out = {"size": [W, H], "source": "stage", "calib": {"horizon_y": cal.yh, "cam_height_m": cal.hc}, "people": {}, "frames": {"0": {"cam": None, "people": {}}}}
     for p, r in zip(people, recs):
@@ -359,7 +366,7 @@ def sidecar(people, recs, cal, plan, W, H, bottom=None):
         out["people"][cid] = {"height_m": h}
         out["frames"]["0"]["people"][cid] = {"in_front": True, "posture": posture, "top_y": round(top_y, 4), "feet_y": round(fy, 4), "feet": [round((x0 + x1) / 2 / W, 4), round(fy, 4)],
                                              "eye": [round(r.get("head_x", (x0 + x1) / 2) / W, 4), round(top_y + 0.06 * h * k, 4)], "eye_m": round(scale.eye_m(h, posture if posture in ("standing", "sitting", "sitting_up", "lying") else "sitting", seat), 3),
-                                             "ipd_px": round(scale.ipd_m(h) * k * H, 2), "drawn": {"figure": r["figure"], "size_x": r["size_x"]}}
+                                             "ipd_px": round((scale.ipd_for(scene.bible, plan, cid, costume_of(scene, p), h) if scene is not None else scale.ipd_m(h)) * k * H, 2), "drawn": {"figure": r["figure"], "size_x": r["size_x"]}}
     return out
 
 
@@ -466,7 +473,7 @@ def build(scene, name, spec, out, log=print, dry=False):
         rep["chars"][p["char"]] = {"face": bool(big and front), "posture": p.get("posture", "standing"),
                                    **({} if (big and front) else {"why": "turned away from the camera" if not front else f"small in this frame (about {ipd:.0f} px between the eyes): identity {rec.get('identity')} was measured in the staged crop"})}
     if fr_: rep["people"] = [_to_frame(r, ox, oy) for r in rep["people"]]      # from the enlarged plate to the frame's pixels, which is what other code reads
-    side = sidecar(people_f, rep["people"], cal_f, plan, W, H, bottom=Hc - oy); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
+    side = sidecar(people_f, rep["people"], cal_f, plan, W, H, bottom=Hc - oy, scene=scene); sp = pathlib.Path(out).parent / f"{name}.scale.json"; sp.write_text(json.dumps(side, indent=1)); rep["sidecar"] = str(sp)
     cv2.imwrite(str(pathlib.Path(out).parent / f"{name}.people.png"), win(taken) * 255)      # where the still has people: a take held on this still never has the room put back there
     cv2.imwrite(str(out), win(base)); rep["ok"] = not rep["problems"]; rep["extra_faces"] = scene.bible.prop_faces([p["holds"] for p in people if p.get("holds")])
     (work / "stage.json").write_text(json.dumps(rep, indent=1)); return rep

@@ -307,3 +307,28 @@ are kept in `blockouts/scaled/unadopted/`), then `calib solve`, then a person re
 Smaller fixes of the same day: identity is compared as it is printed (0.4496 against a bar of 0.45 passed as "0.45"
 and failed as "0.45 < 0.45"); the movement match of a layout that hardly moves is `None`, not a number from flow noise
 (a near-static shot scored -0.92).
+
+## 18 Nov 2026: faces are sized by the character's own master, and a turned head is not a small head
+
+The layout check (`scale.against_layout`) failed the staged still A02_MOTHER_SON (living room, daylight) on two bodies
+that were right (figures x0.90 and x0.88): "NAINA is x0.78" and "ISHAAN is x1.37 the size the scaled layout gives".
+Two causes. The face size the layout record expects (`ipd_px`) came from textbook eye distances (63 mm, 56 mm for a
+child); the approved cast is not the textbook: from the full-length masters the eye distance is 0.0406 / 0.0413 of the
+body height for NAINA (day / night), 0.0386 / 0.0441 for KABIR and 0.0549 / 0.0555 for ISHAAN, a big-headed boy by
+design (0.068 m at 1.22 m). And NAINA's head is turned and lowered, so her eye distance in the picture is foreshortened.
+
+- `Bible.face_ratio(cid, costume)` reads that share from the front full-length master (kept in
+  `bible/face_ratios.json` by the masters' sha; outside 0.025 to 0.075 it is not believed). `scale.ipd_for` turns it
+  into metres with the plan's height (the textbook value when either is missing). A staged still's layout record and
+  the stage's own face filters use it.
+- The check measures a face by a size that does not shrink when the head turns (`facefix.face_size`: the eye distance
+  or 0.95 x the eye line to the mouth line, the larger). Too big fails as before: a turned head only gets smaller.
+  Too small fails only when the looks that face us and are level (|yaw| <= 0.12, eye line to mouth line 0.85 to 1.35
+  eye distances) are too small as well, on at least 3 of them; otherwise it is a flag and the figure judges the size.
+  The record says per person how many looks faced us (`facing`).
+- A02 now: ISHAAN x1.15, NAINA x0.91, no problem. A head 1.5 times too big for its master still fails (x1.72).
+- Blockout layout records are unchanged: their `ipd_px` still comes from the textbook constants in the Blender
+  projection, so on a blockout the face size is not yet the character's own (the turned-head rule applies there too).
+- The "facing us" test is rough: on A02 the boy, square to the camera, has his mouth line 0.82 eye distances below his
+  eyes (0.94 on his master) and counts as not facing; the woman, turned and tilted, reads yaw -0.08 and 1.30 and counts
+  as facing. Her face is measured right by its size either way.
