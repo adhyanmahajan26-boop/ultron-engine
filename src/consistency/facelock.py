@@ -27,6 +27,7 @@ from . import cfg
 MOUTH_KEEP = 0.70        # the locked mouth must move at least this share of the raw mouth (std of the opening over the take)
 REPAIR_BAR = 0.45        # a face frame (turned to the camera) under this on the independent scorer is repaired
 REPAIR_EASE = 2          # frames on each side of a repaired run that blend from the lock's swap into the repair's
+RECHOOSE = True          # step 2 of repair (another swap for the whole take); off only to test the frame-by-frame path alone
 CARRY_REACH = 8          # the nearest good frame a face is carried from is at most this many frames away
 INNER = [(66, 54), (62, 60), (70, 57)]      # 2d106det: inner upper lip / inner lower lip, left to right
 LIPS = list(range(52, 72))                   # 2d106det: the mouth (outer and inner lip contours, corners 52 and 61)
@@ -161,7 +162,7 @@ def repair(raws, outs, gots, chars, gallery, bible, srcs, models, detail, detail
         sc = _scores(outs, gots, c, bible); r = {"bar": bar, "face_frames": len(face), "readable": len(meas), "swap": cur, "before": _stats(sc, meas)}
         bad = [n for n in meas if sc[n][0] < bar]; r["bad_before"] = len(bad)
         # 2. another swap for the whole take
-        if len(bad) >= max(4, int(0.05 * len(meas))):
+        if RECHOOSE and len(bad) >= max(4, int(0.05 * len(meas))):
             probe = [bad[0], bad[len(bad) // 2], bad[-1]]; tri = {}
             for n in dict.fromkeys(probe):
                 for q in cands:
@@ -192,7 +193,7 @@ def repair(raws, outs, gots, chars, gallery, bible, srcs, models, detail, detail
         done = []; changed = set()
         def recipe(n, q, base):      # one candidate on raw frame n, laid over base, with the raw mouth where it is kept
             pic, m = ff.swap_one(raws[n], gots[n][c], q["src"], q["model"], detail, detail_scale); pic = ff.lay(base, pic, m)
-            return keep_mouth(raws[n], pic, landmarks(raws[n], gots[n][c]), gots[n][c]) if kept else pic
+            return keep_mouth(raws[n], pic, landmarks(raws[n], gots[n][c]), gots[n][c]) if (kept or c in talkers) else pic      # a speaker always keeps the raw mouth on a repaired frame: inswapper closes it (B04_s1162 frame 53: opening 0.013 against 0.073 raw)
         for n in bad:
             s0 = sc[n][0]; best = (s0, None, None)
             for q in cands:
@@ -202,7 +203,7 @@ def repair(raws, outs, gots, chars, gallery, bible, srcs, models, detail, detail
                 q = next((q for q in cands if q["name"] == cur), None)
                 if q is not None:
                     pic, m = ff.swap_one(outs[n], sc[n][1], q["src"], q["model"], detail, detail_scale)
-                    if kept: pic = keep_mouth(raws[n], pic, landmarks(raws[n], gots[n][c]), gots[n][c])
+                    if kept or c in talkers: pic = keep_mouth(raws[n], pic, landmarks(raws[n], gots[n][c]), gots[n][c])
                     f2 = ff._nearest(ff.detect_kps(pic), gots[n][c]); s = float(ff.second(pic, f2["kps"], c, bible)) if f2 is not None else 0.0
                     if s > best[0]: best = (s, pic, cur + " twice")
             if not (best[1] is not None and (best[0] >= bar or best[0] >= s0 + 0.05)):      # nothing new held it: the nearest good frame's face

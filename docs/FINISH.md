@@ -131,3 +131,69 @@ Follow-up the same day:
 - the probe frames are spread over the take: the time a character is seen is cut into thirds, and the best frame of
   each third is taken (TURN_B: 59, 83, 91; before: 83, 82, 91)
 - "model": "auto" works in the finish step's own face swap too (`finish_opts`)
+
+## 19 Nov 2026: a face lock for every shot whose people face the camera
+
+Talk shots on staged stills failed with "NAINA: face visible in only 0/20 sampled frames": faces 60 to 80 px wide are
+under the main check's 90 px, so nothing measured them, while the video model redrew them (A02_s1141: the mother 0.53
+against her master on frame 0, 0.05 to 0.37 from frame 8 on; the staged still had her at 0.77). So the turn machinery
+(`face_first`, the best-of-candidates swap, the record beside the raw) now runs on these shots too.
+
+```json
+{"id": "A02", "facelock": true}      also ["NAINA"], {"chars": [...], "model": "auto", "detail": 0.0, "repair": 0.45}, or false
+```
+Without the key the lock is ON for a shot that starts on a staged still in which someone faces the camera (detail 0.0,
+as the still's own face lock uses at this size); `"facelock": false` switches it off; `"turn"` keeps its own meaning
+and gets everything below as well. Code: `takes.lock_spec`, `consistency/facelock.py`, `facefix._fix_clip(repair=)`.
+
+After the swap (`facelock.repair`, recorded per person under "repair" in `clips/_raw/<take>.facefix.json`):
+- **score**: every frame where the face shows is scored by the independent scorer (glintr100). Frames turned to the
+  camera (|yaw| 0.38 or less) and 40 px wide or more are "readable"; under 0.45 they are bad.
+- **another swap for the whole take**: with 4 or more bad frames, every candidate is tried on three of them; one that
+  holds 0.45 there and beats the lock's swap by 0.10 is put on the whole take as a trial and kept when it leaves fewer
+  bad frames without a lower 20th percentile. One look over the take, not two faces taking turns: hyperswap kept the
+  boy's own light face on B04_s1162 and dropped to 0.34 to 0.49 whenever his mouth opened wide (frames 47 to 59 and 104
+  to 115); inswapper held 0.82 to 0.86 on the same frames.
+- **mouth**: the speaker's mouth opening (gap between the inner lips from the 106-point landmarks, `2d106det`, over the
+  face size) on the raw and the locked frames. The span (90th less 10th percentile) decides; the std reads kinder
+  (B04_s1162 with inswapper: std 0.76, span 0.57, by eye the lips opened half as wide). Under 0.70 of the raw, the raw
+  mouth (lips and 0.12 face size round them) is Poisson-blended back into the locked face. A speaker still under 0.70
+  fails the take.
+- **frame by frame**: a frame still bad is swapped again on its raw frame by every candidate (inswapper at any size)
+  and by the lock's swap twice over; the best is kept when it reaches the bar or gains 0.05, eased over 2 frames each
+  side. Still under: the face of the nearest good frame within 8, moved onto this frame's five landmarks (with the raw
+  mouth for a speaker).
+
+Matching faces to people changed too (`facefix.place_follow`): each person first keeps the face they had on their
+last fixed frame (box overlap 0.3+, of the layout's size or 0.8 to 1.25 of that face), and only the rest are matched by
+place. By place first, A02_s1141 handed the mother's face to the boy on frames 101 to 111 when he stepped out of his
+layout spot and she leaned into it (his master face on her, his own face left as drawn); and a camera that pushes in
+(B04, `"camera": "free"`) grew the face past twice the layout size, so the last 11 (s2162) and 29 (s1162) frames were
+never locked: those raw frames were the "min 0.33" and the drift of -0.20.
+
+Judging a small face: a face the main check cannot read (under 90 px) is judged on the LOCKED frames by the second
+scorer at the main check's bars (20th percentile 0.50, lowest frame 0.38, 5th percentile from 20 samples on, drift
+0.14), with "master face on N of M face frames" beside it, instead of failing "visible in only 0/20". Under 40 px it is
+a flag for the eye. Large faces keep every bar they had. The scale check also runs again on free-camera shots: a shot
+"camera" of "free" was read as a lens override and threw AttributeError on every take.
+
+Measured on copies (`python -m consistency.facelock FILM SCENE TAKE` writes `clips/<take>.locked.mp4`, the raw copy in
+`_raw/`, `<take>.locked.strip.jpg` and `.report.json`):
+
+| take | before (QC) | after: identity | mouth (speaker, locked / raw span) | result |
+|---|---|---|---|---|
+| A02_s2141 | NAINA, ISHAAN 0/20 | NAINA p20 0.77 min 0.76 drift 0.01 (61 px); ISHAAN 0.78 / 0.77 / 0.05 (77 px); lock 121/121 each | NAINA 0.78 (inswapper, no blend needed) | pass |
+| A02_s1141 | NAINA 0/20, ISHAAN 1/20, figure x0.80 | NAINA 0.79 / 0.79 / 0.02 (67 px); ISHAAN 0.75 / 0.69 / 0.11 (77 px); 121/121 | NAINA 0.84 | fails on the figure size only (x0.80 of the layout) |
+| B03_s2155 | NAINA 0/20, last word cut | NAINA 0.86 / 0.86 / 0.00 (73 px); 121/121 | 0.81 | fails on the cut last word only |
+| B04_s2162 | p20 0.82, min 0.33, drift 0.20 | p20 0.83, min 0.82, drift -0.01 (139 px) | 0.78 (hyperswap) | pass |
+| B04_s1162 | p20 0.36, min 0.31, drift 0.33 | p20 0.75, min 0.70, drift -0.02; whole take moved to inswapper (bad frames 15 -> 0) | 0.57 swap only -> 0.94 raw mouth kept (second scorer min 0.79 -> 0.73 for it) | pass |
+
+The frame-by-frame step was not needed on these five (the matching fix or the whole-take swap removed every bad
+frame first). Run alone on B04_s1162 (whole-take swap off, `facelock.RECHOOSE = False`): its 15 bad frames went from
+0.36 to 0.44 to 0.74 to 0.79 (inswapper on the raw frame, raw mouth kept), 12 neighbours eased, min 0.36 -> 0.47, p20
+0.49 -> 0.70, nothing under 0.45; but the boy then changes look on those runs of frames, which is why the whole-take
+swap is tried first. The carry from a good frame has not met a real take yet.
+Not solved: an inswapper face on a large face is softer than hyperswap (the
+18 Nov note), and the boy in B04_s1162 now looks like his master (darker, older brows) where the take had drawn a
+lighter child: correct by the scorers, a change a person should look at. The A02_s1141 boy still grows larger late in
+the take: that is the video model's size, failed by the scale check, not by identity.
