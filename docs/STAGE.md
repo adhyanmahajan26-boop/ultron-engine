@@ -83,7 +83,8 @@ at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with thei
 - `posture`: `standing`, `sitting` (on an edge, feet on the floor; give `seat_m`, the height of the seat),
   `sitting_floor`, `kneeling`, and for any place `walking`, `running`, `crouching`, `leaning` (see "Places that are
   not rooms"). All of them touch the floor, which is what the calibration measures from (or a level above it:
-  `level_m`). Someone IN bed is not staged: see "People in bed" below.
+  `level_m`). Someone IN bed is not staged: see "People in bed" below. Any other pose, and every animal: `free`
+  (see "Free poses, animals, people with no readable face").
 - `facing`: `camera`, `left`, `right`, `profile_left`, `profile_right`, `away`, `away_left`, `away_right`.
 - `holds`: a prop of the bible, with `"size_m"` on the prop in bible.json (its longest side). The prop's own master
   picture is cut out and laid on the person at that size, in front of the chest (`"holds_at": "chest"`, the default)
@@ -203,6 +204,36 @@ Usual heights to use as references (metres, from the ground to the top):
 | auto-rickshaw roof | 1.70 | motorbike seat | 0.80 |
 | kerb | 0.15 | one storey, floor to floor | 3.0 |
 | an adult already standing in the plate | 1.65 to 1.75 | | |
+
+## Free poses, animals, people with no readable face (18 Nov 2026)
+
+    {"char": "DOG", "at": [0.58, 0.86], "posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9, "facing": "profile_left"}
+    {"char": "KABIR", "at": [0.55, 0.9], "posture": "free", "pose": "crawls on hands and knees", "tall_m": 0.5, "wide_m": 1.2, "facing": "left"}
+
+- `"posture": "free"` is for any pose the list does not have, for animals and for people. `"pose"` says it in words
+  and goes into the prompt as it is: "{He} {pose}, {facing}." `"tall_m"` is the height in metres from the ground to
+  the top of the figure in that pose: the top of the target is `tall_m` above `at`. The size is fitted by arithmetic
+  as for the ground postures (scale 0.40 to 1.12 about the feet); nothing posture-specific is checked (no standing
+  width check, no seat). Missing `pose` or `tall_m` is refused with what to write. `"wide_m"` (optional) is how far
+  the figure reaches across the picture in metres (a dog side-on 0.9, a crawling man 1.2): the target box takes its
+  width from it (without it, half of `tall_m`), the cut is made to hold both the height and that width, and the size
+  is still read by height. Give it for anything long: without it a dog side-on gets a cut sized by its height and may
+  be drawn small and corrected in a second try.
+- An animal (`"kind": "animal"` in bible.json, `docs/CONSISTENCY.md`) may only be `free`; any other posture is refused
+  with an example. Facing `left`, `right`, `profile_left` or `profile_right` it is drawn from its side master (which
+  faces the left of the picture); facing to the right that master is mirrored left to right (`cv2.flip` about the
+  vertical axis, written to the still's work folder, the record says `"ref_mirrored": true`), and the prompt says the
+  direction in words anyway. `camera` uses the front master, `away` the back. Its prompt says "{It} looks exactly as
+  in the second picture." where a person's says "wears exactly the clothes of the second picture", and "falls on it"
+  for the light. An animal cannot `hold` a prop (that step draws hands round it): refused.
+- Someone whose face cannot be read in the costume worn (an animal, `"face": false` on the character or the costume):
+  drawn, measured, fitted, toned and clothes-checked like anyone; no face lock, no identity score, no "two people"
+  rejection on their account; the record says `"face": "no readable face in this costume: not locked, not scored"`,
+  the still's cast says `{"face": false, "why": "no face"}`, and the still is flagged
+  "<CHAR>: no readable face in this costume: who it is, is checked by eye".
+- What the checks then do and do not say: the size of the figure against the still's layout record is checked
+  (`scale.bodies`); identity, the face size and the same face twice are not, and each says so in a flag. A `"turn"`
+  shot naming them is refused. Look at every such still and take for who it is.
 
 ## What happens for each person (far ones first)
 
@@ -477,6 +508,9 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 | `the doll could not be put in his hands` | drop `holds` and say it in `doing`, or stage the person nearer the camera |
 | `X: identity 0.49 < 0.50 ..., measured in the staged crop` | the face is raised, lowered or in bad light: have them face the camera (`doing`: "his face toward the camera"), or stage them nearer the light |
 | `the plate ... is not calibrated` | `calib solve` for that location, look at the sheet |
+| `X is an animal: an animal's posture is "free" ...` | write `"posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9` (its height in that pose, its length side-on) |
+| `X is "posture": "free" without "pose" / a "tall_m" over 0` | say the pose in words and its height from the ground to the top of the figure in metres |
+| `X: no readable face in this costume: who it is, is checked by eye` (a flag) | look at the still: nothing measured who it is |
 
 ## What it cannot do
 
@@ -498,3 +532,7 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
   (near things growing more than 5 percent a second against far ones, `hold.travel_rate_per_s`) and needs a
   layout clip from the blockout.
 - A plate whose camera looks steeply down or up breaks the two-number model. Keep the horizon inside the picture.
+- A free pose has no body part at a known height: when the plate's bottom edge cuts it, the words only say that its
+  lowest part is not in the picture. Its eye height in the layout record (`eye_m`) is `tall_m` less 0.064 of the
+  character's height, which for an animal means nothing (no check reads it for someone with no readable face).
+- Nobody and nothing measures who an animal or a hidden face is. The clothes check only says the colours are its own.

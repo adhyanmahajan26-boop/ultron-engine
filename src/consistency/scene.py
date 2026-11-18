@@ -101,7 +101,27 @@ class Scene:
                     chars.setdefault(c, dict(v))
         for c, v in shot.get("chars", {}).items():
             chars[c] = dict(chars.get(c, {}), **v)
-        return chars
+        return self.faces_of(chars)
+
+    def face_of(self, cid, v=None):
+        """A cast entry ({"face", "why", ...}) as the bible has it: a character with no readable face in the costume
+        worn (bible.json "face": false on the character or the costume, or "kind": "animal") is face false with the why
+        "no face", whatever the scene says; it is treated like a back view wherever face identity or face size is
+        concerned (18 Nov 2026). The costume: the entry's own "costume" (a staged still records it), else the scene
+        cast's. Everyone else is returned as given (a copy). -> dict"""
+        v = dict(v or {})
+        if cid in self.bible.chars:
+            cos = v.get("costume") or (self.cast.get(cid) if isinstance(self.cast.get(cid), str) else None)
+            if not self.bible.reads_face(cid, cos): v.update(face=False, why="no face")
+        return v
+
+    def faces_of(self, chars):
+        """face_of for every entry of a cast dict. -> dict"""
+        return {c: self.face_of(c, v) for c, v in (chars or {}).items()}
+
+    def hands_of(self, chars):
+        """How many people of a cast have hands for the hand check: an animal ("kind": "animal") has none (18 Nov 2026). -> int"""
+        return sum(1 for c in chars if c not in self.bible.chars or self.bible.kind(c) != "animal")
 
     def take_path(self, shot_id, seed):
         return self.D / "clips" / f"{shot_id}_s{seed}.mp4"

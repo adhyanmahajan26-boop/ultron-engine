@@ -453,6 +453,7 @@ def check_take(scene, shot, frames, rows=None, view=None):
         if loose and shot.get("use") and shot["use"][0]: use_rows = {} if not loose.get("_still") else use_rows
         bd = bodies(use_rows, ref, T, list(chars) or None, (frames[0].shape[1], frames[0].shape[0]))
         out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"]}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]; out["_measured"] = bd["measured"]
+    out["flags"] += _faceless(chars, out.get("bodies"))
     if out["camera"]["overridden"] and not out["camera"]["why"]:
         out["flags"].append("the shot sets its own camera without saying why: the film camera is "
                             f"{plan['camera']['lens_mm']:.0f} mm at {plan['camera']['height_m']} m")
@@ -464,12 +465,19 @@ def check_take(scene, shot, frames, rows=None, view=None):
     out["ok"] = not out["problems"]; return out
 
 
+def _faceless(chars, bd):
+    """People with no readable face (why "no face", 18 Nov 2026): the face checks above (people, layout, room) leave
+    them out. Unless the check by whole figure measured them, say that their size was not checked. -> flags"""
+    got = {c for k in ((bd or {}).get("people") or {}) for c in k.split("+")}
+    return [f"{c}: no readable face, and no figure of {c} was measured: {c}'s size is checked by eye" for c, v in (chars or {}).items() if isinstance(v, dict) and v.get("why") == "no face" and c not in got]
+
+
 def check_still(scene, spec, img):
     """The 'people' and 'room' checks on one picture. -> {"problems", "flags", "pairs", "room"} or None without a plan."""
     plan = load_plan(scene.P)
     if plan is None:
         return None
-    seven = [img, img, img, img, img, img, img]; g = scene.bible.gallery(); chars = spec.get("chars", {})
+    seven = [img, img, img, img, img, img, img]; g = scene.bible.gallery(); chars = scene.faces_of(spec.get("chars", {}))      # no readable face in the bible: face false, why "no face" (18 Nov 2026)
     pp = people(seven, g, chars, plan, dict(scene.T), step=2); out = {"pairs": pp["pairs"], "problems": pp["problems"], "flags": pp["flags"]}
     sp = spec.get("_sidecar")
     if sp and pathlib.Path(sp).exists():      # a still made from a blocking: every face against the dummy it stands for, and against the room
@@ -486,7 +494,9 @@ def check_still(scene, spec, img):
                 out["bodies"] = {"people": bd["people"], "pairs": bd["pairs"]}; out["problems"] += bd["problems"]; out["flags"] += bd["flags"]
         except Exception as e:
             out["flags"].append(f"figure size check could not run ({type(e).__name__}: {e})")
+        out["flags"] += _faceless(chars, out.get("bodies"))
         return out
+    out["flags"] += _faceless(chars, None)
     pv = plate_view(scene, spec)
     if pv:      # the still stands on a plate from the blockout: how tall is each person against the room
         from .sets import Sets

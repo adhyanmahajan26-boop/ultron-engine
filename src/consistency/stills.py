@@ -48,7 +48,7 @@ def check_still(scene, img_path, spec, log=None):
     T = scene.T; g = scene.bible.gallery()
     im = faces.read(img_path); fs = [f for f in faces.detect(im) if f["det"] >= 0.55]
     fails, flags, ids = [], [], {}
-    chars = spec.get("chars", {})
+    chars = scene.faces_of(spec.get("chars", {})); spec = dict(spec, chars=chars)      # no readable face in the bible: face false, why "no face" (18 Nov 2026)
     facing = [c for c, v in chars.items() if v.get("face", True)]
     got, extras = faces.assign(fs, g, facing)
     need = spec.get("id_min", T["still_id"])
@@ -73,7 +73,7 @@ def check_still(scene, img_path, spec, log=None):
     if len(big_extras) > allowed and not spec.get("crowd"):
         fails.append(f"{len(big_extras)} extra face(s) in frame that are not in the shot's cast")
     hs = spec.get("hands", {})
-    hmax = hs.get("max", 2 * max(1, len(chars)) + 2 * scene.bible.prop_faces(spec["props"] if spec.get("props") is not None else scene.spec.get("props")))      # a doll has two hands of its own
+    hmax = hs.get("max", 2 * max(1, scene.hands_of(chars)) + 2 * scene.bible.prop_faces(spec["props"] if spec.get("props") is not None else scene.spec.get("props")))      # a doll has two hands of its own
     hres = hands.detect([img_path]).get(str(img_path)) or []
     hf, hfl, hstat = hands.judge([hres], hmax, hs.get("expected", False), hs.get("count"))
     fails += hf; flags += hfl
@@ -110,7 +110,7 @@ def _candidates(scene, name, refs, prompt, spec, tries, log, tag, post=None):
     out = scene.still_path(name); best = None; rows = []; n = 0
     need = spec.get("id_min", scene.T["still_id"])
     def good(r):
-        return r["ok"] and not [f for f in r["flags"] if "seen from behind" not in f] and r["score"] >= need + 0.06
+        return r["ok"] and not [f for f in r["flags"] if "seen from behind" not in f and ": no face," not in f] and r["score"] >= need + 0.06      # a face nobody can read is no reason to try another candidate (18 Nov 2026)
     for size in SIZES:
         for tw in TWEAKS:
             if n >= tries or (best and good(best[0])):

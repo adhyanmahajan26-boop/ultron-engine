@@ -184,10 +184,14 @@ def turn_chars(scene, shot, ts):
     must stay the master's. In the order the shot's cast has them, once each. (18 Nov 2026, P4_TURN T01: the still
     recorded NAINA as turned away, only people facing the camera were taken, the face went onto nobody over 121
     frames, her identity was not judged either, and a take with a stranger's face was accepted.) -> [char ids]"""
-    if ts.get("chars"): return list(dict.fromkeys(ts["chars"]))
-    def away(v):      # stage: "small in this frame", blockout: "too small in this frame". Someone lying down does not turn to the camera: name them in "turn" if they do
-        why = str(v.get("why") or "").lower(); return not v.get("face", True) and "small" not in why and "lying" not in why
-    return [c for c, v in scene.shot_chars(shot).items() if v.get("face", True) or away(v)]
+    cast = scene.shot_chars(shot)
+    if ts.get("chars"):
+        blind = [c for c in dict.fromkeys(ts["chars"]) if scene.face_of(c, cast.get(c)).get("why") == "no face"]      # 18 Nov 2026: a face that cannot be read cannot be locked
+        if blind: raise ValueError(f"\"turn\" names {', '.join(blind)}, who {'has' if len(blind) == 1 else 'have'} no readable face in this shot (bible.json \"face\": false or \"kind\": \"animal\"): a face that cannot be read cannot be locked. Take {'them' if len(blind) > 1 else blind[0]} out of \"turn\"")
+        return list(dict.fromkeys(ts["chars"]))
+    def away(v):      # stage: "small in this frame", blockout: "too small in this frame". Someone lying down does not turn to the camera: name them in "turn" if they do. No readable face at all ("no face", 18 Nov 2026): never
+        why = str(v.get("why") or "").lower(); return not v.get("face", True) and "small" not in why and "lying" not in why and why != "no face"
+    return [c for c, v in cast.items() if v.get("face", True) or away(v)]
 
 
 def turn_shot(scene, shot, ts):
@@ -446,7 +450,12 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
     base = shot.get("seed", sum(ord(ch) for ch in sid) * 7)
     rejected = set(json.loads(rec_p.read_text()).get("rejected", [])) if rec_p.exists() else set()
     done = 0; k = 0; retunes = 0
-    ts = turn_spec(shot); qshot = turn_shot(scene, shot, ts) if ts else shot      # from the turn step on, a turn shot's turn characters are people whose face shows
+    ts = turn_spec(shot)
+    try: qshot = turn_shot(scene, shot, ts) if ts else shot      # from the turn step on, a turn shot's turn characters are people whose face shows
+    except ValueError as e:      # "turn" on someone with no readable face: refused before a render is spent (18 Nov 2026)
+        rec = {"id": sid, "status": "blocked", "why": f"turn: {e}", "takes": []}
+        rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=1)); flag(scene, sid, rec["why"], [])
+        log(f"[take] {sid}: BLOCKED ({rec['why']})"); return rec
     while done < N and k < N + len(rejected) + 8:
         tag = take_tag(scene, shot)      # a take belongs to one exact prompt + start/end frame
         seed = base + 1000 * k; out = scene.D / "clips" / f"{sid}_s{seed}_{tag}.mp4"
