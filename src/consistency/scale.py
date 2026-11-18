@@ -253,20 +253,23 @@ def bodies(rows, side, T, chars=None, size=(1024, 576), need=3):
         sn = side["frames"][str(min(ks, key=lambda k: abs(k - i)))]; want = _wanted(sn, side.get("people", {}), W, H)
         if chars is not None: want = {c: v for c, v in want.items() if c in chars}
         if not want and not rows[i]: continue
-        looks += 1; hit = {}
+        looks += 1; hit = {}; spans = {}
         for q in rows[i]:
             bx = q["box"]; on = []
             for c, e in want.items():
                 ex0, ey0, ex1, ey1 = e["inside"]; ox = min(bx[2], ex1) - max(bx[0], ex0); oy = min(bx[3], ey1) - max(bx[1], ey0)
-                if ox >= 0.5 * (ex1 - ex0) and oy >= 0.3 * (ey1 - ey0): on.append(c)
+                sit = (sn.get("people", {}).get(c) or {}).get("posture") == "sitting"      # a sitter's legs below a tabletop are a narrower part of the same figure (CAFE_TWO: 117 of 239 px)
+                if ox >= (0.3 if sit else 0.5) * (ex1 - ex0) and oy >= 0.3 * (ey1 - ey0): on.append(c)
             if not on:
                 if (bx[3] - bx[1]) >= 0.15 * H: stray.append(i)
                 continue
             hgt = float(bx[3] - bx[1])
-            if len(on) == 1: hit.setdefault(on[0], []).append(hgt)
+            if len(on) == 1: hit.setdefault(on[0], []).append(hgt); spans.setdefault(on[0], []).append((bx[1], bx[3]))
             else:      # two people touching are one area: their heights cannot be told apart, the pair's extent can
                 top = min(want[c]["inside"][1] for c in on); bot = max(want[c]["inside"][3] for c in on); per.setdefault("+".join(sorted(on)), []).append((i, hgt / max(1.0, bot - top)))
                 for c in on: hit.setdefault(c, [])
+        for c in list(hit):      # a sitter cut in two by a tabletop (CAFE_TWO, 19 Nov 2026: torso above, lap and legs below) is one figure: the extent of its parts
+            if len(spans.get(c, [])) > 1 and (sn.get("people", {}).get(c) or {}).get("posture") == "sitting": hit[c] = hit[c] + [max(b for _, b in spans[c]) - min(t for t, _ in spans[c])]
         for c, e in want.items():
             if c not in hit: gone.setdefault(c, []).append(i)
             elif hit[c]: per.setdefault(c, []).append((i, max(hit[c]) / e["h"]))

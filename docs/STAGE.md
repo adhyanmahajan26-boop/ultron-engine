@@ -213,7 +213,7 @@ Usual heights to use as references (metres, from the ground to the top):
 - `"posture": "free"` is for any pose the list does not have, for animals and for people. `"pose"` says it in words
   and goes into the prompt as it is: "{He} {pose}, {facing}." `"tall_m"` is the height in metres from the ground to
   the top of the figure in that pose: the top of the target is `tall_m` above `at`. The size is fitted by arithmetic
-  as for the ground postures (scale 0.40 to 1.12 about the feet); nothing posture-specific is checked (no standing
+  as for the ground postures (scale 0.25 to 1.35 about the feet); nothing posture-specific is checked (no standing
   width check, no seat). Missing `pose` or `tall_m` is refused with what to write. `"wide_m"` (optional) is how far
   the figure reaches across the picture in metres (a dog side-on 0.9, a crawling man 1.2): the target box takes its
   width from it (without it, half of `tall_m`), the cut is made to hold both the height and that width, and the size
@@ -278,10 +278,11 @@ Usual heights to use as references (metres, from the ground to the top):
      only the scale is solved (size, read the usual way, 1.00). Feet outside it: the lowest row goes to target
      bottom + 0.06 x target height, the middle of its lowest rows to `at`'s x (only when it was more than half the
      target's width off), and then the scale. Moving in-band feet to + 0.06 raised the size wanted: beside the kids'
-     room's 0.75 m camera a figure reading 0.914 at e 0.00 needed x1.21 and could not be fitted. Allowed: scale 0.40
-     to 1.35, as long as the figure ends up no larger than the edit drew it (scale x cut size in the plate / edit
+     room's 0.75 m camera a figure reading 0.914 at e 0.00 needed x1.21 and could not be fitted. Allowed: scale 0.25
+     (0.40 until 19 Nov 2026: a figure drawn four times too large and scaled down is still sharp) to 1.35, as long as the figure ends up no larger than the edit drew it (scale x cut size in the plate / edit
      picture size <= 1; where that would hold only below 1.12, 1.12 as before), the fitted figure inside its cut, feet
-     moved at most 0.75 x target height. The edit draws at 1024 px and a cut is 220 to 500 plate px, so enlarging in
+     moved at most 0.75 x target height or half the cut's side, whichever is more (a 148 px figure drawn in a 495 px
+     cut may land 95 px below its mark at the plate's bottom edge and some way off centre). The edit draws at 1024 px and a cut is 220 to 500 plate px, so enlarging in
      the cut still shrinks the drawing: the boy beside adults came back small every time (A01 0.82 / 0.79, B02 0.83 /
      0.86, A04 0.91) and each such try cost another edit. Measured on the saved records (18 Nov 2026): A01 ISHAAN
      tries 0 and 1 x1.22 / x1.27 (product 0.38 / 0.48), B02 tries 0 and 1 x1.21 / x1.17 (0.41 / 0.48), B04 try 1 x1.15
@@ -298,22 +299,26 @@ Usual heights to use as references (metres, from the ground to the top):
      width of `at`, else "not seated where "at" says (N px to the left/right)". A sitter's cut always holds the whole
      target box and the floor point, whatever a size correction says (CAFE_TWO tries 1 and 3 had their bottom edge
      60 px above `at` and could never pass). The layout record keeps the floor point as `ground_y` and the drawn extent
-     as `feet_y`, as for `"feet": "off"`.
+     as `feet_y`, as for `"feet": "off"`. A sitter cut in two by a tabletop is one figure: the edit drew CAFE_TWO's
+     NAINA whole, but the matte split her into torso and lap-and-legs and only the torso was laid (floating behind the
+     table over an empty chair). Every new part below the first that overlaps her target is laid with it, and the
+     still's `bodies` check takes the extent of a sitter's parts (a part covering 30 percent of the wanted width counts).
    - People the plate's own bottom edge cuts: as before (their lowest row says nothing).
    - The edit is deterministic: a cut already sent is never sent again (it would come back the same picture), nor one
      within 4 px of it on every edge (FOREST_SIT: two cuts 2 px apart, both paid for). Four tries of the same clamped
      cut used to return four identical figures (STREET_TWO first run, FOREST NAINA).
    - **After "the edit painted a new place"** the next cut is larger: its side x1.5 about the target, clamped to the
-     plate, but never so large that the fit would have to shrink the figure below 0.45 (side at most target height /
-     (0.86 x 0.45)); the figure is then fitted down to its mark. A cut that cannot grow ends the tries. A small figure on
+     plate, but never so large that the fit would have to shrink the figure below 0.28 (side at most target height /
+     (0.86 x 0.28); 0.45 until the fit's lower limit went from 0.40 to 0.25); the figure is then fitted down to its mark. A cut that cannot grow ends the tries. A small figure on
      bare ground has nothing to hold on to: FOREST_SIT's crouching boy (148 px) was repainted in four cuts of 220 to
      378 px; FOREST_SIT_B's (229 px) was kept only in a 584 px cut (room kept 0.83) and fitted x0.77. With this rule
-     their cuts go 220 -> 330 -> 383 and 266 -> 400 -> 592.
+     their cuts go 220 -> 330 -> 495 -> 615 and 266 -> 399 -> 599 -> 898 (19 Nov 2026: with the 0.45 guard the boy
+     stopped at 383 px while the room kept rose with the cut, 0.06, 0.19, 0.33).
    **Far, small figures can now be staged.** The smallest cut is still 220 px of a 1024-wide plate (smaller ones are
    repainted), so a person under about 190 px tall comes back too large for that cut, and too low. That is now fitted:
    STREET_LAB ISHAAN at [0.40, 0.70], 123 px tall, came back x1.18 with his feet +0.27 low and was fitted at x0.73;
-   FOREST NAINA (115 px) at x0.74. The limit is the fit's 0.40: the edit draws a figure about 0.8 of the 220 px cut, so
-   figures down to about 70 px tall (an eighth of the picture height) can be staged. Their faces are too small to
+   FOREST NAINA (115 px) at x0.74. The limit is the fit's 0.25: the edit draws a figure about 0.8 of the 220 px cut, so
+   figures down to about 45 px tall (a thirteenth of the picture height) can be staged. Their faces are too small to
    measure; look at them.
 6. The prop, if any: laid on at its size, then (at the chest) one small edit for the hands; the figure is measured
    again.

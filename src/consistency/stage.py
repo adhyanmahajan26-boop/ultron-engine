@@ -75,14 +75,18 @@ LEVEL_MIN = 0.15      # |1 - level / camera height| under this: the feet are at 
 # placed, and kept as best of four because her size was read where her feet landed).
 BAND = (-0.10, 0.20)
 FEET_REACH = 0.06       # a fitted figure's lowest row goes this far below the target bottom (the median of the good stills)
-FIT_S = (0.40, 1.12)    # the fit's scale: shrinking is harmless, enlarging softens
+# A fit may shrink to FIT_DOWN (19 Nov 2026; 0.40 before): a figure drawn four times too large and scaled down is still
+# sharp, and the cap it set on a grown cut stopped FOREST_SIT's crouching boy (148 px on bare path) at a 383 px cut
+# while the room kept was rising with the cut (0.06, 0.19, 0.33).
+FIT_DOWN = 0.25
+FIT_S = (FIT_DOWN, 1.12)    # the fit's scale: shrinking is harmless, enlarging softens
 # Up to FIT_UP when the figure still ends up no larger than the edit drew it (18 Nov 2026): s x (cut in the plate / edit
 # picture) <= 1, since a figure drawn at 1024 px is scaled DOWN into a cut of 220 to 500 plate px. The boy beside adults
 # comes back small on the first tries every time and each try cost an edit: A01 ISHAAN 0.82 and 0.79 (the old run 0.74
 # and 0.78), B02 0.83 and 0.86, A04 0.91, FOREST 0.73. Where the cut is nearly as large as the edit (product over 1
 # below 1.12), the old limit 1.12 still holds: no try that was fitted before stops being fitted.
 FIT_UP = 1.35
-FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights
+FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights, or half the side of the cut the figure was drawn in when that is more (19 Nov 2026: in the 495 and 615 px cuts a 148 px boy is now drawn in, his feet may be 95 px below his mark at the plate's bottom edge, and drawn 60 px off centre as well the move passes 0.75 x 148 = 111 px; the fitted figure must stay inside its cut anyway)
 FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose centre is "where the feet are" across
 # Sitters (19 Nov 2026, round 2): anyone who sits on something is sized by the HEAD over the floor point "at" (under the
 # front of the seat), as feet-off sitters were: a table hid NAINA's legs in CAFE_TWO, her figure ended at the tabletop
@@ -92,7 +96,7 @@ FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose c
 # target box and the floor point (CAFE_TWO tries 1 and 3 had their bottom edge 60 px above "at").
 SIT_GATE = (0.88, 1.12); SIT_X = 0.6
 SAME_CUT_PX = 4         # cuts that differ by this much or less on every edge are the same cut (FOREST_SIT tries 0 and 1: 2 px apart, both paid for)
-GROW = 1.5; GROW_MIN_FIT = 0.45      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.45 (about span / (0.86 x side)); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
+GROW = 1.5; GROW_MIN_FIT = 0.28      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.28 (about span / (0.86 x side), a little over FIT_DOWN; 0.45 with a 0.40 fit until 19 Nov 2026); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
 GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling", "sitting_floor", "free")      # people who touch the ground: fitted; a sitter's place is fixed by the seat (checked only), a feet-off sitter's feet hang anywhere
 # Free poses (18 Nov 2026), for animals and for people: "posture": "free" with "pose" (words: "stands on all four legs",
 # "crawls on hands and knees") and "tall_m" (metres from the ground to the top of the figure in that pose). The top is
@@ -280,12 +284,14 @@ def _gain(before, after, keep):
     return np.array([float(np.clip(np.median((before[..., c][k].astype(np.float32) + 6.0) / (after[..., c][k].astype(np.float32) + 6.0)), 0.4, 2.5)) for c in range(3)], np.float32)
 
 
-def measure(before, after, t_in_crop, taken=None):
+def measure(before, after, t_in_crop, taken=None, whole=False):
     """The figure the edit drew. The segmentation matte finds whole people (dark trousers on a dark floor included,
     which a before/after difference loses: first night test, 18 Nov 2026, measured a man as head-to-hips and shrank
     him); the difference only says which matte area is NEW. before, after: BGR at the same size. t_in_crop: the
-    target box in these pixels. taken: 1 where people drawn earlier are (they are not the new figure).
-    -> {"box", "mask" (uint8, the whole figure), "soft" (the matte, 0..1)} or None"""
+    target box in these pixels. taken: 1 where people drawn earlier are (they are not the new figure). whole: also every
+    other new part that overlaps the target and lies below the chosen one (a sitter cut in two by a tabletop: CAFE_TWO,
+    19 Nov 2026, NAINA's torso and her lap and legs were two parts, and only the torso was laid: a figure floating
+    behind the table over an empty chair). -> {"box", "mask" (uint8, the whole figure), "soft" (the matte, 0..1)} or None"""
     m = compose.matte(after)
     if m is None: return None
     solid = (m > 0.5).astype(np.uint8)
@@ -301,6 +307,12 @@ def measure(before, after, t_in_crop, taken=None):
         if best is None or score > best[0]: best = (score, k, [x, y, x + w, y + h])
     if best is None or best[0] <= 0: return None
     mask = (lab == best[1]).astype(np.uint8)
+    if whole:
+        for k in range(1, n):
+            x, y, w, h, a = [int(v) for v in st[k]]
+            if k == best[1] or a < 0.006 * solid.size or changed[lab == k].mean() < 0.2 or y < best[2][1]: continue
+            if min(x + w, t_in_crop[2]) - max(x, t_in_crop[0]) > 0 and min(y + h, t_in_crop[3]) - max(y, t_in_crop[1]) > 0:
+                mask |= (lab == k).astype(np.uint8); b_ = best[2]; best = (best[0], best[1], [min(b_[0], x), min(b_[1], y), max(b_[2], x + w), max(b_[3], y + h)])
     # Is the room still the room? Away from every figure, the light-and-dark pattern of the edit against the cut's
     # (measured: 0.57 to 0.87 where the edit added a person to the room, 0.04 where it painted a new room).
     away = (cv2.dilate(solid, np.ones((61, 61), np.uint8)) == 0)
@@ -480,7 +492,7 @@ def _fit(got, t, person, cal, box, k, clipped, H, eh):
     f = {"scale": round(s, 4), "shift_px": round(shift, 1), "move": [round(tx - fx, 1), round(tb - fb, 1)], "ratio_before": round(r0, 3), "e_before": round(e0, 3), "ratio_after": round(r1, 3), "figure": fig, "_a": (fx, fb), "_b": (tx, tb), "drawn_x": round(prod, 3)}
     inside = fig[0] >= box[0] - 1 and fig[1] >= box[1] - 1 and fig[2] <= box[2] + 1 and fig[3] <= box[3] + 1      # the fitted figure stays inside the cut it was drawn in
     why = (f"it needs x{s:.2f} and the fit may scale only {FIT_S[0]:.2f} to {up:.2f} here (larger than the edit drew it beyond x{min(kx, ky):.2f})" if not FIT_S[0] <= s <= up else
-           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height ({FIT_SHIFT * t['span']:.0f} px)" if shift > FIT_SHIFT * t["span"] else
+           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height or half its cut ({max(FIT_SHIFT * t['span'], 0.5 * max(box[2] - box[0], box[3] - box[1])):.0f} px)" if shift > max(FIT_SHIFT * t["span"], 0.5 * max(box[2] - box[0], box[3] - box[1])) else
            f"fitted it would reach outside its cut ({fig} against {list(box)})" if not inside else "")
     return dict(f, ok=not why, why=why)
 
@@ -564,14 +576,14 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             q.update(error=str(e)[:160], why="the edit failed"); sent.pop(); continue      # nothing came back: the same cut may be sent again
         after = cv2.resize(cv2.imread(str(ap)), (ew, eh)); tin = [(t["cx"] - t["width"] / 2 - X0) * kx, (t["top"] - Y0) * ky, (t["cx"] + t["width"] / 2 - X0) * kx, (t["bottom"] - Y0) * ky]
         tk = cv2.resize(taken[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_NEAREST); tkm = np.zeros_like(tk) if alone else tk      # alone: nobody else is in this cut
-        got = measure(before, after, tin, tkm)
+        got = measure(before, after, tin, tkm, whole=seated)
         if got is None:
             q.update(found=False, why="nobody new was found in the edit"); log(f"[stage] {cid} try {n}: nobody new found in the edit"); continue
         q["room_kept"] = round(got.get("room_kept", 1.0), 2)
         if got.get("room_kept", 1.0) < ROOM_KEPT:      # a person in a room that is not this room cannot be laid onto this room
             q["why"] = f"the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f})"; log(f"[stage] {cid} try {n}: the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f}): thrown away, the next cut is wider")
             # S3: the next cut is LARGER (each edge outward, the side x1.5 about the target), up to where the fit would
-            # still keep the figure at 0.45 or more; a cut that cannot grow is the end
+            # still keep the figure at GROW_MIN_FIT or more; a cut that cannot grow is the end
             g_ = grown(t, W, scale_k)
             if g_ is None: q["why"] += ": the cut cannot grow further"; break
             scale_k = g_; continue
