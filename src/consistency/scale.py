@@ -69,8 +69,13 @@ def height_of(plan, cid):
     return None if v is None else float(v["height_m"] if isinstance(v, dict) else v)
 
 
+UPRIGHT = {"walking": 0.97, "running": 0.93, "leaning": 0.97}      # own height against standing (stage.POSTURE): estimates from body proportions, 18 Nov 2026, not yet checked on real stills
+
+
 def eye_m(h, posture="standing", seat=0.45):
     if posture == "standing": return 0.936 * h
+    if posture in UPRIGHT: return 0.936 * h * UPRIGHT[posture]      # as standing, lowered by the posture's own height
+    if posture == "crouching": return 0.52 * h      # an estimate from body proportions (18 Nov 2026), with stage.POSTURE's 0.60 h for the top of the head
     if posture == "lying": return seat + 0.10
     return seat + 0.456 * h      # sitting, sitting_up
 

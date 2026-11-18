@@ -81,8 +81,9 @@ at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with thei
 - `at` is where the **feet touch the floor** in the picture (x, y as shares of width and height). It may be over 1 for
   someone whose feet are below the frame.
 - `posture`: `standing`, `sitting` (on an edge, feet on the floor; give `seat_m`, the height of the seat),
-  `sitting_floor`, `kneeling`. All of them touch the floor, which is what the calibration measures from. Someone IN
-  bed is not staged: see "People in bed" below.
+  `sitting_floor`, `kneeling`, and for any place `walking`, `running`, `crouching`, `leaning` (see "Places that are
+  not rooms"). All of them touch the floor, which is what the calibration measures from (or a level above it:
+  `level_m`). Someone IN bed is not staged: see "People in bed" below.
 - `facing`: `camera`, `left`, `right`, `profile_left`, `profile_right`, `away`, `away_left`, `away_right`.
 - `holds`: a prop of the bible, with `"size_m"` on the prop in bible.json (its longest side). The prop's own master
   picture is cut out and laid on the person at that size, in front of the chest (`"holds_at": "chest"`, the default)
@@ -107,6 +108,88 @@ Preview before spending an edit, then build:
 
     $PY -m consistency.stage <film> <SCENE> <STILL> --dry      # only the guide picture: a box per person where the camera puts them
     $PY -m consistency.stills <film> <SCENE> <STILL> --force
+
+## Places that are not rooms (street, courtyard, forest path, shop, office, a seat in a car)
+
+The arithmetic was never about rooms: a ground plane and a camera height. Only the words assumed a home ("sits on
+the edge of the bed, feet on the floor", "Keep ... the room, the furniture"). Since 18 Nov 2026 the words come from
+the place. A still that uses none of what follows gets exactly the prompt and the numbers it got before: the picture
+model is deterministic per prompt, so one changed character would redraw a finished film.
+
+**Words.** A location in bible.json may say what people stand on there and what the place is; a still may override
+either with its own `"ground"` / `"place"`:
+
+    "locations": {"STREET": {"desc": "...", "seed": "refs/STREET.png", "ground": "pavement", "place": "street"}}
+
+- `ground` (default `floor`): "sits on the pavement", "kneels on the grass, upright", "feet on the sand". A leading
+  "the " is dropped ("the wooden deck" gives "on the wooden deck").
+- `place` (default `room`): the prompt keeps "the street and everything in it, the light" instead of "the room, the
+  furniture, the light", and a still without `light` says "The light of the street falls on her".
+- `on`: in a room a sitter without `on` still sits on "the edge of the bed". Anywhere else a sitter without `on` is
+  refused, with what to write (`"on": "the bench"`). A leaner always needs `on`.
+
+**Postures for any place.** Heights are estimates from body proportions (18 Nov 2026), to be checked on real stills:
+
+| posture | words | top of the head | eye height (layout record) | width of the target box |
+| --- | --- | --- | --- | --- |
+| `walking` | walks, in mid-stride | 0.97 h | 0.936 h x 0.97 | 0.55 of its height |
+| `running` | runs, in full stride | 0.93 h | 0.936 h x 0.93 | 0.80 |
+| `crouching` | crouches low, knees deeply bent, feet on the {ground} | 0.60 h | 0.52 h | 0.80 |
+| `leaning` | stands leaning against {on} (`on` is required) | 0.97 h | 0.936 h x 0.97 | 0.50 |
+| `sitting` with `"feet": "off"` | sits on {on} (no feet phrase) | seat + 0.52 h, as sitting | as sitting | as sitting |
+
+`"feet": "off"` is for a seat the feet do not reach the ground from: a high wall, a bicycle, a car seat, a swing. It
+is accepted only with `sitting`. The "two people" width check (a standing figure wider than two thirds of its height
+is thrown away) stays for `standing` only: a runner or someone crouching is that wide.
+
+**Levels.** `"level_m"` on a person: their feet (or the base of their seat) are that many metres ABOVE the calibrated
+ground: a step, a kerb, a low stage, a rock (negative: below it, a sunken path). `at` stays what you see: where the
+feet are in the picture. The ground row straight below them follows from the calibration
+(`ground_row = (feet_row - L * horizon_y / cam_height_m) / (1 - L / cam_height_m)`), and the person is sized there.
+
+Worked example, horizon 0.50, camera 1.50 m: a 1.70 m man stands on a 0.5 m step whose foot meets the ground at row
+0.90. The top of the step is at 0.90 - 0.5 x (0.90 - 0.50) / 1.50 = 0.767, so
+
+    {"char": "KABIR", "at": [0.5, 0.767], "posture": "standing", "level_m": 0.5}
+
+puts his feet at 0.767 and his head at 0.313: 0.453 of the picture height tall, exactly as tall as the same man
+standing on the ground at 0.90 (both are at the same distance). Without `level_m`, `at` 0.767 would be read as ground
+farther away and he would be drawn a third smaller (0.30 of the height). The layout record keeps `feet_y` at the
+feet's own row and gives `eye_m` with the level in it (2.09 m here).
+
+Refused: a level within 15 percent of the camera height (`|1 - level_m / cam_height_m| < 0.15`, 1.28 to 1.72 m
+for a 1.5 m camera): feet at the camera's own height lie on the horizon at every distance, so their row says nothing
+about size. A level above the camera works (someone on a roof seen from the street: the feet are above the horizon).
+
+**Slopes are not modelled.** The ground is one plane. On a hill, calibrate on the level ground near the camera and
+give each person a `level_m` (how far their feet are above or below that plane where they stand).
+
+**Calibrating outdoors.** The same `calib solve`:
+
+    $PY -m consistency.calib <film> solve STREET --ref door:2.05:0.80:0.39 --ref car_roof:1.45:0.70:0.507
+    $PY -m consistency.calib <film> solve BEACH --ref adult:1.70:0.86:0.456 --horizon 0.48
+
+- Two references at **different depths** (different floor rows) give both the horizon and the camera height. Two at
+  the same depth give nothing (their equations are the same line). Two references always fit exactly (`fit_cm` 0); a
+  third is what tells you whether they were read right.
+- With one reference, give the horizon by hand: the sea line, or the row where parallel lines on the ground meet
+  (kerb edges, road markings, rails, the base of a long wall). `calib <film> horizon <LOC>` reads it from the picture
+  where there are enough such edges. A horizon read 0.02 off with a reference at row 0.80 moves the camera height
+  by about 7 percent.
+- The camera height must come out between 0.3 and 3.5 m (`calib.solve` refuses outside that): a shot from a balcony
+  or a drone is beyond this model.
+
+Usual heights to use as references (metres, from the ground to the top):
+
+| thing | m | thing | m |
+| --- | --- | --- | --- |
+| door (top of the opening) | 2.05 | bench or chair seat | 0.45 |
+| car roof: hatchback | 1.50 | table | 0.75 |
+| car roof: sedan | 1.45 | shop counter | 1.05 |
+| car roof: SUV | 1.70 | bicycle saddle | 1.00 |
+| auto-rickshaw roof | 1.70 | motorbike seat | 0.80 |
+| kerb | 0.15 | one storey, floor to floor | 3.0 |
+| an adult already standing in the plate | 1.65 to 1.75 | | |
 
 ## What happens for each person (far ones first)
 
@@ -260,6 +343,12 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 ## What it cannot do
 
 - People in bed: see above.
+- `"feet": "off"` is sized like a sitter whose feet are on the ground, and the drawn figure is measured from its lowest
+  point. Where the feet hang well above the ground the check misreads a correct figure (made-up calibration, 18 Nov
+  2026: a 1.65 m woman drawn exactly right reads x1.02 on a bicycle or a scooter, x1.08 on a 1.0 m wall with the feet
+  at 0.45 m, x1.21 on a 1.2 m wall with the feet at 0.65 m, which would be redrawn smaller). The prompt also still
+  asks for the feet just above the bottom edge of the cut. Until that is changed, use it where the feet come near
+  the ground, and look at the still.
 - A person whose feet are hidden behind furniture is measured from where the figure ends, which is too short: stage
   them where the feet show.
 - A person whose feet are below the plate's own bottom edge is measured by the head's height above that edge only.
