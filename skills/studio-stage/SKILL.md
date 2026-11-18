@@ -69,6 +69,16 @@ not rooms"). A still that uses none of this gets exactly the prompt and numbers 
   auto-rickshaw roof 1.70, kerb 0.15, bench or chair seat 0.45, table 0.75, shop counter 1.05, bicycle saddle 1.00,
   motorbike seat 0.80, one storey floor to floor 3.0, an adult already standing in the plate 1.65 to 1.75.
 
+## Free poses, animals, hidden faces (`docs/STAGE.md`, "Free poses, animals, people with no readable face")
+- Any pose the list does not have: `"posture": "free", "pose": "crawls on hands and knees", "tall_m": 0.5` (the
+  height from the ground to the top of the figure in that pose). Fitted like the ground postures, nothing else checked.
+- An animal (`"kind": "animal"` in bible.json; one costume with `"seed": true`; front, back and side bodies) is only
+  `free`: `"pose": "stands on all four legs", "tall_m": 0.6`. Facing left / right / profile it is drawn from its side
+  master (mirrored for the right). No `holds`.
+- `"face": false` on a character (a ghost with her hair over her face, a mask) or on a costume (a veil down): drawn
+  and checked like anyone, but no face lock, no identity, flagged "checked by eye". Its masters are judged by look and
+  marked BY LOOK on the sheet. A `"turn"` naming them is refused. Look at every still and take for who it is.
+
 ## What the recipe checks and corrects by itself (18 Nov 2026; `docs/STAGE.md`, "What happens for each person")
 - People after the first are drawn ALONE (the cut of the empty room, no "keep the people already there") and laid in,
   far ones first; only someone whose target box overlaps an already drawn person's by more than 15 percent sees

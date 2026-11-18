@@ -73,6 +73,66 @@ python -m consistency.audit   <film>                  # re-check an old-format f
   the face breaks up mid-move, and must pass the motion check. A scare with an `end_still` must also grow the face.
 * Take files carry a hash of the prompt and start/end frames: change the prompt and the old takes are never reused.
 
+## Characters with no readable face: ghosts, veils, masks, animals (18 Nov 2026)
+
+Everything above assumes a human face the face network (InsightFace / ArcFace) can read. A film also has characters
+without one. Declare them in `bible/bible.json`:
+
+```
+"GHOST": {"face": false, "who": "the woman in white", "pos": "her", "subj": "she", ...}        never readable (hair over the face, a mask always worn)
+"MEERA": {..., "costumes": {"bride": {"face": false, ...}, "plain": {...}}}                   hidden in that costume only (a veil down, a helmet on)
+"DOG":   {"kind": "animal", "who": "the dog", "pos": "its", "subj": "it", "keep": "...",
+          "costumes": {"coat": {"seed": true, "desc": "a short golden-brown coat with a white chest patch"}}}
+```
+
+`"kind"` is `"person"` (the default) or `"animal"`; an animal never has a readable face. `Bible.reads_face(cid,
+costume)` and `Bible.kind(cid)` answer it for the code. A character or costume that says nothing new is built and
+checked exactly as before.
+
+What is built for them:
+
+* **No face at all** (`"face": false` on the character, or an animal): the seed needs no face; the head-and-shoulders
+  views are not made (they only feed the face gallery); the character is not in `gallery.npz`, so it has no look-alike
+  score. Its costume masters, cut-out sources (keys) and full-length bodies are the same edits as for anyone, judged
+  **by look**: the clothes signature of the stage recipe's clothes check (`stage.clothes_sig`: colour of the torso
+  band and the legs band of the figure's cut-out) of each candidate against the picture it was edited from (the seed
+  for a costume, the costume master for the key, the key for the front body, the front body for the back and side).
+  The nearest candidate is kept; one within `costume_dist` (0.38) stops the search; over twice that (0.76) the
+  master fails. The state records `"judged": "by look"` with `"look_dist"`, and the sheet labels those masters
+  **BY LOOK** with their distance: a person must look at them, because nothing measured who it is. No face swap, no
+  face score, and the back view is not rejected for showing a face. The key is cut out by colour (`cutout_full`),
+  since the head-and-shoulders cut-out needs a face.
+* **An animal** also gets a third full-length view, `side` (`body_<costume>_side.png`, standing side-on, facing the
+  left of the picture, drawn on a landscape picture), because that is how an animal is mostly seen
+  (`bible bodies DOG --view side`, `accept-bodies DOG --costume coat --pick N --view side`). Its body prompts have no
+  human words ("standing on all four legs, seen from the front ...", "It looks like this: <desc>"), it needs no
+  `"legs"`, and its costume must be `"seed": true`: the seed picture is its look (the costume edit is a portrait
+  prompt of a person and is refused for an animal).
+* **A costume with `"face": false`** on a normal character: that costume's master, key and bodies are judged by look;
+  the character keeps its gallery and face checks from its other costumes. A costume that was already in the gallery
+  stays there (nothing that exists changes); one built new is not added.
+
+What the checks do with them (everywhere a scene's cast is read, `Scene.face_of` turns such a character into
+`{"face": false, "why": "no face"}`, treated like a back view):
+
+* Stills and takes: no identity, no face size, no face-based clothes check, no same-face-twice check for them; each of
+  these says so as a flag ending in "checked by eye". The count of people, the size of the whole figure against the
+  layout (`scale.bodies`), the hands, the room and the motion are checked as for anyone. When no figure of them was
+  measured either, the flag says their size is checked by eye.
+* Hands: an animal adds no hands to the number allowed; a veiled or masked person adds two as before.
+* `"turn"` (face-first) on a shot is refused when it names them: a face that cannot be read cannot be locked. The
+  automatic turn list leaves them out.
+
+What a person must check by eye: who it is (on the character sheet and on every still and take: nothing measured
+it), and for a by-look master that it is the right animal or person in the right look, whole, nothing cut off.
+The look distance only says the colours of the clothes or coat stayed; it cannot tell two white saris apart.
+
+Measured on the real accepted masters of Flat 1104 and munh (18 Nov 2026): the look distance of a key (head and
+shoulders) against its own accepted front body is 0.54 to 0.88 (KABIR day 0.88), and of one character's front body
+against another's 0.73 to 0.97. The key's bands fall on the face and the chest, the body's on the chest and the legs,
+so the front body against its key is a weak test, and a right one can fail the 0.76 bar: pick it by eye then
+(`accept-bodies ... --pick N --by NAME`). Front against back is 0.05 to 0.40.
+
 ## Honest limits
 
 * The edit model (Mage-Flow Edit Turbo) has no seed. Candidates are made by varying size and wording.
