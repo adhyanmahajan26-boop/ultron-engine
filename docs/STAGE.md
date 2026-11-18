@@ -619,6 +619,87 @@ Renders, strips and records: `opus-fix/film-camera/review/opus_camera/` (R1 to R
 in `scenes/*/clips` (A01_s1134_61bba2 at 0.5, A01_s1134_f48adc at 0.3, B03_s1155_b023cd / 0a3766 / 1541a1 at 0.3 / 0.5
 / 0.7, raw renders in `clips/_raw/*.unheld.mp4`).
 
+### Overscan: rendered wider than the frame, held, cut back (19 Nov 2026, `consistency.overscan`)
+
+Anchors stop the camera and freeze the people with it. Without them the hold fails on talk shots because the video
+model pushes in or drifts (B03 s1155 x1.27, A01 s1134 x1.15) and taking that back uncovers a border the take never
+rendered; where someone's body reaches that border nothing can fill it, the take is framed tighter, and over x1.12 it
+fails. Overscan gives the take rendered pixels outside its frame:
+
+1. A still with a `"frame"` is staged on the whole plate enlarged so that the frame is film size. `stage.build` now
+   keeps that whole staged picture (`stills/_overscan/<STILL>.canvas.png`, `.canvas_people.png`, `.canvas.json`).
+   For a still staged before 19 Nov it is rebuilt: first by replaying the staging from its kept edits
+   (`stage.build(replay=_work/<STILL>)`, no image model; used only if its frame is the still pixel for pixel), else by
+   extending the still: the still itself inside the frame, the enlarged plate outside, and every person the frame cuts
+   continued past its edge from the edit their staging used, laid on its recorded cut and toned to the still on the
+   person's own pixels. The step at the frame's edge is measured (mean grey levels over the 24 px inside the edge, on
+   the person) and refused over 12. Flat 1104's stills (staged at 11:3x on 18 Nov, the fit and the contact shadow came
+   later that day) do not replay; extended: B03 NAINA 4.8, A02 NAINA 2.3, ISHAAN 1.2 grey levels, invisible by eye
+   (`film-overscan/review/*_render_still_frame.jpg`).
+2. The render still is the largest box up to the factor (default 1.25) round the frame, in multiples of 64 px
+   (`ltx-2-mlx generate --distilled` is two-stage and snaps to 64), moved to lie inside the plate: 1280x704 round a
+   1024x576 frame, x1.25 across and x1.22 down, nothing resized, so the frame inside it is exactly the film's pixels.
+   Margins may differ (A02: 163 px left, 93 right, 64 top and bottom).
+3. LTX renders 1280x704 on it. The hold fits the camera on the whole wide take against the wide still, its wide room,
+   people, living parts and horizon, and cuts the held frames to the frame (`hold.hold_frames(keep=...)`). Everything
+   the hold judges is judged inside the frame: the share put back and its climb (same bars, MAX_REPAIR 0.28, CLIMB),
+   who is cut by an uncovered border, the tighter view (in the frame's pixels). The wide shares are reported as
+   `put_back_wide`. MAX_SCALE (1.30) is unchanged: a take that pushed in further is refused, overscan or not.
+4. The face lock, the mouth guard, QC, the layout and scale records read the cut take in the frame's coordinates as
+   before. Only the hold sees the wide pictures.
+
+The switch: `"overscan": true | false | <factor>`. On by default for a held shot (`takes.hold_applies`) rendered
+with LTX, without a layout clip, whose still has a frame leaving room for at least x1.12 on both axes. With overscan
+on, the default anchor is off; an `"anchor"` written on the shot still applies (its picture is the wide still too).
+The render box is part of the take tag. A still WITHOUT a frame (the whole plate, A01_FAMILY) has nothing outside
+it: no overscan, the hold and the default anchor stay as they were. Overscan does not outpaint.
+
+Measured on real renders (8 LTX takes, one at a time through the heavy lock; Flat 1104 copies in
+`opus-fix/film-overscan`). Camera = the hold's fit of the raw wide take; residue = the final cut take fitted against
+the still (scale, largest shift). Motion = `motion_cmp.py`'s measure (mean change between frames two apart inside the
+figure, minus a ring round it), body / head, grey levels. "Old unanchored" are the takes Addy found expressive
+(A02 s2141_c6cf89, B03 s2155_6a9d23; B03's was held with a x1.10 reframe, which its residue shows).
+
+| take | camera (raw) | residue | NAINA body / head | ISHAAN body / head | QC | face lock p20 (2nd scorer) | mouth ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A02 old unanchored s2141 | | x0.9999 | 2.93 / 4.34 | 4.97 / 8.78 | | | |
+| A02 anchored mid+end 0.7 s1141 | | x1.0000 | 1.51 / 2.67 | -0.03 / -0.03 | | | |
+| A02 end-only 0.4 s1141 (film-loose) | | x1.0001 | 4.73 / 7.10 | 3.01 / 4.78 | mouth guard 0.64 | | |
+| A02 overscan s1141 | x1.0006 | x1.0000, 0.0 px | 5.00 / 7.17 | 4.82 / 4.92 | PASS, accepted | N 0.80, I 0.77 | N 0.88 (speaker), I 0.80 |
+| A02 overscan s2141 | x1.0104 | | | | hold refused: room changed 29 % (last third 41 %) | | |
+| A02 overscan + end 0.4 s2141 | x0.9999 | x1.0001, 0.1 px | 3.62 / 5.24 | 5.35 / 6.04 | FAIL: glitch spike at frame 119 | N 0.78, I 0.82 | N 0.96, I 0.81 |
+| B03 old unanchored s2155 | | x1.0997 (reframed) | 4.55 / 5.51 | | | | |
+| B03 anchored mid+end 0.7 s2155 | | x1.0087 | 0.96 / 2.29 | | | | |
+| B03 end-only 0.4 s1155 (film-loose) | | x1.0093 | 2.07 / 3.62 | | PASS | | |
+| B03 overscan s1155 | x1.3705 | | | | hold refused (over x1.30) | | |
+| B03 overscan s2155 | x1.3024 | | | | hold refused (over x1.30) | | |
+| B03 overscan s3155 | x1.5564 | | | | hold refused (over x1.30) | | |
+| B03 overscan + end 0.4 s1155 | x1.0010 | x0.9991, 1.9 px | 4.16 / 5.05 | | PASS | 0.81 | 0.80 (raw mouth kept) |
+| B03 overscan + end 0.4 s2155 | x0.9989 | x0.9996, 0.3 px | 2.38 / 3.39 | | PASS | 0.83 | 0.72 (raw mouth kept) |
+
+What it showed:
+- Where the take holds, the camera is gone: residue 0.00 to 0.09 percent of scale and under 2 px, no border, no
+  seam at the crop (strips and side-by-sides in `film-overscan/review/`).
+- A02 without any anchor is what Addy asked for: steady and free. The mother walks, gestures and turns to the boy;
+  the boy turns, looks up, grins. Against the old unanchored take NAINA is 171 / 165 percent, ISHAAN 97 percent of
+  body and 56 percent of head (his head moves out of the still's figure box, which the measure reads less well; by
+  eye he moves more than in the old take). One take of two; the other changed the room too much and was refused.
+- On a wider picture the model pushes in FURTHER, not the same: B03 s1155 x1.27 at 1024x576 became x1.37 at
+  1280x704, s2155 x1.10 became x1.30, s3155 x1.56. Every pure overscan B03 take was refused by MAX_SCALE. Overscan
+  alone does not hold B03.
+- Overscan with a light end anchor (`"anchor": {"frames": ["end"], "strength": 0.4}`) holds every take tried (x0.999
+  to x1.001) and passes QC on both B03 seeds; s1155 keeps 91 / 92 percent of the old unanchored motion (end-only
+  without overscan: 45 / 66 percent; the full anchor: 21 / 42), s2155 52 / 62 percent.
+- The end anchor has a cost of its own: the LAST frame snaps back to the start still. Frame 119 -> 120 changes by 9.7
+  to 18 grey levels on average against 0.3 to 1.3 between other frames (B03: darker and grainier; A02: both people
+  jump back to their start poses). QC's glitch check caught it on A02 s2141 (peak 18) and not on B03 (peaks 10.0
+  and 10.4). The coordinator's end-only takes without overscan have the same snap (B03 s1155 11.8, A02 s1141 10.7).
+  Trim the last frame in the edit, or render a frame more and drop it, before using end anchors.
+
+So the default stays as built: overscan on and no anchor for held shots on framed stills. B03 (one person, small in
+the frame at night) needs `"anchor": {"frames": ["end"], "strength": 0.4}` written on the shot and its last frame
+trimmed; A02 does not.
+
 ### Room objects the matte takes for a person (19 Nov 2026)
 
 A01's rolled floor mat lies under the father's left shoe. Measured on A01 s1134 and s2134, frame by frame: every pixel
@@ -732,7 +813,10 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
   (near things growing more than 5 percent a second against far ones, `hold.travel_rate_per_s`) and needs a
   layout clip from the blockout. Since 19 Nov 2026 held shots are rendered with anchors (the start still again at the
   middle and the end, 0.7), which stopped the camera on every take tried; the price is that people move less (in A01
-  the two who do not speak barely move). See "Anchors".
+  the two who do not speak barely move). See "Anchors". A held shot on a still WITH a "frame" is rendered with
+  overscan instead (no anchor by default, see "Overscan"). A still WITHOUT a frame (the whole plate, A01_FAMILY) has
+  no picture outside it, so it cannot have overscan: it keeps the anchor. Nothing is outpainted. To give such a shot
+  overscan, stage its still with a "frame" a little inside the plate (at most 0.80 of its width leaves room for x1.25).
 - A prop that is handled (picked up, turned) is judged by its colours, area and outline against the first frame: a
   redrawn doll and a doll turned in the hands are not told apart, and at night the colours cannot follow the prop at
   all (it is then left to the eye). A second prop-like thing in other colours (A03's teddy and mobile) is not seen.
