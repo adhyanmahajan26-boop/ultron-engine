@@ -247,8 +247,15 @@ Usual heights to use as references (metres, from the ground to the top):
      only the scale is solved (size, read the usual way, 1.00). Feet outside it: the lowest row goes to target
      bottom + 0.06 x target height, the middle of its lowest rows to `at`'s x (only when it was more than half the
      target's width off), and then the scale. Moving in-band feet to + 0.06 raised the size wanted: beside the kids'
-     room's 0.75 m camera a figure reading 0.914 at e 0.00 needed x1.21 and could not be fitted. Allowed: scale 0.40 to 1.12 (shrinking is harmless,
-     enlarging softens), feet moved at most 0.75 x target height. Outside that the try fails and the next cut is
+     room's 0.75 m camera a figure reading 0.914 at e 0.00 needed x1.21 and could not be fitted. Allowed: scale 0.40
+     to 1.35, as long as the figure ends up no larger than the edit drew it (scale x cut size in the plate / edit
+     picture size <= 1; where that would hold only below 1.12, 1.12 as before), the fitted figure inside its cut, feet
+     moved at most 0.75 x target height. The edit draws at 1024 px and a cut is 220 to 500 plate px, so enlarging in
+     the cut still shrinks the drawing: the boy beside adults came back small every time (A01 0.82 / 0.79, B02 0.83 /
+     0.86, A04 0.91) and each such try cost another edit. Measured on the saved records (18 Nov 2026): A01 ISHAAN
+     tries 0 and 1 x1.22 / x1.27 (product 0.38 / 0.48), B02 tries 0 and 1 x1.21 / x1.17 (0.41 / 0.48), B04 try 1 x1.15
+     (0.93), A04 try 0 x1.09 (0.74) are now fitted; FOREST ISHAAN at x0.73 needs x1.37 and is not. The fit is one
+     resampling from the edit's picture to the plate, laid at a whole pixel. Outside that the try fails and the next cut is
      corrected by the size error as before (up to 4 tries; the best outside 0.86 to 1.16 fails the still; a figure
      outside the band is never kept as "the best").
    - `sitting` on something (not `"feet": "off"`): the seat fixes where they are, so they are never moved; e outside
