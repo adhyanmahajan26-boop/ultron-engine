@@ -649,7 +649,8 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))      # too large by x: a crop larger by x makes the same drawing that much smaller in the room
     if best is None or not LIMIT[0] <= best[0] <= LIMIT[1]:
         small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE * W / cfg.W; nsent = sum(1 for q in rec["tries"] if not q.get("not_sent"))
-        rec["problem"] = rec.get("problem") or ((f"{cid} could not be drawn at the right size in {nsent} tries (best x{best[0]:.2f})" if best else f"no try of {cid} could be kept ({nsent} sent)" if any("size_x" in q for q in rec["tries"]) else f"{cid} was not drawn by the edit in {nsent} tries")
+        nface = sum(1 for q in rec["tries"] if q.get("face_showing"))      # 18 Nov 2026, HALL_GHOST: four good drawings, each with her face showing, were reported as "was not drawn by the edit"
+        rec["problem"] = rec.get("problem") or ((f"{cid}: {c['pos']} face showed in {nface} of {nsent} tries although it is hidden in this costume (the picture model draws a face on someone who faces the camera: turn {_obj(c['subj'])} away, bow {c['pos']} head in \"doing\", or stage {_obj(c['subj'])} further off)" if nface and not best else f"{cid} could not be drawn at the right size in {nsent} tries (best x{best[0]:.2f})" if best else f"no try of {cid} could be kept ({nsent} sent)" if any("size_x" in q for q in rec["tries"]) else f"{cid} was not drawn by the edit in {nsent} tries")
                                                  + (f": at about {t['span']:.0f} px tall {c['subj']} is too small in this picture to be drawn in place. Stage {_obj(c['subj'])} nearer the camera or use a closer \"frame\"" if small else ""))
         rec["problem"] += ". " + "; ".join(f"try {q['n']}: {q.get('why', '?')}" for q in rec["tries"])
         if seated and any(q.get("why", "").startswith("not seated") for q in rec["tries"]):
