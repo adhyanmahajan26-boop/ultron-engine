@@ -290,6 +290,16 @@ stands on in the layout's projection, and compared:
 | a person-sized figure | nobody in the layout there | on 2 or more looks |
 | a person of the layout | no figure there | on a third of the looks |
 
+**A second look for small people.** The matte is a salient-object network: it marks the picture's dominant figure,
+not every person. In the round-2 street take (S02, 18 Nov 2026) it gave a 122 px boy beside a walking man 0.00 on the
+whole frame (and on the left half alone it marked the car, still not him), and the take failed "nobody stands where the
+layout puts ISHAAN". On a crop round where the layout puts him it found him exactly. So on every look, for every person
+of the layout no area stands on, the matte runs again on a square crop round the wanted box (3 x its height); what it
+finds there that stands on that person is used. The record says who was found only so (`bodies.second_look`: the
+looks). A person who really is not there is still reported. Starts made from a blocking or staged get the same (there a
+miss was silent: one look is too few to report anyone missing). The head count of the presence check does not: it only
+asks for "at most" so many people, and a missed person can never trip it.
+
 Two people who touch are one area; their joint extent is compared instead. A lying person is left out. Someone
 sitting with the legs out is measured from the seat up. The same check runs on a start picture made from a blocking
 (`"recipe": "blocking"`), which is where a grey dummy drawn up to adult size is caught before any take is spent.
