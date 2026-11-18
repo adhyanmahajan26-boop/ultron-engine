@@ -289,12 +289,26 @@ Usual heights to use as references (metres, from the ground to the top):
      resampling from the edit's picture to the plate, laid at a whole pixel. Outside that the try fails and the next cut is
      corrected by the size error as before (up to 4 tries; the best outside 0.86 to 1.16 fails the still; a figure
      outside the band is never kept as "the best").
-   - `sitting` on something (not `"feet": "off"`): the seat fixes where they are, so they are never moved; e outside
-     the band throws the try away ("not seated where "at" says (feet N px above)"). Put `at` at the floor point under
-     the front of the seat and look at the `--dry` guide.
-   - `"feet": "off"` and people the plate's own bottom edge cuts: as before (their lowest row says nothing).
-   - The edit is deterministic: a cut already sent is never sent again (it would come back the same picture). Four
-     tries of the same clamped cut used to return four identical figures (STREET_TWO first run, FOREST NAINA).
+   - **Everyone who sits on something** (`sitting`, feet on the floor or `"feet": "off"`; 19 Nov 2026) is sized by the
+     HEAD over the floor point: `at` is the floor point under the front of the seat, the top is `seat_m` + 0.52 h above
+     it, and the drawn lowest row plays no part (in CAFE_TWO the table hid NAINA's legs, her figure ended at the
+     tabletop, and a good drawing read x4.77 and "feet 230 px above" on all four tries). Accepted from 0.88 to 1.12
+     (seat heights are estimates and people slouch: FOREST_SIT's NAINA on the bench read 0.90 and 0.905, good, and was
+     drawn twice more); never fitted. The place check is across only: the figure's centre within 0.6 x the target's
+     width of `at`, else "not seated where "at" says (N px to the left/right)". A sitter's cut always holds the whole
+     target box and the floor point, whatever a size correction says (CAFE_TWO tries 1 and 3 had their bottom edge
+     60 px above `at` and could never pass). The layout record keeps the floor point as `ground_y` and the drawn extent
+     as `feet_y`, as for `"feet": "off"`.
+   - People the plate's own bottom edge cuts: as before (their lowest row says nothing).
+   - The edit is deterministic: a cut already sent is never sent again (it would come back the same picture), nor one
+     within 4 px of it on every edge (FOREST_SIT: two cuts 2 px apart, both paid for). Four tries of the same clamped
+     cut used to return four identical figures (STREET_TWO first run, FOREST NAINA).
+   - **After "the edit painted a new place"** the next cut is larger: its side x1.5 about the target, clamped to the
+     plate, but never so large that the fit would have to shrink the figure below 0.45 (side at most target height /
+     (0.86 x 0.45)); the figure is then fitted down to its mark. A cut that cannot grow ends the tries. A small figure on
+     bare ground has nothing to hold on to: FOREST_SIT's crouching boy (148 px) was repainted in four cuts of 220 to
+     378 px; FOREST_SIT_B's (229 px) was kept only in a 584 px cut (room kept 0.83) and fitted x0.77. With this rule
+     their cuts go 220 -> 330 -> 383 and 266 -> 400 -> 592.
    **Far, small figures can now be staged.** The smallest cut is still 220 px of a 1024-wide plate (smaller ones are
    repainted), so a person under about 190 px tall comes back too large for that cut, and too low. That is now fitted:
    STREET_LAB ISHAAN at [0.40, 0.70], 123 px tall, came back x1.18 with his feet +0.27 low and was fitted at x0.73;
@@ -340,6 +354,16 @@ Usual heights to use as references (metres, from the ground to the top):
    and greyer glass beside him in A01_FAMILY; with no map the edge was clean). `"shadow"` on a person: `true` (the
    default, this contact shadow), `false` (none), `"all"` (the drawn darkening at every height, for someone against a
    wall under a hard light).
+   **A minimum contact shadow** (19 Nov 2026): figures the edit drew no shadow under read as stickers (STREET_TWO,
+   STREET_WALK, A01_FAMILY, FOREST_SIT_B). After the person's own shadow, the darkening of the plate is measured in an
+   ellipse under the feet (centre: the middle of the figure's lowest 6 percent of rows, 1 percent of its height above
+   its lowest row; half-width 0.62 x the width of those rows, at least 8 px; half-height 3 percent of its height, at
+   least 3 px). Under 12 percent on average, a soft ellipse of that shape (Gaussian edge, sigma 1.8 percent of the
+   height, at least 2 px) darkens the PLATE by up to 22 percent at its centre: never the figure, never another person.
+   Not for feet outside the picture, `"feet": "off"` or `"shadow": false`; a sitter whose legs are hidden gets it at
+   the floor point `at`. The record says `contact_shadow`: `{"added", "was"}`. Of Flat 1104's eight stills, read from
+   the finished stills: A01 KABIR (own darkening 0.07), NAINA (0.06), ISHAAN (0.06), A03 ISHAAN (0.05), B01 NAINA
+   (0.03) and B02 ISHAAN (0.09) gain one; A02, A04, B03, B04 have the feet below the frame.
 
 **What is recorded** (`stills/_work/<NAME>/stage.json`, and the `stage` block of the still's record), per person and
 per try: the full prompt sent, the cut (`crop`), whether the person was drawn `alone`, `room_kept`, the clothes
@@ -499,11 +523,11 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 | --- | --- |
 | `X could not be drawn at the right size in 4 tries` (each try and why follow) | move `at` so the whole figure fits the frame, or name what they stand next to in `doing`; "no fit: it needs x1.30" means the edit drew them far too small for the cut |
 | `he wears NAINA's clothes, not his own` (a try) | nothing: the next try is drawn alone. If every try fails so, look at the masters: two costumes that look alike cannot be told apart |
-| `not seated where "at" says (feet N px above)` | put `at` at the floor point under the front of the seat, look at the `--dry` guide |
+| `not seated where "at" says (N px to the left)` | put `at` at the floor point under the front of the seat, look at the `--dry` guide |
 | `the same cut as an earlier try` | the cut is at its smallest (220 px) and the figure could not be fitted: stage the person nearer the camera |
 | `X was not drawn by the edit` | the spot is hidden behind furniture in the plate: move `at` forward |
 | `the edit drew two people where one was asked for` (in the log, every try) | `doing` names somebody else ("looks at his mother"): describe only this person |
-| `the edit painted a new room instead of adding to this one` (in the log, every try) | the person is too small in this picture: stage them nearer the camera or use a closer `frame` |
+| `the edit painted a new room instead of adding to this one` (in the log, every try; "the cut cannot grow further" at the end) | the person is too small, or the ground round them too plain, for the edit to hold on to: stage them nearer the camera, beside something (a bench, a tree), or use a closer `frame` |
 | `X is "lying": someone in bed cannot be staged ...` | make it a closer shot of the bed with the `edit` recipe |
 | `the doll could not be put in his hands` | drop `holds` and say it in `doing`, or stage the person nearer the camera |
 | `X: identity 0.49 < 0.50 ..., measured in the staged crop` | the face is raised, lowered or in bad light: have them face the camera (`doing`: "his face toward the camera"), or stage them nearer the light |
