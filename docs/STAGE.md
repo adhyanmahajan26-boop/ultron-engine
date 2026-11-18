@@ -99,7 +99,6 @@ at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with thei
 - `doing` describes this one person only. Never name anyone else in it: "he looks at his mother" made the edit draw a
   mother behind the boy (the two-people check threw every try away). Say where they look: "looking toward the left".
 - `exposure`: 0.7 makes the figure darker by hand; it overrides both brightness rules (see step 8 below).
-- `tint`: `false` switches off the ambient colour a figure takes on in a dark place (step 8). Default `true`.
 - `costume` is taken from the scene's cast. The reference for who they are is the full-length master
   (`bible bodies`), the back one for `away`. A back master with the front of the garment drawn on it (buttons down the
   back) carries that into every still: redo it alone with `bodies CHAR --costume X --view back --force`, accept, renew the lock.
@@ -228,9 +227,15 @@ Usual heights to use as references (metres, from the ground to the top):
    legs 0.69 / 0.66). Judging each band alone would catch it but would also reject the boy's own navy shorts next to
    KABIR's dark trousers from behind (legs 0.40 to 0.54 own against 0.40 to 0.47 KABIR, A03 / A04). Look at the legs.
    A person without a full-length master (munh MAAJI) is not checked, and the record says so (`clothes_check`).
-   **Then the person is drawn alone**: every following try of that person hands the edit the cut of the room with
-   NOBODY in it, and the prompt no longer asks to keep "the people already there". The figure is laid in as always;
-   people are drawn far ones first, so a nearer person still covers a farther one.
+   **People after the first are drawn alone** (18 Nov 2026), because the check cannot catch half a costume: each
+   later person is drawn into the cut of the room with NOBODY in it, and the prompt does not ask to keep "the people
+   already there". The figure is laid in as always; people are drawn far ones first, so a nearer person covers a
+   farther one. Only when a person's target box overlaps the target box of someone already drawn by more than 15
+   percent of its own area are the people already drawn shown, as before (two people that close must not be drawn
+   through one another); then the clothes check guards, and a try in someone else's clothes switches the rest of
+   that person's tries to alone. The first person of a still is drawn exactly as before. Today's stills: A01 NAINA
+   alone (0 percent), ISHAAN with the others (KABIR 24, NAINA 20); A02 ISHAAN with NAINA (20); STREET KABIR, FOREST
+   ISHAAN, CAFE NAINA alone (0); KITCHEN MEERA alone (MAAJI 8).
 5. **The figure is measured** (segmentation matte; the before/after difference only says which matte area is new) and
    compared with the size the calibration demands where its feet actually are, and **where its feet are** against
    `at`: e = (drawn lowest row - target bottom) / target height. The good figures of Flat 1104 lie at +0.03 to +0.14
@@ -238,9 +243,11 @@ Usual heights to use as references (metres, from the ground to the top):
    - Size inside 0.92 to 1.09 and e inside the band: accepted, exactly as before (to the byte).
    - Otherwise, for people who touch the ground (`standing`, `walking`, `running`, `leaning`, `crouching`, `kneeling`,
      `sitting_floor`), **the figure is fitted instead of drawn again**: one scale about its feet and one shift, applied
-     together to the figure, its edge, its mask and its shadow, put its lowest row at target bottom + 0.06 x target
-     height, the middle of its lowest rows at `at`'s x (only when it was more than half the target's width off), and
-     its size, read the usual way at the new place, at 1.00. Allowed: scale 0.40 to 1.12 (shrinking is harmless,
+     together to the figure, its edge, its mask and its shadow. Feet inside the band stay where they were drawn and
+     only the scale is solved (size, read the usual way, 1.00). Feet outside it: the lowest row goes to target
+     bottom + 0.06 x target height, the middle of its lowest rows to `at`'s x (only when it was more than half the
+     target's width off), and then the scale. Moving in-band feet to + 0.06 raised the size wanted: beside the kids'
+     room's 0.75 m camera a figure reading 0.914 at e 0.00 needed x1.21 and could not be fitted. Allowed: scale 0.40 to 1.12 (shrinking is harmless,
      enlarging softens), feet moved at most 0.75 x target height. Outside that the try fails and the next cut is
      corrected by the size error as before (up to 4 tries; the best outside 0.86 to 1.16 fails the still; a figure
      outside the band is never kept as "the best").
@@ -281,10 +288,10 @@ Usual heights to use as references (metres, from the ground to the top):
    The new cap: 1.8 x the mean of the 50th and 75th percentile of the PLATE (nobody in it) in a ring 0.6 figure-heights
    wide round the figure (other people grown by 20 px and pixels over 235 left out; for a closer `frame` only what the
    frame shows), + 12. The figure gets min(1, cap / its median), and never more than the old rule gives. `exposure` on
-   the person overrides both. Where the ring is dark (its 75th percentile under 110) the figure also takes on a little
-   of the place's colour: in Lab, a and b become 128 + (v - 128)(1 - a/2) + (ambient - 128) a with
-   a = 0.35 x (110 - p75) / 110 and the ambient the ring's median a, b (`"tint": false` switches it off). In
-   daylight nothing changes. The record keeps both rules' values (`exposure_rules`) and `tint.a`.
+   the person overrides both. The record keeps both rules' values (`exposure_rules`). The figure's colours are never
+   moved toward the plate's: an ambient tint was tried on 18 Nov 2026 and dropped (B04_TURN, B02_WINDOW: a dark
+   room's ring is neutral and the boy's blue pyjamas went grey-green; weighted toward the bright pixels they went
+   teal). A costume's colour must not depend on the plate.
 9. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
    read from the room's pixels only, never from the figure's own: blurred over both, dark hair against a pale wall
    drew a dark glow round the silhouette (A02_MOTHER_SON, 18 Nov 2026). It is read before the figure is made darker
@@ -301,7 +308,8 @@ per try: the full prompt sent, the cut (`crop`), whether the person was drawn `a
 distances to every master compared (`clothes`), `size_x`, the feet offset `e`, the `fit` tried
 (`scale`, `shift_px`, `ratio_before`, `e_before`, `ratio_after`) and `why` the try was thrown away, fitted or accepted
 (`not_sent` for a cut already tried). Per person: `used_try`, `room_kept` of that try, `fit` when it was fitted,
-`exposure` (applied), `exposure_rules` (old, new, figure median, ring percentiles), `tint`. When a person fails, the
+`exposure` (applied), `exposure_rules` (old, new, figure median, ring percentiles), `drawn_with_others` and
+`alone_why` (and per try `alone`, `alone_why`). When a person fails, the
 still's message names every try and why.
 
 The still gets a layout record `stills/<NAME>.scale.json` in the same form as a blockout's projection file, so every
