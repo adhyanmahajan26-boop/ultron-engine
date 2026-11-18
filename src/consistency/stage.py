@@ -75,14 +75,18 @@ LEVEL_MIN = 0.15      # |1 - level / camera height| under this: the feet are at 
 # placed, and kept as best of four because her size was read where her feet landed).
 BAND = (-0.10, 0.20)
 FEET_REACH = 0.06       # a fitted figure's lowest row goes this far below the target bottom (the median of the good stills)
-FIT_S = (0.40, 1.12)    # the fit's scale: shrinking is harmless, enlarging softens
+# A fit may shrink to FIT_DOWN (19 Nov 2026; 0.40 before): a figure drawn four times too large and scaled down is still
+# sharp, and the cap it set on a grown cut stopped FOREST_SIT's crouching boy (148 px on bare path) at a 383 px cut
+# while the room kept was rising with the cut (0.06, 0.19, 0.33).
+FIT_DOWN = 0.25
+FIT_S = (FIT_DOWN, 1.12)    # the fit's scale: shrinking is harmless, enlarging softens
 # Up to FIT_UP when the figure still ends up no larger than the edit drew it (18 Nov 2026): s x (cut in the plate / edit
 # picture) <= 1, since a figure drawn at 1024 px is scaled DOWN into a cut of 220 to 500 plate px. The boy beside adults
 # comes back small on the first tries every time and each try cost an edit: A01 ISHAAN 0.82 and 0.79 (the old run 0.74
 # and 0.78), B02 0.83 and 0.86, A04 0.91, FOREST 0.73. Where the cut is nearly as large as the edit (product over 1
 # below 1.12), the old limit 1.12 still holds: no try that was fitted before stops being fitted.
 FIT_UP = 1.35
-FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights
+FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights, or half the side of the cut the figure was drawn in when that is more (19 Nov 2026: in the 495 and 615 px cuts a 148 px boy is now drawn in, his feet may be 95 px below his mark at the plate's bottom edge, and drawn 60 px off centre as well the move passes 0.75 x 148 = 111 px; the fitted figure must stay inside its cut anyway)
 FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose centre is "where the feet are" across
 # Sitters (19 Nov 2026, round 2): anyone who sits on something is sized by the HEAD over the floor point "at" (under the
 # front of the seat), as feet-off sitters were: a table hid NAINA's legs in CAFE_TWO, her figure ended at the tabletop
@@ -92,7 +96,7 @@ FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose c
 # target box and the floor point (CAFE_TWO tries 1 and 3 had their bottom edge 60 px above "at").
 SIT_GATE = (0.88, 1.12); SIT_X = 0.6
 SAME_CUT_PX = 4         # cuts that differ by this much or less on every edge are the same cut (FOREST_SIT tries 0 and 1: 2 px apart, both paid for)
-GROW = 1.5; GROW_MIN_FIT = 0.45      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.45 (about span / (0.86 x side)); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
+GROW = 1.5; GROW_MIN_FIT = 0.28      # after "the edit painted a new place": the next cut's side x1.5, but never so large that the fit would shrink the figure below 0.28 (about span / (0.86 x side), a little over FIT_DOWN; 0.45 with a 0.40 fit until 19 Nov 2026); FOREST_SIT_B's boy was kept only in a 584 px cut (x0.765)
 GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling", "sitting_floor", "free")      # people who touch the ground: fitted; a sitter's place is fixed by the seat (checked only), a feet-off sitter's feet hang anywhere
 # Free poses (18 Nov 2026), for animals and for people: "posture": "free" with "pose" (words: "stands on all four legs",
 # "crawls on hands and knees") and "tall_m" (metres from the ground to the top of the figure in that pose). The top is
@@ -488,7 +492,7 @@ def _fit(got, t, person, cal, box, k, clipped, H, eh):
     f = {"scale": round(s, 4), "shift_px": round(shift, 1), "move": [round(tx - fx, 1), round(tb - fb, 1)], "ratio_before": round(r0, 3), "e_before": round(e0, 3), "ratio_after": round(r1, 3), "figure": fig, "_a": (fx, fb), "_b": (tx, tb), "drawn_x": round(prod, 3)}
     inside = fig[0] >= box[0] - 1 and fig[1] >= box[1] - 1 and fig[2] <= box[2] + 1 and fig[3] <= box[3] + 1      # the fitted figure stays inside the cut it was drawn in
     why = (f"it needs x{s:.2f} and the fit may scale only {FIT_S[0]:.2f} to {up:.2f} here (larger than the edit drew it beyond x{min(kx, ky):.2f})" if not FIT_S[0] <= s <= up else
-           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height ({FIT_SHIFT * t['span']:.0f} px)" if shift > FIT_SHIFT * t["span"] else
+           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height or half its cut ({max(FIT_SHIFT * t['span'], 0.5 * max(box[2] - box[0], box[3] - box[1])):.0f} px)" if shift > max(FIT_SHIFT * t["span"], 0.5 * max(box[2] - box[0], box[3] - box[1])) else
            f"fitted it would reach outside its cut ({fig} against {list(box)})" if not inside else "")
     return dict(f, ok=not why, why=why)
 
@@ -579,7 +583,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         if got.get("room_kept", 1.0) < ROOM_KEPT:      # a person in a room that is not this room cannot be laid onto this room
             q["why"] = f"the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f})"; log(f"[stage] {cid} try {n}: the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f}): thrown away, the next cut is wider")
             # S3: the next cut is LARGER (each edge outward, the side x1.5 about the target), up to where the fit would
-            # still keep the figure at 0.45 or more; a cut that cannot grow is the end
+            # still keep the figure at GROW_MIN_FIT or more; a cut that cannot grow is the end
             g_ = grown(t, W, scale_k)
             if g_ is None: q["why"] += ": the cut cannot grow further"; break
             scale_k = g_; continue
