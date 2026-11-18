@@ -319,6 +319,42 @@ Where the take agrees with the still its own pixels stay: it still looks like vi
 the take fails). A take that needs more than 28 percent of its room put back has wandered too far and fails (the wide proof take needed 16).
 `"camera": "free"` on the shot switches all of this off (a push-in you asked for).
 
+**A camera that travelled fails.** A zoom or a push-in only enlarges the picture, and one warp takes it back. A
+camera that moves through the place does not: near things grow more than far ones and slide past them. The forest lab
+take (FOREST_LAB F01, 18 Nov 2026) dollied forward along the path: the near bench and the boy grew x1.2 while the far
+trees hardly changed. One fit over the whole frame follows the far features and read x1.02, the hold took 2 percent
+back and put the room back where the frame differed, and the held take showed two benches (the room's at its old
+place, the take's own beside the boy). It passed. Now the camera is also fitted on the still's far features (above
+the horizon + 0.10 of the height) and on its near ones (below the horizon + 0.30), people left out, and
+`hold.travel` = near scale / far scale over the last third of the take. Over 3 percent from 1 the take fails: *the
+camera travelled (near things grew x1.NN against far things) ... render again*. A zoom reads 1.00. The horizon is the
+location's calibration, carried through the still's `frame` (`hold.horizon_y`, `hold.horizon_from`; 0.5 of the height
+when the plate has no calibration). When fewer than 6 frames can be measured (a dark floor, nothing near the camera:
+`hold.travel` is null, `hold.travel_frames` says how many could), a room that keeps changing more decides: the share
+put back over the last third of the take more than 0.12 above the first third's and over 0.18 fails the take
+(`hold.put_back_first_third`, `hold.put_back_last_third`). The fix is the prompt (a camera that stays where it is),
+not `"camera": "free"`, unless the move is wanted: then it needs a layout clip from the blockout.
+
+**Living backgrounds.** Trees, water, a fire, a screen, a flag, curtains in wind move by themselves, and the room put
+back froze them: 3.3 percent of the moving tree pixels in the street lab take, 18 percent of the forest canopy, whose
+motion halved. Say where the place is alive, on the location in bible.json:
+
+```json
+"locations": {"STREET": {"ground": "pavement", "place": "street", "alive": [[0.05, 0.0, 0.42, 0.55]]},
+              "FOREST": {"place": "forest", "alive": "all"}}
+```
+
+`"alive"` is `"all"` or a list of boxes `[x0, y0, x1, y1]` as shares of the **plate** (not of a closer frame). A
+still or a shot may give its own `"alive"` instead (`false` switches off what it would inherit). The stage keeps the
+living parts beside the still (`stills/<NAME>.alive.png`, white where alive, cut to the still's frame like
+`room.png`); the hold reads the scene as it is when the take is held, so a declaration added later counts. Inside the
+living parts the take's own pixels stay unless a **mass** changed: there the frame and the room are compared blurred
+at 2 percent of the width, with the same threshold, so a new object (or one that went away) is still put back and
+leaves, ripples and flames are not. People and the strip round them are protected as everywhere. The still's features
+in living parts are left out of the camera fit while 60 or more remain elsewhere. The record says `hold.alive`,
+`hold.alive_share` (of the picture) and `hold.alive_put_back` (the median share of the living parts that was put
+back). Declare only what really moves: a wall marked alive keeps whatever the model paints on it, short of an object.
+
 Prompt for such a take: say what stays as well as what moves, and never name a thing you only want to hear. "A wall
 clock ticking" in the sound line put a wall clock on the wall behind her; "the wall behind her stays bare and dark"
 and "deep night silence" did not.
@@ -370,6 +406,6 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
   closer with the `edit` recipe.
 - Faces in a wide take are 40 px wide: the take checks cannot read them (identity was measured in the staged cut of
   the still). A shot about a face needs a closer `frame`.
-- The camera of a staged still does not move. A push-in is a crop and is fine; a camera that travels needs a layout
-  clip from the blockout.
+- The camera of a staged still does not move. A push-in is a crop and is fine; a camera that travels fails the hold
+  (`hold.travel` over 1.03) and needs a layout clip from the blockout.
 - A plate whose camera looks steeply down or up breaks the two-number model. Keep the horizon inside the picture.
