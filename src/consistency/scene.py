@@ -15,7 +15,8 @@ scenes/<ID>.json (authored; Claude expands the story into this at runtime):
  },
  "shots": [ {"id": "T01", "kind": "talk|beat|action|scare|insert", "still": "NAME", "end_still": "NAME2",
              "frames": 121, "prompt": "LTX prompt", "speaker": "ARJUN", "line": "...", "seed": 11,
-             "must_see": ["phone light in his right hand"]} ]
+             "must_see": ["phone light in his right hand"],
+             "anchor": {"frames": [60, 120], "strength": 0.5}} ]       # the start still pinned again (held shots get one by default; false = none), docs/STAGE.md "Anchors"
 }
 Outputs live in scenes/<ID>/: stills/ clips/ qc/ sheets/ review.json final/
 """

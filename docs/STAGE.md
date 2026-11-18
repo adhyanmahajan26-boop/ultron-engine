@@ -543,8 +543,137 @@ clock ticking" in the sound line put a wall clock on the wall behind her; "the w
 and "deep night silence" did not.
 
 What it does not do: something the model grows right beside a person (within about 20 px) stays, because that strip is
-the person's. In the wide proof take a pale shape grows at the door's edge next to the boy's sleeve in the last second.
+the person's (except on a room object the matte joins to a person, below: there 4 px). In the wide proof take a pale shape grows at the door's edge next to the boy's sleeve in the last second.
 Keep people a hand's width away from busy edges of the plate when you place them.
+
+### Anchors: the start still pinned again later in the take (19 Nov 2026)
+
+The prompt's "the camera stays locked" does nothing: tonight's takes pushed in, panned and travelled (V1_ARRIVAL A01
+x1.15 with the near ground sliding 1.8 percent of the height a second, A01 s2134 a room that changed from 2 to 36
+percent, V2_NIGHT1 B03 x1.27 with the woman cut by the border it uncovered, A03 x1.15 to x1.18 on all three takes).
+The hold takes a zoom back but not travel, so the fix has to be in the render. ltx-2-mlx takes more than one picture:
+`--image PATH FRAME STRENGTH`, frame 0 replaces the first latent frame, any other frame is added as guide tokens with
+a denoise mask of 1 - strength. Only whole pictures: there is no mask, so the EMPTY room picture cannot be used (the
+model would be asked to make the people vanish at that frame). The start still is passed again:
+
+    "anchor": {"frames": [60, 120], "strength": 0.7}      # pixel frames, or "middle" / "end"; false = none
+
+Every held TALK shot (`takes.hold_applies`: a staged still, `"staging": "held"`, no `"camera": "free"`, no layout
+clip; and `"kind": "talk"`) gets `{"frames": ["middle", "end"], "strength": 0.7}` without asking. Any other held shot
+gets one only when it says so, because the anchor also pins the people (A03 below: the boy never picked the doll up).
+A shot with keyframes, a layout clip or an end picture of ANOTHER still gets none. The anchor is part of the take's tag (a new render), but a take accepted before
+anchors existed stays accepted. The hold now also runs on shots whose `end_still` or keyframes are the start still
+itself (they pin the same view).
+
+Measured on real renders (same seed as the failed take, 121 frames; camera = the hold's fit against the still;
+grain = mean |picture - its blur at 1.5 px| on a plain wall, frames 30 to 96; brightness = mean grey of the frame):
+
+| take | anchor | camera | hold | grain | brightness f0 -> mid -> f120 | QC |
+| --- | --- | --- | --- | --- | --- | --- |
+| A01 s1134 | none | x1.15, slide 1.8 %/s | fails (travel) | 0.39 to 0.42 | flat | camera x1.07 fail, travel fail |
+| A01 s1134 | [60, 120] at 0.5 | x0.9995, shift 0.0001 | 0.1 % put back | 0.53 to 0.65 | flat | PASS (words 0.89) |
+| A01 s1134 | [60, 120] at 0.3 | x0.9997 | 0.1 % put back | 0.98 to 1.44 (visible speckle) | flat | PASS (words 0.89) |
+| B03 s1155 | none | x1.27, shift 4.3 % | fails (border x1.22) | 0.16 to 0.19 | 40.7 -> 40.2 -> 39.4 | camera x0.82 fail |
+| B03 s1155 | [60, 120] at 0.3 | x1.0019 | 1 % put back | 0.50 to 0.61 | 40.7 -> 53 to 57 -> 48.5 | fails: "the picture changes right after the first frame (brightness +17)" |
+| B03 s1155 | [60, 120] at 0.5 | x1.0015 | 0 % put back | 0.23 to 0.38 | 40.7 -> 47 to 49 -> 41.5 | camera passes (words 0.92) |
+| B03 s1155 | [60, 120] at 0.7 | x1.0001, shift 0.0005 | 3 % put back | 0.19 to 0.21 | 40.7 -> 41.5 -> 40.1 | camera passes (words 1.00) |
+| A03 s1148 (beat: he is to pick the doll up) | [48, 96] at 0.7 | x0.9998 | 0 % put back | | | PASS, accepted: but he never picks the doll up |
+
+(Every B03 take, anchored or not, also fails "NAINA: face visible in only 0/20": her face at night is under the
+identity check's size. That is not the anchor's doing.)
+
+The camera stops at every strength tried, 0.3 to 0.7. What the strength changes is the picture: a weak guide makes the
+model add grain (salt-like speckle on plain walls, three times the unanchored level at 0.3) and pump the brightness
+up between the anchors and back down at them (+17 grey levels at 0.3, +8 at 0.5, +1 at 0.7). 0.7 is as clean as no
+anchor. Hence 0.7.
+
+What it costs: the people move less. Motion of each person in the held take (mean change between frames two apart
+inside their figure, minus the same in a ring round them, which is what the camera's leftover adds; grey levels;
+`film/tools/motion_cmp.py`):
+
+| take | KABIR (speaks) body / head | NAINA body / head | ISHAAN body / head |
+| --- | --- | --- | --- |
+| A01 s1134 none (held by force) | 5.5 / 9.6 | 3.9 / 5.2 | 6.9 / 7.8 |
+| A01 s2134 none (held by force) | 4.3 / 9.6 | 4.8 / 7.4 | 5.4 / 7.3 |
+| A01 s1134 at 0.5 | 1.7 / 4.3 | 0.2 / 0.1 | 0.2 / 0.4 |
+| A01 s1134 at 0.3 | 1.0 / 3.3 | 0.5 / 0.1 | 0.2 / 0.5 |
+
+| take | NAINA (speaks) body / head |
+| --- | --- |
+| B03 s1155 none | 1.6 / 1.9 (the camera's push dominates) |
+| B03 s2155 none (held, passed the camera) | 4.6 / 5.5 |
+| B03 s1155 at 0.3 / 0.5 / 0.7 | 1.4 / 2.8, 1.5 / 3.1, 1.2 / 2.5 |
+
+The speaker still speaks (the words check reads 0.89 to 1.00, the mouth opens and closes in the strips), the father
+lifts a hand; the mother and the boy in A01, who only "smile and look around", barely move: by eye they stand like
+a photograph with blinking eyes. The unanchored numbers are inflated by the travel the hold could not take back, but
+not by that much. Lowering the strength does not buy the motion back (0.3 moves no more than 0.5 or 0.7 on the same
+seed: the performance is the seed's, the anchor only pins the camera and the room). For a shot where someone has to
+DO something the anchor is worse: A03 at 0.7 held the camera (x0.9998) and the doll (outline 0.92 of its start), and
+the boy stood at the window for four seconds holding nothing; the doll stayed on the floor beside him. The take passed
+every check and was accepted ("must_see" is read by eye). That is why only talk shots get the anchor by default. When
+people must move more than the anchor lets them: `"anchor": {"frames": ["end"]}` (one guide, untested) or no anchor
+and another seed.
+
+Renders, strips and records: `opus-fix/film-camera/review/opus_camera/` (R1 to R6 strips, `run_R*.log`) and the takes
+in `scenes/*/clips` (A01_s1134_61bba2 at 0.5, A01_s1134_f48adc at 0.3, B03_s1155_b023cd / 0a3766 / 1541a1 at 0.3 / 0.5
+/ 0.7, raw renders in `clips/_raw/*.unheld.mp4`).
+
+### Room objects the matte takes for a person (19 Nov 2026)
+
+A01's rolled floor mat lies under the father's left shoe. Measured on A01 s1134 and s2134, frame by frame: every pixel
+of the mat that differed from the room lay inside the father's OWN matte (the fast matte network joins the mat to his
+legs), not in the 20 px strip round him. So nothing was put back there and the mat turned into whatever the take drew.
+Now (`hold.room_objects_of`): what the matte calls a person on the first three held frames (0, 2, 4, all three) more
+than 7 px from where the still has people (its exact masks, `people.png`), in pieces of at least 0.03 percent of the
+picture, is a room object. It is left out of every frame's people, and on it only 4 px round people stay the take's
+(not the 20 px strip). On a frame where the object SLID (its first-frame patch is found again clearly better more than
+4 px away: the camera slid the near ground) it is left to the take as before: put back where it was, A01 s2134 showed
+two mats, the room's at its old place and the take's slid copy under it. `hold.room_objects_share`,
+`room_objects_put_back`, `room_objects_slid_frames` in the record; `room_objects=False` (or `--no-room-objects`) as
+before. Measured: A01 s1134 (no anchor) 0.24 percent of the picture found as room objects (the mat), a median of 34 percent of it
+put back on the 106 frames where it had not slid (15 slid); A01 s2134: it slid on 36 frames and nothing was put back
+on the others, so the take is as before. On those two takes the mat's "ball" was mostly the camera's travel (the mat
+seen from elsewhere), which only the anchor cures. What it does not do: a person who steps onto such an object has those pixels unprotected (none of tonight's
+takes did). And with an anchored take the mat simply stays a mat (A01 s1134 at 0.5 and 0.3: nothing to put back).
+
+### Props that change (19 Nov 2026, `consistency.props`)
+
+A held prop is laid on from its master when the still is staged and the video model sees it only in the start still.
+In A03 the doll was picked up and came back larger with a different face and hair on all three takes, and they
+passed. The take checks now follow every prop a staged still's people hold through a held take:
+
+- where it starts: `stills/<NAME>.props.png`, written by the stage since 19 Nov 2026 (only what shows, not the part
+  behind the hand); for a still staged before, the prop's master, matted, matched in the still at the size the
+  calibration gives it (A03_WINDOW and B02_WINDOW: found again at 0.89 and 0.91);
+- how it is followed: by colour. On the take's first frame the prop's pixels, the people's and the room's give three
+  histograms (hue, saturation, a little brightness, spread one bin); a pixel is the prop's where its histogram gives it
+  60 percent. The colour model must find the prop on that first frame with an IoU of 0.6 or nothing is judged ("checked
+  by eye"): A03 by day 0.74 to 0.75, B02 at night 0.50 to 0.52 (it also takes the floor's shadows). On every third frame
+  the prop is the group of prop-coloured pieces nearest where it was; its area, its outline (IoU centre on centre) and
+  its colours (Bhattacharyya) are compared with the first frame, and a prop-coloured piece of 0.3 of its size that was
+  not there on the first frame, away from it, counts as a second one;
+- it fails a take when over the last third the area is outside x0.55 to x1.7, the outline under 0.40, the colours over
+  0.55, or a second one shows on more than a quarter of the frames ("render again (another seed)").
+
+| take | area | outline | colour | second | result |
+| --- | --- | --- | --- | --- | --- |
+| A03 s1148 (held) | 0.33 | 0.28 | 0.41 | 0 | fails: size, shape |
+| A03 s2148 | 0.20 | 0.19 | 0.42 | 0 | fails: size, shape |
+| A03 s3148 | 0.36 | 0.24 | 0.36 | 0 | fails: size, shape |
+| B02 s1148 / s2148 / s3148 | | | | | not judged: the colour model cannot tell the doll at night (0.51, 0.50, 0.52) |
+| A03 s1148 anchored at 0.7 (the doll stays on the floor, untouched) | 1.00 | 0.92 | 0.22 | 0 | passes |
+
+Be honest about what that measures: in A03 the boy PICKS THE DOLL UP, so its area and outline change for two reasons
+at once, being turned and covered by his arms and being redrawn. The numbers fail all three, which is right by eye, but
+the bars were read off these three takes only and no good take of a handled prop exists yet to show where a good one
+lands (the anchored A03 take, where the doll is not touched, reads 1.00 / 0.92 / 0.22: a prop left alone is far
+from the bars; one turned in the hands is not known). The doll grew in the picture while the measured area fell (0.2 to 0.36): the redrawn doll's hair and frock
+came out in other colours, so less of it reads as the doll. The "second doll near the wardrobe corner" of A03 is a
+teddy and a mobile in other colours: the second-prop rule does not see it (0 on all three). Off with `"props_check":
+false` on the shot. A repair (the still's prop pixels moved along with the tracked prop) was not built: the one prop
+that barely moves (B02's doll hanging from the hand) is the one the colour model cannot follow, and A03's doll is
+picked up, so the still's pixels are not what should be there.
 
 ## The proof (Flat 1104, original night bedroom with the lamp on, 18 Nov 2026)
 
@@ -601,7 +730,12 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
   lock for every shot whose people face the camera"); under 40 px it stays a flag for the eye.
 - The camera of a staged still does not move. A push-in is a crop and is fine; a camera that travels fails the hold
   (near things growing more than 5 percent a second against far ones, `hold.travel_rate_per_s`) and needs a
-  layout clip from the blockout.
+  layout clip from the blockout. Since 19 Nov 2026 held shots are rendered with anchors (the start still again at the
+  middle and the end, 0.7), which stopped the camera on every take tried; the price is that people move less (in A01
+  the two who do not speak barely move). See "Anchors".
+- A prop that is handled (picked up, turned) is judged by its colours, area and outline against the first frame: a
+  redrawn doll and a doll turned in the hands are not told apart, and at night the colours cannot follow the prop at
+  all (it is then left to the eye). A second prop-like thing in other colours (A03's teddy and mobile) is not seen.
 - A plate whose camera looks steeply down or up breaks the two-number model. Keep the horizon inside the picture.
 - A free pose has no body part at a known height: when the plate's bottom edge cuts it, the words only say that its
   lowest part is not in the picture. Its eye height in the layout record (`eye_m`) is `tall_m` less 0.064 of the

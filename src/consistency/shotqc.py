@@ -231,6 +231,15 @@ def _qc_take(scene, shot, clip, log=None):
                 fails.append(f"the camera moved though the shot is locked (x{mv['scale_far']} in size, {mv['shift_far'] * 100:.1f}% of the width away from the start still)")
     except Exception as e:
         flags.append(f"camera check could not run ({type(e).__name__}: {e})")
+    # ---- a held prop (laid on from its master when the still was staged) must stay that prop (19 Nov 2026, consistency.props)
+    try:
+        from . import takes as takes_, props as props_
+        if shot.get("props_check", True) and shot.get("still") and takes_.hold_applies(scene, shot):
+            pr_ = props_.check(scene, shot, frames, view)
+            if pr_:
+                res["props"] = {k: {kk: vv for kk, vv in v.items() if kk != "per_frame"} for k, v in pr_[0].items()}; fails += pr_[1]; flags += pr_[2]
+    except Exception as e:
+        flags.append(f"prop check could not run ({type(e).__name__}: {e})")
     # ---- proportions: people against each other, against the scaled layout and against the room, by face and by whole
     # figure (only when the film has a measured plan). It runs after the presence check, which made the looks it uses.
     try:

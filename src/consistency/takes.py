@@ -34,6 +34,31 @@ def video_model(scene, shot):
     return vm
 
 
+ANCHOR_DEFAULT = {"frames": ["middle", "end"], "strength": 0.7}      # a held shot's start still pinned again at its middle and last frame (19 Nov 2026, docs/STAGE.md "Anchors"); the strength is chosen on real renders there
+
+
+def anchor_of(scene, shot):
+    """The start still pinned again at later frames of a take, so the video model cannot carry the camera away from it.
+    "anchor" on the shot: {"frames": [60, 120], "strength": 0.5} (frames: pixel frame numbers, or "middle" / "end"),
+    false to switch it off. Without it a shot the hold applies to (a staged still, people held, camera locked) gets
+    ANCHOR_DEFAULT when it is a "talk" shot; any other shot none. Never with an end_still of another picture,
+    keyframes, a layout clip or h3. Why only talk by default (19 Nov 2026): on A03 (a beat, the boy is to pick the doll
+    up) the anchor at 0.7 held the camera and the doll, and the boy never picked it up: he stepped toward the window
+    and was back in his start pose at frames 48 and 96. A held shot where someone must DO something asks for it itself.
+    -> {"frames": [int, ...], "strength": float} or None"""
+    a = shot.get("anchor")
+    if a is False or a is None and not (hold_applies(scene, shot) and shot.get("kind", "beat") == "talk"): return None
+    if shot.get("control") or shot.get("keyframes") or (shot.get("end_still") and shot["end_still"] != shot.get("still")): return None
+    a = dict(ANCHOR_DEFAULT, **(a if isinstance(a, dict) else {})); n = int(shot["frames"]); fr = []
+    for f in a["frames"]:
+        k = (n - 1) // 2 if f == "middle" else n - 1 if f == "end" else int(f)
+        if not 0 < k < n: raise ValueError(f"shot {shot.get('id')}: anchor frame {f} is outside the take (1 to {n - 1})")
+        fr.append(k)
+    s = float(a["strength"])
+    if not 0 < s <= 1: raise ValueError(f"shot {shot.get('id')}: anchor strength {s} must be over 0 and at most 1")
+    return {"frames": sorted(set(fr)), "strength": s}
+
+
 def render(scene, shot, seed, out, log=print):
     if video_model(scene, shot) == "h3":
         return render_h3(scene, shot, seed, out, log)
@@ -49,6 +74,11 @@ def render(scene, shot, seed, out, log=print):
         cmd += ["--image", str(scene.still_path(shot["end_still"])), str(shot["frames"] - 1), str(shot.get("end_strength", 1.0))]
     for kf in shot.get("keyframes", []):   # optional middle anchors: {"still": NAME, "frame": 24, "strength": 0.8}
         cmd += ["--image", str(scene.still_path(kf["still"])), str(kf["frame"]), str(kf.get("strength", 1.0))]
+    an = anchor_of(scene, shot)
+    for f in (an or {}).get("frames", []):      # the start still again at reduced strength: the camera is held to it (anchor_of)
+        if shot.get("end_still") and f == shot["frames"] - 1: continue      # an end_still of the same picture already pins the last frame
+        cmd += ["--image", str(scene.still_path(shot["still"])), str(f), str(an["strength"])]
+    if an: log(f"[take] {shot['id']} seed {seed}: start still anchored at frames {an['frames']}, strength {an['strength']}")
     t = time.time()
     with heavy("ltx", log):
         rc = subprocess.run(cmd, cwd=cfg.LTX_RUNNER, stdout=open(scene.D / "logs" / f"ltx_{out.stem}.log", "w"), stderr=subprocess.STDOUT).returncode
@@ -255,7 +285,9 @@ def hold_applies(scene, shot):
     """A shot that starts on a staged still, whose people stay where the still has them, filmed by a camera that does
     not move: the take is held on that still (consistency.hold). "camera": "free" on the shot switches it off."""
     st = scene.spec.get("stills", {}).get(shot.get("still") or "", {})
-    return st.get("recipe") == "stage" and shot.get("staging", "held") == "held" and shot.get("camera") != "free" and not shot.get("control") and not shot.get("end_still")
+    same = lambda n: not n or n == shot.get("still")      # an end picture or a keyframe that is the start still itself pins the same view: still held (19 Nov 2026)
+    return (st.get("recipe") == "stage" and shot.get("staging", "held") == "held" and shot.get("camera") != "free" and not shot.get("control")
+            and same(shot.get("end_still")) and all(same(k.get("still")) for k in shot.get("keyframes", [])))
 
 
 def _aside(p):
@@ -472,13 +504,16 @@ def unflag(scene, shot_id):
             fp.write_text(json.dumps(fl, ensure_ascii=False, indent=1))
 
 
-def take_tag(scene, shot):
-    """Six characters that name one exact prompt + length + start/end frame (+ the video model when it is not ltx).
-    Change any of them and old takes are not reused."""
+def take_tag(scene, shot, anchored=True):
+    """Six characters that name one exact prompt + length + start/end frame (+ the video model when it is not ltx, + the
+    anchor when there is one). Change any of them and old takes are not reused. anchored=False: the tag the take had
+    before anchors existed (19 Nov 2026), so a take accepted then is not thrown away for it."""
     import hashlib
     vm = video_model(scene, shot)      # 18 Nov 2026: an LTX take of a shot is never taken for its H3 take; with ltx the signature is what it always was
+    an = anchor_of(scene, shot) if anchored and vm == "ltx" else None
     sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)]
-                   + ([layout.signature(scene, shot)] if shot.get("control") else []) + ([f"video={vm}"] if vm != cfg.DEFAULT_MODELS["video"] else []))
+                   + ([layout.signature(scene, shot)] if shot.get("control") else []) + ([f"video={vm}"] if vm != cfg.DEFAULT_MODELS["video"] else [])
+                   + ([f"anchor={an['frames']}@{an['strength']}"] if an else []))
     return hashlib.sha1(sig.encode()).hexdigest()[:6]
 
 
@@ -487,7 +522,7 @@ def run_shot(scene, shot, max_takes=None, redo=False, log=print):
     video_model(scene, shot)      # an unknown model, or h3 with something only LTX has, stops here before a still or a layout is made
     if not redo and scene.accepted(sid)[0] is not None:
         rec = json.loads(rec_p.read_text()); parts = pathlib.Path(rec["take"]).stem.split("_")
-        stale = len(parts) >= 3 and all(scene.still_ok(shot[k])[0] for k in ("still", "end_still") if shot.get(k)) and parts[-1] != take_tag(scene, shot)
+        stale = len(parts) >= 3 and all(scene.still_ok(shot[k])[0] for k in ("still", "end_still") if shot.get(k)) and parts[-1] not in (take_tag(scene, shot), take_tag(scene, shot, anchored=False))      # a take accepted before anchors existed stays accepted
         if not stale and all(scene.still_ok(shot[k])[0] for k in ("still", "end_still") if shot.get(k)):
             log(f"[take] {sid}: already accepted"); return rec
         log(f"[take] {sid}: its start or end frame changed since the accepted take was made (the shot before it was re-shot): rendering again")
