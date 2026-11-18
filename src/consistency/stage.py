@@ -311,7 +311,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                 rec["holds"] = {"prop": pid, "ok": done is not None}
                 if done is not None: after, got, (ratio, figbox) = done[0], done[1], done[2]
                 else: rec["prop_problem"] = f"{cid}: the {pid.lower()} could not be put in {c['pos']} hands as it is without changing {c['pos']} own size ({len(rec.get('prop_tries', []))} tries)"
-    fig = got["mask"]; want_ipd = scale.ipd_m(h) * cal.ppm(person["at"][1]) * H * ky; swapped = False
+    fig = got["mask"]; want_ipd = t["ipd_px"] * ky; swapped = False      # want_ipd: the character's own face size (scale.ipd_for), as the layout record and the two-people check use it
     if not back:      # the master face, and how like the master it is, measured here where the face is large
         try:
             g = b.gallery(); f = _face_of(ff.detect_kps(after), got["box"], want_ipd)
