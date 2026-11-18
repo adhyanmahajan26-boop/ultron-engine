@@ -39,7 +39,7 @@ usage: python -m consistency.stage <film> <SCENE> <STILL> [--dry]      --dry: on
 """
 import json, pathlib, sys, time
 import numpy as np, cv2
-from . import cfg, calib as calib_mod, compose
+from . import cfg, calib as calib_mod, compose, continuity
 
 ROOM_KEPT = 0.35        # the room's light-and-dark pattern in the edit against the cut's: under this the edit painted a new room and the try is thrown away
 MIN_SIDE = 220          # px of a 1024-wide plate: the smallest cut handed to the edit (a 160 px cut blown up six times was re-imagined every time; 300 px was kept as it is)
@@ -59,7 +59,26 @@ WORDS = {"standing": "stands", "sitting": "sits on {on}, feet on the {ground}", 
 FEET_OFF = "sits on {on}"      # "sitting" with "feet": "off": a seat the feet do not reach the ground from (a high wall, a bicycle, a car seat, a swing); the target is sitting's, "at" is the ground below the seat, the size is read from the head (_ratio)
 EYE_DROP = 0.064      # the top of the head down to the eyes, in the person's height (standing eyes 0.936 h): eye_height()
 LEVEL_MIN = 0.15      # |1 - level / camera height| under this: the feet are at about the camera's height, where the ground row below them cannot be read (it runs off to the horizon)
-FACING = {"camera": "facing the camera", "left": "turned a little toward the left of the picture, a three-quarter view with both eyes visible", "right": "turned a little toward the right of the picture, a three-quarter view with both eyes visible",
+# Where the drawn feet land against where "at" puts them, as a share of the target's height: e = (drawn lowest row -
+# target bottom) / target height. Measured 18 Nov 2026: the eleven good figures of Flat 1104 +0.03 to +0.14 (toes and
+# shoes reach below the contact point), the lab's good ones -0.03 to +0.16; FOREST NAINA +0.37 (drawn far nearer than
+# placed, and kept as best of four because her size was read where her feet landed).
+BAND = (-0.10, 0.20)
+FEET_REACH = 0.06       # a fitted figure's lowest row goes this far below the target bottom (the median of the good stills)
+FIT_S = (0.40, 1.12)    # the fit's scale: shrinking is harmless, enlarging softens
+FIT_SHIFT = 0.75        # the fit moves the feet at most this many target heights
+FEET_ROWS = 0.06        # the figure's lowest rows (share of its height) whose centre is "where the feet are" across
+GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling", "sitting_floor")      # people who touch the ground: fitted; a sitter's place is fixed by the seat (checked only), a feet-off sitter's feet hang anywhere
+# Clothes: colour signatures of two bands of the figure's own mask (shares of its height from the top of the hair):
+# below the head and above the feet, so back views (no face) work too. continuity._hist / dist, as cfg "costume_dist".
+TORSO, LEGS = (0.22, 0.50), (0.55, 0.92)
+# Brightness in dark places (18 Nov 2026): median of the figure against the plate in a ring round it (0.6 figure-heights,
+# other people grown by 20 px and pixels over 235 left out): daylight figures 0.16 to 0.79 of the ring's 75th percentile,
+# FOREST NAINA 3.1, ISHAAN 2.5, KITCHEN MAAJI 6.9, Flat 1104 night B02 4.1, B01 1.8, B03 1.8, B04 1.7. The old cap (3 x the
+# 90th percentile of all the surroundings + 12) is far too loose where a window or the sky is bright.
+RING = 0.6; RING_OTHERS_PX = 20; RING_HOT = 235; CAP_K = 1.8; CAP_ADD = 12.0
+DARK_P75 = 110.0; TINT_MAX = 0.35      # ambient colour: a = 0.35 x clip((110 - ring p75) / 110, 0, 1); 0 in daylight
+FACING = {"camera": "facing the camera","left": "turned a little toward the left of the picture, a three-quarter view with both eyes visible", "right": "turned a little toward the right of the picture, a three-quarter view with both eyes visible",
           "profile_left": "in profile, facing the left of the picture", "profile_right": "in profile, facing the right of the picture", "away": "seen from behind, back to the camera",
           "away_left": "seen from behind, turned a little to the left", "away_right": "seen from behind, turned a little to the right"}
 
@@ -298,14 +317,102 @@ def costume_of(scene, person):
     cid = person["char"]; return person.get("costume") or (scene.cast.get(cid) if isinstance(scene.cast.get(cid), str) else None)
 
 
-def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None, ground="floor", place="room"):
+def clothes_sig(bgr, mask):
+    """The clothes of a figure: continuity's colour histogram (chroma 12 x 12, lightness 4 at a quarter weight) of the
+    torso band and of the legs band of its own mask (TORSO, LEGS: shares of the figure's height from its top row, so
+    the head and the feet are left out and a back view needs no face). -> {"torso": hist, "legs": hist} or None"""
+    ys = np.nonzero(mask)[0]
+    if len(ys) < 200: return None
+    y0, h = int(ys.min()), int(ys.max()) - int(ys.min()) + 1; lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB); out = {}
+    for k, (a, b) in (("torso", TORSO), ("legs", LEGS)):
+        band = np.zeros(mask.shape, np.uint8); band[y0 + int(a * h):y0 + int(b * h)] = 1; out[k] = continuity._hist(lab, (mask > 0).astype(np.uint8) & band)
+    return out
+
+
+def ref_clothes(path):
+    """clothes_sig of a full-length master through its cut-out (body_*.rgba.png). -> sig or None"""
+    im = cv2.imread(str(path), cv2.IMREAD_UNCHANGED) if path else None
+    if im is None or im.ndim != 3 or im.shape[2] != 4: return None
+    return clothes_sig(np.ascontiguousarray(im[..., :3]), (im[..., 3] > 128).astype(np.uint8))
+
+
+def clothes_dist(a, b):
+    """The mean of the two bands' distances (continuity.dist: 0 the same, 1 nothing in common); a band missing on
+    either side is left out. -> float or None"""
+    if a is None or b is None: return None
+    d = [continuity.dist(a[k], b[k]) for k in ("torso", "legs") if a.get(k) is not None and b.get(k) is not None]
+    return float(np.mean(d)) if d else None
+
+
+def body_ref(bible, cid, costume, back):
+    """The cut-out a figure's clothes are compared with: the back master for a back view when there is one, else the front."""
+    return (bible.body(cid, costume, True) if back else None) or bible.body(cid, costume, False)
+
+
+def _fit(got, t, person, cal, box, k, clipped, H, eh):
+    """Size and place by arithmetic (18 Nov 2026): one similarity transform (uniform scale s about the feet, then a
+    shift) that puts the drawn figure's lowest row at target bottom + FEET_REACH x target height, the centre of its
+    lowest FEET_ROWS rows at the target's cx when it was more than half the target's width off (else x stays), and
+    makes the size read by _ratio at the new place 1.00 (s by bisection on _ratio itself, no second formula for size).
+    -> {"scale", "shift_px", "move", "ratio_before", "e_before", "ratio_after", "figure" (the box after), "ok", "why",
+    "_a", "_b" (the feet point before and after, picture px)}"""
+    X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; ys, xs = np.nonzero(got["mask"])
+    low = ys >= ys.max() - FEET_ROWS * (ys.max() - ys.min() + 1); fx = X0 + float(xs[low].mean()) / kx; fb = Y0 + gy1 / ky
+    tb = t["bottom"] + FEET_REACH * t["span"]; tx = t["cx"] if abs(fx - t["cx"]) > 0.5 * t["width"] else fx
+    r0, _ = _ratio(got, t, person, cal, box, k, clipped, H, eh); e0 = (fb - t["bottom"]) / max(1.0, t["span"])
+    mp = lambda s, x, y: (tx + s * (x - fx), tb + s * (y - fb))
+
+    def at(s):
+        (a0, b0), (a1, b1) = mp(s, X0 + gx0 / kx, Y0 + gy0 / ky), mp(s, X0 + gx1 / kx, Y0 + gy1 / ky)
+        return _ratio(dict(got, box=[(a0 - X0) * kx, (b0 - Y0) * ky, (a1 - X0) * kx, (b1 - Y0) * ky]), t, person, cal, box, k, clipped, H, eh)
+    lo, hi = 0.05, 4.0
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if at(mid)[0] < 1.0: lo = mid
+        else: hi = mid
+    s = (lo + hi) / 2; r1, fig = at(s); shift = float(np.hypot(tx - fx, tb - fb))
+    f = {"scale": round(s, 4), "shift_px": round(shift, 1), "move": [round(tx - fx, 1), round(tb - fb, 1)], "ratio_before": round(r0, 3), "e_before": round(e0, 3), "ratio_after": round(r1, 3), "figure": fig, "_a": (fx, fb), "_b": (tx, tb)}
+    why = (f"it needs x{s:.2f} and the fit may scale only {FIT_S[0]:.2f} to {FIT_S[1]:.2f}" if not FIT_S[0] <= s <= FIT_S[1] else
+           f"its feet would move {shift:.0f} px, more than {FIT_SHIFT} x its target height ({FIT_SHIFT * t['span']:.0f} px)" if shift > FIT_SHIFT * t["span"] else "")
+    return dict(f, ok=not why, why=why)
+
+
+def ring_light(room, mask, taken, tint_on=True, view=None):
+    """The plate's light round a figure (18 Nov 2026): luminance (and Lab a, b) of the room with nobody in it, in a ring
+    RING figure-heights wide round the figure's mask (picture px), other people's pixels grown by RING_OTHERS_PX and
+    pixels over RING_HOT (lamps, sky) left out. view: (x0, y0, w, h), the part of `room` the still shows (a closer
+    "frame"): the ring is what is seen round the figure; on the whole enlarged plate B04_TURN's ring reached the dark
+    room outside the frame (75th percentile 28 against 64 inside it). -> {"p50", "p75", "cap", "a", "amb"} or None"""
+    ys = np.nonzero(mask)[0]
+    if len(ys) < 50: return None
+    d = cv2.distanceTransform((mask == 0).astype(np.uint8), cv2.DIST_L2, 5); L = cv2.cvtColor(room, cv2.COLOR_BGR2GRAY)
+    ring = (d > 0) & (d <= RING * (ys.max() - ys.min() + 1)) & (L <= RING_HOT)
+    if view is not None: win = np.zeros(ring.shape, bool); win[view[1]:view[1] + view[3], view[0]:view[0] + view[2]] = True; ring &= win
+    if taken is not None and taken.any(): ring &= cv2.dilate(taken, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * RING_OTHERS_PX + 1,) * 2)) == 0
+    if ring.sum() < 200: return None
+    p50, p75 = [float(np.percentile(L[ring], q)) for q in (50, 75)]; lab = cv2.cvtColor(room, cv2.COLOR_BGR2LAB)
+    a = TINT_MAX * float(np.clip((DARK_P75 - p75) / DARK_P75, 0, 1)) if tint_on else 0.0
+    return {"p50": round(p50, 1), "p75": round(p75, 1), "cap": CAP_K * (p50 + p75) / 2 + CAP_ADD, "a": round(a, 3), "amb": [float(np.median(lab[..., c][ring])) for c in (1, 2)], "ring_px": int(ring.sum())}
+
+
+def tint(bgr, a, amb):
+    """Ambient colour in a dark place: in Lab, a and b become 128 + (v - 128)(1 - a/2) + (ambient - 128) a. -> BGR uint8"""
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    for c, m in ((1, amb[0]), (2, amb[1])): lab[..., c] = 128.0 + (lab[..., c] - 128.0) * (1.0 - 0.5 * a) + (m - 128.0) * a
+    return cv2.cvtColor(np.clip(np.round(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
+def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None, ground="floor", place="room", room=None, cast=(), view=None):
     """One person drawn into the picture `base` (BGR: the plate at film size, or for a closer "frame" the whole plate
     enlarged so that the frame is film size, see canvas()). person["at"] and cal are the plate's (shares of base).
     taken: uint8 mask of base's size of the people already drawn. ground, place: the words for the place (words_for).
     Everything sized from the calibration is read at the ground row below the feet (target()["ground_y"]: "at" itself
     unless the person has a "level_m"). -> (new picture, record, the new person's mask at
     base's size); every pixel place in the record is in base's pixels. record["ok"] is False when no try came inside
-    LIMIT (the picture is then returned unchanged)."""
+    LIMIT (the picture is then returned unchanged). room: `base` with nobody in it (what a person drawn alone is drawn
+    on, and what the brightness of a figure is read against); cast: [(char, costume)] of everyone in the still (the
+    clothes check); view: (x0, y0, w, h) of `base` that the still shows (ring_light). Each try's record says what was sent (prompt, cut, alone) and what came back (room_kept, clothes,
+    size_x, e, fit) and why it was kept or thrown away ("why")."""
     from . import imagegen, facefix as ff, faces, scale
     b = scene.bible; H, W = base.shape[:2]; cid = person["char"]; plan = scale.load_plan(scene.P) or {}; c = b.chars[cid]
     h = scale.height_of(plan, cid) or float(person.get("height_m") or 1.65); cos = costume_of(scene, person)
@@ -315,44 +422,90 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     if not ref.exists(): ref = b.M / cid / f"costume_{cos}.png" if cos and (b.M / cid / f"costume_{cos}.png").exists() else b.seed(cid)
     rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span")}, "tries": [], "ok": False, "ref": ref.name}
     if person["at"][1] > 1.0: rec["measured_by"] = "the head's height above the bottom edge"      # the feet are below the plate itself: nothing shows where they are (see _ratio)
-    scale_k = 1.0; best = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8)
+    scale_k = 1.0; best = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8); room = base if room is None else room
+    # Clothes (18 Nov 2026, FOREST_TWO): the boy drawn second wore the woman's mustard kurta and white leggings, already in
+    # the cut, on two of three tries, and nothing checked. Every other person of the still is a reference his clothes
+    # must NOT be nearer to than his own master's. A single-person still has nothing to compare with. Measured on all 43
+    # saved figures of Flat 1104 and the lab: every correct one nearer its own (margin at least 0.06, B02 at night from
+    # behind), the two copied tries nearer NAINA's (0.59 / 0.85, 0.44 / 0.81). The bands are averaged, so half a costume
+    # copied passes: the rebuilt FOREST_TWO boy in his own T-shirt and NAINA's mustard for his navy shorts read own 0.55,
+    # NAINA 0.81 (legs alone 0.69 / 0.66; but legs alone also put his own navy shorts nearer KABIR's trousers, A03 / A04).
+    mates = [(o, oc) for o, oc in cast if o != cid]; sig_own = ref_clothes(body_ref(b, cid, cos, back)) if mates else None
+    sig_mates = {o: ref_clothes(body_ref(b, o, oc, back)) for o, oc in mates} if sig_own is not None else {}
+    sig_mates = {o: s_ for o, s_ in sig_mates.items() if s_ is not None}
+    if mates and not sig_mates: rec["clothes_check"] = "no full-length master cut-out of " + (cid if sig_own is None else "the others") + ": not checked"
+    alone = False; sent = set(); seated = t["posture"] == "sitting" and not t["feet_off"]; fittable = t["posture"] in GROUNDED
     for n in range(tries):
         box, clipped = _crop_for(t, W, H, scale_k); X0, Y0, X1, Y1 = box; cw, ch = X1 - X0, Y1 - Y0
         if cw < 48 or ch < 48: rec["problem"] = f"{cid} would be too small or outside the picture here"; break
-        ew, eh = _size(cw, ch); before = cv2.resize(base[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
+        if (tuple(box), alone) in sent:      # the edit is deterministic: the same cut is the same picture again (STREET_TWO, FOREST_TWO: four tries, one picture)
+            rec["tries"].append({"n": n, "crop": box, "alone": alone, "not_sent": True, "why": f"the same cut as an earlier try: the edit would return the same picture"}); log(f"[stage] {cid} try {n}: the same cut as an earlier try, not sent again"); break
+        sent.add((tuple(box), alone))
+        # Alone: after a try in someone else's clothes the edit gets the cut of the room with NOBODY in it, and the
+        # prompt does not ask to keep the people already there; the figure is laid in as always (far ones first).
+        ew, eh = _size(cw, ch); before = cv2.resize((room if alone else base)[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
         bp = work / f"{cid}.try{n}.in.png"; ap = work / f"{cid}.try{n}.out.png"; cv2.imwrite(str(bp), before)
-        cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others, ground, place)
-        try: imagegen.edit([bp, ref], pr + ("" if n < 2 else " Natural unretouched skin."), ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
+        cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others and not alone, ground, place) + ("" if n < 2 else " Natural unretouched skin.")
+        q = {"n": n, "crop": box, "alone": alone, "prompt": pr}; rec["tries"].append(q)
+        try: imagegen.edit([bp, ref], pr, ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
         except Exception as e:
-            rec["tries"].append({"n": n, "error": str(e)[:160]}); continue
+            q.update(error=str(e)[:160], why="the edit failed"); sent.discard((tuple(box), alone)); continue      # nothing came back: the same cut may be sent again
         after = cv2.resize(cv2.imread(str(ap)), (ew, eh)); tin = [(t["cx"] - t["width"] / 2 - X0) * kx, (t["top"] - Y0) * ky, (t["cx"] + t["width"] / 2 - X0) * kx, (t["bottom"] - Y0) * ky]
-        tk = cv2.resize(taken[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_NEAREST); got = measure(before, after, tin, tk)
+        tk = cv2.resize(taken[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_NEAREST); tkm = np.zeros_like(tk) if alone else tk      # alone: nobody else is in this cut
+        got = measure(before, after, tin, tkm)
         if got is None:
-            rec["tries"].append({"n": n, "crop": box, "found": False}); log(f"[stage] {cid} try {n}: nobody new found in the edit"); continue
+            q.update(found=False, why="nobody new was found in the edit"); log(f"[stage] {cid} try {n}: nobody new found in the edit"); continue
+        q["room_kept"] = round(got.get("room_kept", 1.0), 2)
         if got.get("room_kept", 1.0) < ROOM_KEPT:      # a person in a room that is not this room cannot be laid onto this room
-            rec["tries"].append({"n": n, "crop": box, "room_kept": round(got["room_kept"], 2)}); log(f"[stage] {cid} try {n}: the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f}): thrown away, the next cut is wider")
+            q["why"] = f"the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f})"; log(f"[stage] {cid} try {n}: the edit painted a new room instead of adding to this one (room kept {got['room_kept']:.2f}): thrown away, the next cut is wider")
             scale_k *= 1.3; continue
         try:      # one person was asked for: two faces in the new figure means the edit drew two
             gx0, gy0, gx1, gy1 = got["box"]; mx_, my_ = 0.06 * (gx1 - gx0), 0.06 * (gy1 - gy0); want_f = t["ipd_px"] * ky
             twice = [d for d in ff.detect_kps(after) if gx0 - mx_ <= (d["kps"][0][0] + d["kps"][1][0]) / 2 <= gx1 + mx_ and gy0 - my_ <= (d["kps"][0][1] + d["kps"][1][1]) / 2 <= gy1 + my_
-                     and tk[int(min(eh - 1, max(0, (d["kps"][0][1] + d["kps"][1][1]) / 2))), int(min(ew - 1, max(0, (d["kps"][0][0] + d["kps"][1][0]) / 2)))] == 0 and ff.face_size(d) >= 0.45 * want_f]
+                     and tkm[int(min(eh - 1, max(0, (d["kps"][0][1] + d["kps"][1][1]) / 2))), int(min(ew - 1, max(0, (d["kps"][0][0] + d["kps"][1][0]) / 2)))] == 0 and ff.face_size(d) >= 0.45 * want_f]
         except Exception: twice = []
         if t["posture"] == "standing" and (got["box"][2] - got["box"][0]) > 0.66 * (got["box"][3] - got["box"][1]) and not (clipped["bottom"] and t["bottom"] > H):      # two boys from behind stood in one accepted try
-            rec["tries"].append({"n": n, "crop": box, "too_wide": True}); log(f"[stage] {cid} try {n}: the figure is too wide for one standing person (two people, or something attached): thrown away"); scale_k *= 0.94; continue
+            q.update(too_wide=True, why="the figure is too wide for one standing person (two people, or something attached)"); log(f"[stage] {cid} try {n}: the figure is too wide for one standing person (two people, or something attached): thrown away"); scale_k *= 0.94; continue
         if len(twice) >= 2:
-            rec["tries"].append({"n": n, "crop": box, "two_people": True}); log(f"[stage] {cid} try {n}: the edit drew two people where one was asked for: thrown away"); scale_k *= 0.94; continue
+            q.update(two_people=True, why="the edit drew two people where one was asked for"); log(f"[stage] {cid} try {n}: the edit drew two people where one was asked for: thrown away"); scale_k *= 0.94; continue
         ratio, figbox = _ratio(got, t, person, cal, box, (kx, ky), clipped, H, eh)
-        rec["tries"].append({"n": n, "crop": box, "size": f"{ew}x{eh}", "figure": figbox, "size_x": round(ratio, 3)})
-        log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands" + (" (accepted)" if GATE[0] <= ratio <= GATE[1] else ""))
-        if best is None or abs(np.log(ratio)) < abs(np.log(best[0])): best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox)
-        if GATE[0] <= ratio <= GATE[1]: break
+        e = (Y0 + got["box"][3] / ky - t["bottom"]) / max(1.0, t["span"]); in_band = BAND[0] <= e <= BAND[1]; in_gate = GATE[0] <= ratio <= GATE[1]
+        cut_off = clipped["bottom"] and (t["bottom"] > H or got["box"][3] >= eh - 4)      # the plate's own bottom edge cuts the figure: its lowest row says nothing, today's logic
+        q.update(size=f"{ew}x{eh}", figure=figbox, size_x=round(ratio, 3), e=round(e, 3))
+        if sig_mates:
+            fs = clothes_sig(after, got["mask"]); d_own = clothes_dist(fs, sig_own); d_m = {o: clothes_dist(fs, s_) for o, s_ in sig_mates.items()}
+            q["clothes"] = {cid: None if d_own is None else round(d_own, 3), **{o: None if v is None else round(v, 3) for o, v in d_m.items()}}
+            near = min(((v, o) for o, v in d_m.items() if v is not None), default=None)
+            if d_own is not None and near is not None and near[0] < d_own:
+                q["why"] = f"{c['subj']} wears {near[1]}'s clothes, not {c['pos']} own (clothes distance {near[0]:.2f} to {near[1]}'s master against {d_own:.2f} to {c['pos']} own): the next try draws {('her' if c['subj'] == 'she' else 'him')} alone"
+                log(f"[stage] {cid} try {n}: figure x{ratio:.2f}, but in {near[1]}'s clothes ({near[0]:.2f} against own {d_own:.2f}): thrown away, the next try is drawn alone"); alone = True
+                if not in_gate: scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))
+                continue
+        if in_gate and (in_band or not ((fittable or seated) and not cut_off)):      # as before 18 Nov 2026, to the byte
+            q["why"] = "accepted: the size is inside the gate" + (f" and the feet where \"at\" puts them (e {e:+.2f})" if not cut_off else ""); log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands (accepted)")
+            best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None); break
+        log(f"[stage] {cid} try {n}: figure x{ratio:.2f} the size the room demands, feet {e:+.2f} of its height from \"at\"")
+        if seated and not cut_off and not in_band:
+            px = (Y0 + got["box"][3] / ky) - t["bottom"]; q["why"] = f"not seated where \"at\" says (feet {abs(px):.0f} px {'below' if px > 0 else 'above'})"; log(f"[stage] {cid} try {n}: {q['why']}: thrown away")
+            scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7)); continue
+        if fittable and not cut_off:
+            f = _fit(got, t, person, cal, box, (kx, ky), clipped, H, eh); q["fit"] = {k_: f[k_] for k_ in ("scale", "shift_px", "ratio_before", "e_before", "ratio_after")}
+            if f["ok"]:
+                q["why"] = f"fitted: x{ratio:.2f} with the feet {e:+.2f} of its height from \"at\", scaled x{f['scale']:.2f} and moved {f['shift_px']:.0f} px"; log(f"[stage] {cid} try {n}: fitted, scale {f['scale']:.3f}, feet moved {f['shift_px']:.0f} px, size x{f['ratio_after']:.2f} (accepted)")
+                best = (f["ratio_after"], before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, f["figure"], f); break
+            q["why"] = f"x{ratio:.2f} with the feet {e:+.2f} of its height from \"at\", and no fit: {f['why']}"; log(f"[stage] {cid} try {n}: no fit ({f['why']})")
+        else: q["why"] = f"x{ratio:.2f}: outside {GATE[0]} to {GATE[1]}"
+        if (in_band or cut_off or not (fittable or seated)) and (best is None or abs(np.log(ratio)) < abs(np.log(best[0]))): best = (ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, None)      # a figure drawn away from "at" is never kept as the best of the tries
         scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))      # too large by x: a crop larger by x makes the same drawing that much smaller in the room
     if best is None or not LIMIT[0] <= best[0] <= LIMIT[1]:
-        small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE * W / cfg.W
-        rec["problem"] = rec.get("problem") or ((f"{cid} could not be drawn at the right size in {len(rec['tries'])} tries (best x{best[0]:.2f})" if best else f"{cid} was not drawn by the edit in {len(rec['tries'])} tries")
+        small = max(t["span"] / 0.86, t["width"] / 0.8) < MIN_SIDE * W / cfg.W; nsent = sum(1 for q in rec["tries"] if not q.get("not_sent"))
+        rec["problem"] = rec.get("problem") or ((f"{cid} could not be drawn at the right size in {nsent} tries (best x{best[0]:.2f})" if best else f"no try of {cid} could be kept ({nsent} sent)" if any("size_x" in q for q in rec["tries"]) else f"{cid} was not drawn by the edit in {nsent} tries")
                                                  + (f": at about {t['span']:.0f} px tall {c['subj']} is too small in this picture to be drawn in place. Stage {('her' if c['subj'] == 'she' else 'him')} nearer the camera or use a closer \"frame\"" if small else ""))
+        rec["problem"] += ". " + "; ".join(f"try {q['n']}: {q.get('why', '?')}" for q in rec["tries"])
+        if seated and any(q.get("why", "").startswith("not seated") for q in rec["tries"]):
+            rec["problem"] += f". Put \"at\" at the floor point under the front of the seat {c['subj']} sits on, and look at the --dry guide"
         return base, rec, None
-    ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox = best; X0, Y0, X1, Y1 = box
+    ratio, before, after, got, box, (kx, ky), n, clipped, (ew, eh), tk, figbox, fit = best; X0, Y0, X1, Y1 = box
     # ---- the thing in their hands. Its own master picture, cut out, is laid on the person at its real size and in the
     # light the person stands in: described in words a 35 cm doll came out 60 cm three times, and with its master as a
     # second picture (or its description in the prompt) the doll's plaits grew on the boy.
@@ -416,10 +569,14 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                     r2 = _ratio(stays, t, person, cal, box, (kx, ky), clipped, H, eh) if stays else None
                     rec.setdefault("prop_tries", []).append({"n": k, "size_x": round(r2[0], 3) if r2 else None, "prop_m": round(size_m, 2), "kept": round(kept, 2), "spill": round(spill, 2)})
                     log((f"[stage] {cid}: {pid.lower()} try {k}: {size_m:.2f} m, its pattern kept {kept:.2f}, {spill:.1f}x its area changed around it, the figure x{r2[0]:.2f}") if r2 else f"[stage] {cid}: {pid.lower()} try {k}: the figure was lost")
-                    if r2 is not None and GATE[0] - 0.03 <= r2[0] <= GATE[1] + 0.03 and kept >= 0.5 and spill <= 2.5:
-                        done = (mix, stays, r2); break
+                    if r2 is not None and GATE[0] - 0.03 <= (r2[0] / fit["ratio_before"] if fit else r2[0]) <= GATE[1] + 0.03 and kept >= 0.5 and spill <= 2.5:      # a fitted figure: its size must not change through the hands edit, read against its size before the fit
+                        if fit:      # and the fit is made again on the figure with the prop
+                            f2 = _fit(stays, t, person, cal, box, (kx, ky), clipped, H, eh); rec["prop_tries"][-1]["refit"] = f2["why"] or round(f2["scale"], 3)
+                            if not f2["ok"]: continue
+                            done = (mix, stays, (f2["ratio_after"], f2["figure"]), f2); break
+                        done = (mix, stays, r2, None); break
                 rec["holds"] = {"prop": pid, "ok": done is not None}
-                if done is not None: after, got, (ratio, figbox) = done[0], done[1], done[2]
+                if done is not None: after, got, (ratio, figbox), fit = done[0], done[1], done[2], done[3]
                 else: rec["prop_problem"] = f"{cid}: the {pid.lower()} could not be put in {c['pos']} hands as it is without changing {c['pos']} own size ({len(rec.get('prop_tries', []))} tries)"
     fig = got["mask"]; want_ipd = t["ipd_px"] * ky; swapped = False      # want_ipd: the character's own face size (scale.ipd_for), as the layout record and the two-people check use it
     if not back:      # the master face, and how like the master it is, measured here where the face is large
@@ -441,28 +598,54 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
                     others = {o: round(float(g.sim(f2["emb"], o)), 3) for o in g.mean if o != cid}; rec["next_best"] = max(others.values()) if others else None
         except Exception as e: rec["face_note"] = f"face not locked ({type(e).__name__}: {e})"
     toned = tone_back(before, after, cv2.bitwise_or(fig, tk)); cw, ch = X1 - X0, Y1 - Y0
-    # In a dark room the edit still draws a well-exposed person: a boy in pale pyjamas glowing at the foot of a bed that
-    # moonlight barely reaches. Nobody is three times as bright as the brightest tenth of what stands round them unless
-    # a light is on them, so the figure is brought down to that. "exposure": 0.7 on the person sets it by hand.
+    mask = np.zeros((H, W), np.uint8)
+    if fit is None: mask[Y0:Y1, X0:X1] = (cv2.resize(fig, (cw, ch), interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
+    else:      # the fit: everything of the figure is scaled about its feet and moved, together (resampled once, by area, then the sub-pixel shift)
+        s_ = fit["scale"]; (ax, ay), (bx, by) = fit["_a"], fit["_b"]; sw, sh_h = max(1, int(round(cw * s_))), max(1, int(round(ch * s_))); sx, sy = sw / cw, sh_h / ch
+        ox, oy = bx + sx * (X0 - ax), by + sy * (Y0 - ay); U0, V0, U1, V1 = max(0, int(np.floor(ox))), max(0, int(np.floor(oy))), min(W, int(np.ceil(ox + sw))), min(H, int(np.ceil(oy + sh_h)))
+        Mf = np.float32([[1, 0, ox - U0], [0, 1, oy - V0]])
+        warp = lambda im_, fill: cv2.warpAffine(cv2.resize(im_, (sw, sh_h), interpolation=cv2.INTER_AREA), Mf, (U1 - U0, V1 - V0), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=fill)
+        mask[V0:V1, U0:U1] = (warp(fig.astype(np.float32), 0) > 1e-3).astype(np.uint8)
+    # In a dark place the edit still draws a well-exposed person: a boy in pale pyjamas glowing at the foot of a bed that
+    # moonlight barely reaches. Old rule: nobody is three times as bright as the brightest tenth of the cut round them.
+    # New rule (18 Nov 2026): 1.8 x the mean of the 50th and 75th percentile of the PLATE in a ring round the figure,
+    # + 12 (ring_light); the lower of the two is applied, so nobody gets brighter than before. "exposure" on the person
+    # overrides both. Only the figure is laid onto the plate, so only the figure is changed by this, and the shadow is
+    # read from the figure's picture BEFORE it: read after, a figure darkened to 0.55 darkened the floor round the feet
+    # by up to 45 percent as if it were a shadow.
+    lit = toned; tint_on = person.get("tint", True) is not False; ring = None
     try:
         lum_ = lambda im_: cv2.cvtColor(im_, cv2.COLOR_BGR2GRAY).astype(np.float32); figm = fig > 0; room_ = cv2.dilate(cv2.bitwise_or(fig, tk), np.ones((41, 41), np.uint8)) == 0
+        fm_ = float(np.median(lum_(toned)[figm])) if figm.sum() > 0 else None; ex_old = ex_new = None
         if figm.sum() > 200 and room_.sum() > 2000:
-            fm_ = float(np.median(lum_(toned)[figm])); cap_ = 3.0 * float(np.percentile(lum_(before)[room_], 90)) + 12.0
-            ex = float(person["exposure"]) if person.get("exposure") else min(1.0, cap_ / max(1.0, fm_))
-            if ex < 0.97 or person.get("exposure"):
-                toned = np.clip(toned.astype(np.float32) * ex, 0, 255).astype(np.uint8); rec["exposure"] = round(ex, 2)      # only the figure is laid onto the plate, so only the figure is changed by this
+            cap_ = 3.0 * float(np.percentile(lum_(before)[room_], 90)) + 12.0; ex_old = min(1.0, cap_ / max(1.0, fm_))
+        ring = ring_light(room, mask, taken, tint_on, view)
+        if ring is not None and fm_ is not None: ex_new = min(1.0, ring["cap"] / max(1.0, fm_))
+        rec["exposure_rules"] = {"old": None if ex_old is None else round(ex_old, 3), "new": None if ex_new is None else round(ex_new, 3), "figure_median": None if fm_ is None else round(fm_, 1), **({"ring_p50": ring["p50"], "ring_p75": ring["p75"], "cap_new": round(ring["cap"], 1)} if ring else {})}
+        ex = float(person["exposure"]) if person.get("exposure") else min([v for v in (ex_old, ex_new) if v is not None], default=1.0)
+        if ex < 0.97 or person.get("exposure"):
+            lit = np.clip(toned.astype(np.float32) * ex, 0, 255).astype(np.uint8); rec["exposure"] = round(ex, 2)
     except Exception as e: rec["exposure_note"] = f"{type(e).__name__}: {e}"
+    if ring is not None and ring["a"] > 0:      # the ambient colour of a dark place, a little ("tint": false on the person switches it off)
+        lit = tint(lit, ring["a"], ring["amb"]); rec["tint"] = {"a": ring["a"], "ambient_ab": [round(v, 1) for v in ring["amb"]]}
     alpha = np.maximum(got["soft"], cv2.GaussianBlur(cv2.erode(fig, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2)); alpha = np.clip(cv2.GaussianBlur(alpha, (0, 0), 1.2), 0, 1)
     mode = shadow_mode(person); sh = shadow_of(before, toned, fig) if mode is not False else np.ones(fig.shape, np.float32)
     if mode is True:      # the shadow is kept where the person touches the room: the floor under the feet (and the seat of a sitter)
         fys = np.nonzero(fig)[0]; feet_row = (t["bottom"] - Y0) * ky if ((clipped["bottom"] and t["bottom"] > H) or t["feet_off"]) else float(fys.max())      # feet below the plate: the band may lie below the cut, and then there is no shadow at all. Feet off: the ground below the seat, lifted by the seat (kept from just above the seat down)
         sh = 1.0 - (1.0 - sh) * contact_band(sh.shape[0], feet_row, cal.ppm(t["ground_y"]) * H * ky, float(person.get("seat_m", 0.45)) if t["posture"] == "sitting" else 0.0)
     edge = np.zeros(fig.shape, np.float32); m_ = max(8, int(0.07 * min(fig.shape))); edge[m_:-m_, m_:-m_] = 1.0; edge = cv2.GaussianBlur(edge, (0, 0), m_ / 2.0); sh = 1.0 - (1.0 - sh) * edge      # no shadow reaches the edge of the cut
-    small = cv2.resize(toned, (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32); al = cv2.resize(alpha, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]; sh = cv2.resize(sh, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]
-    free = (1.0 - cv2.resize(np.clip(cv2.GaussianBlur(cv2.dilate(tk, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 8) * 2.0, 0, 1), (cw, ch)))[..., None]      # nobody's shadow is painted over a person who is already there, fading out softly: the hard hole left a pale band 1 px outside them and a dip at 2 px (KABIR's right shoulder in A01: 141 then 126)
-    out = base.astype(np.float32); reg = out[Y0:Y1, X0:X1]; reg = reg * (1 - free * (1 - sh)); out[Y0:Y1, X0:X1] = reg * (1 - al) + small * al
-    mask = np.zeros((H, W), np.uint8); mask[Y0:Y1, X0:X1] = (cv2.resize(fig, (cw, ch), interpolation=cv2.INTER_AREA) > 0).astype(np.uint8)
-    ys, xs = np.nonzero(fig); top_rows = ys <= ys.min() + 0.13 * (ys.max() - ys.min() + 1); rec["head_x"] = round(float(X0 + xs[top_rows].mean() / kx), 1)
+    ys, xs = np.nonzero(fig); top_rows = ys <= ys.min() + 0.13 * (ys.max() - ys.min() + 1); head_x = float(X0 + xs[top_rows].mean() / kx)
+    out = base.astype(np.float32)
+    if fit is None:
+        small = cv2.resize(lit, (cw, ch), interpolation=cv2.INTER_AREA).astype(np.float32); al = cv2.resize(alpha, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]; sh = cv2.resize(sh, (cw, ch), interpolation=cv2.INTER_AREA)[..., None]
+        free = (1.0 - cv2.resize(np.clip(cv2.GaussianBlur(cv2.dilate(tk, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 8) * 2.0, 0, 1), (cw, ch)))[..., None]      # nobody's shadow is painted over a person who is already there, fading out softly: the hard hole left a pale band 1 px outside them and a dip at 2 px (KABIR's right shoulder in A01: 141 then 126)
+        reg = out[Y0:Y1, X0:X1]; reg = reg * (1 - free * (1 - sh)); out[Y0:Y1, X0:X1] = reg * (1 - al) + small * al
+    else:
+        small = warp(lit.astype(np.float32), 0); al = warp(alpha, 0)[..., None]; sh = warp(sh.astype(np.float32), 1.0)[..., None]; d_ = max(1, int(round(5 / kx))) | 1
+        free = (1.0 - np.clip(cv2.GaussianBlur(cv2.dilate(taken[V0:V1, U0:U1], np.ones((d_, d_), np.uint8)).astype(np.float32), (0, 0), max(0.5, 8 / kx)) * 2.0, 0, 1))[..., None]
+        reg = out[V0:V1, U0:U1]; reg = reg * (1 - free * (1 - sh)); out[V0:V1, U0:U1] = reg * (1 - al) + small * al
+        head_x = bx + s_ * (head_x - ax); rec["fit"] = {k_: fit[k_] for k_ in ("scale", "shift_px", "move", "ratio_before", "e_before")}
+    rec["head_x"] = round(head_x, 1); rec["room_kept"] = next((q.get("room_kept") for q in rec["tries"] if q["n"] == n), None)
     rec.update(ok=True, size_x=round(ratio, 3), used_try=n, face_swapped=bool(swapped), figure=figbox, crop=box)
     if rec.get("prop_problem"): rec["problem"] = rec["prop_problem"]
     return np.clip(out, 0, 255).astype(np.uint8), rec, mask
@@ -562,6 +745,7 @@ def build(scene, name, spec, out, log=print, dry=False):
     for p_ in spec.get("people", []):
         if p_.get("posture", "standing") in IN_BED: raise ValueError(NOT_IN_BED.format(who=p_.get("char", "someone"), posture=p_["posture"]))
         shadow_mode(p_)
+        if p_.get("tint", True) not in (True, False): raise ValueError(f"still {name}: {p_.get('char')}: \"tint\" is {p_['tint']!r}; it is true (the ambient colour of a dark place, the default) or false")
         if p_.get("posture", "standing") not in POSTURE: raise ValueError(f"still {name}: {p_.get('char')} has posture \"{p_['posture']}\"; the postures are {', '.join(POSTURE)}")
         pose_words(p_, p_.get("posture", "standing"), ground, place)      # a sitter outside a room, or a leaner, without "on" is refused here, before anything is drawn
     from .stills import resolve
@@ -587,9 +771,9 @@ def build(scene, name, spec, out, log=print, dry=False):
     if dry:
         rep["ok"] = True; return rep
     style = scene.bible.spec.get("style", ""); light = spec.get("light", "")
-    taken = np.zeros((Hc, Wc), np.uint8); T = scene.T
+    taken = np.zeros((Hc, Wc), np.uint8); T = scene.T; room0 = base.copy(); cast = [(p["char"], costume_of(scene, p)) for p in people]
     for k, p in enumerate(people):
-        base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken, ground=ground, place=place); rep["people"].append(rec)
+        base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken, ground=ground, place=place, room=room0, cast=cast, view=(ox, oy, W, H) if fr_ else None); rep["people"].append(rec)
         if mask is not None: taken |= mask
         if not rec["ok"] or rec.get("problem"): rep["problems"].append(rec.get("problem", f"{p['char']} failed"))
         if rec.get("measured_by"): rep["flags"].append(f"{p['char']}: feet below the plate's own bottom edge, so the size was measured by the head's height only: look at the still")
