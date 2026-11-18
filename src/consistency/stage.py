@@ -40,7 +40,8 @@ No readable face, animals, free poses (18 Nov 2026). Someone whose face the netw
 their clothes are checked like anyone's, but their face is not locked or scored, nobody is rejected for "two faces" on
 their account, the still's cast says {"face": false, "why": "no face"} and the still is flagged for the eye. Any person
 may take "posture": "free" with "pose" (words) and "tall_m" (metres from the ground to the top of the figure in that
-pose): "{Subj} {pose}, {facing}."; fitted like the ground postures, nothing posture-specific checked. An animal may
+pose), optionally "wide_m" (how far it reaches across the picture, metres): "{Subj} {pose}, {facing}."; fitted like the
+ground postures, nothing posture-specific checked. An animal may
 only be "free"; its reference is its side master when it faces left, right or in profile (mirrored for the right),
 and its words say "looks exactly as in the second picture" for "wears exactly the clothes".
 
@@ -82,8 +83,11 @@ GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling"
 # "crawls on hands and knees") and "tall_m" (metres from the ground to the top of the figure in that pose). The top is
 # tall_m above the ground point "at"; the fit applies as for the other ground postures; nothing posture-specific is
 # checked (no standing-width check, no seat). An animal ("kind": "animal" in bible.json) may only be "free".
+# "wide_m" (19 Nov 2026, optional): how far the figure reaches across the picture in metres (a dog side-on 0.9, a
+# crawling man 1.2); the target's width comes from it (default half of tall_m, as before), the cut holds both (its side
+# is the larger of the height and the width it needs, _crop_for), and the size is still read by height.
 FREE = "free"
-FREE_EXAMPLE = "\"posture\": \"free\", \"pose\": \"stands on all four legs\", \"tall_m\": 0.6"
+FREE_EXAMPLE = "\"posture\": \"free\", \"pose\": \"stands on all four legs\", \"tall_m\": 0.6, \"wide_m\": 0.9 for a side view"
 
 
 def _obj(subj):
@@ -97,7 +101,10 @@ def free_problem(person, kind="person"):
     who = person.get("char", "someone"); posture = person.get("posture", "standing")
     if kind == "animal" and posture != FREE:
         return f"{who} is an animal: an animal's posture is \"free\", with the pose in words and its height in that pose, for example {FREE_EXAMPLE} (not \"{posture}\")"
+    if "wide_m" in person and posture != FREE: return f"{who}: \"wide_m\" is only for \"posture\": \"free\" (the other postures have their own width)"
     if posture != FREE: return None
+    wide = person.get("wide_m")
+    if wide is not None and not (isinstance(wide, (int, float)) and not isinstance(wide, bool) and wide > 0): return f"{who}: \"wide_m\" is {wide!r}; it is how far the figure reaches across the picture in metres, over 0 (a dog side-on 0.9, a crawling man 1.2), or left out (half of \"tall_m\")"
     tall = person.get("tall_m"); ok_tall = isinstance(tall, (int, float)) and not isinstance(tall, bool) and tall > 0
     if not str(person.get("pose") or "").strip() or not ok_tall:
         return (f"{who} is \"posture\": \"free\" without " + " and ".join(x for x in ("\"pose\"" if not str(person.get("pose") or "").strip() else "", "a \"tall_m\" over 0" if not ok_tall else "") if x)
@@ -155,6 +162,7 @@ def target(person, cal, plan_h, W, H, ipd_m=None):
     if lv: y = ground_row(cal, y, lv); raise_m += lv
     top = cal.top(own, y, raise_m) * H; bottom = cal.row(y, raise_m) * H; span = bottom - top
     wide = {"standing": 0.42, "sitting": 0.62, "kneeling": 0.5, "sitting_floor": 0.95, "walking": 0.55, "running": 0.80, "crouching": 0.80, "leaning": 0.50}.get(posture, 0.5)      # the new four: estimates, 18 Nov 2026
+    if posture == FREE and person.get("wide_m"): wide = float(person["wide_m"]) / own      # free with "wide_m": the width it gives, in the height's own pixels per metre (19 Nov 2026)
     width = span * wide; ipd = (ipd_m or (0.063 if h >= 1.4 else 0.055)) * cal.ppm(y) * H
     return {"top": top, "bottom": bottom, "cx": x * W, "span": span, "width": width, "top_m": own, "raise_m": raise_m, "posture": posture, "height_m": h, "ipd_px": ipd, "level_m": lv, "ground_y": y,
             "feet_off": posture == "sitting" and person.get("feet") == "off"}

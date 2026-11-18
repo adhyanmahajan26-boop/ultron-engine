@@ -71,13 +71,14 @@ not rooms"). A still that uses none of this gets exactly the prompt and numbers 
 
 ## Free poses, animals, hidden faces (`docs/STAGE.md`, "Free poses, animals, people with no readable face")
 - Any pose the list does not have: `"posture": "free", "pose": "crawls on hands and knees", "tall_m": 0.5` (the
-  height from the ground to the top of the figure in that pose). Fitted like the ground postures, nothing else checked.
+  height from the ground to the top of the figure in that pose), and for anything long `"wide_m"` (how far it reaches
+  across the picture: a dog side-on 0.9, a crawling man 1.2). Fitted like the ground postures, nothing else checked.
 - An animal (`"kind": "animal"` in bible.json; one costume with `"seed": true`; front, back and side bodies) is only
-  `free`: `"pose": "stands on all four legs", "tall_m": 0.6`. Facing left / right / profile it is drawn from its side
+  `free`: `"pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9` (side-on). Facing left / right / profile it is drawn from its side
   master (mirrored for the right). No `holds`.
 - `"face": false` on a character (a ghost with her hair over her face, a mask) or on a costume (a veil down): drawn
-  and checked like anyone, but no face lock, no identity, flagged "checked by eye". Its masters are judged by look and
-  marked BY LOOK on the sheet. A `"turn"` naming them is refused. Look at every still and take for who it is.
+  and checked like anyone, but no face lock, no identity, flagged "checked by eye". Its costume master and front body
+  are judged BY EYE (the first whole of three), back and side BY LOOK against the front: the sheet says which. A `"turn"` naming them is refused. Look at every still and take for who it is.
 
 ## What the recipe checks and corrects by itself (18 Nov 2026; `docs/STAGE.md`, "What happens for each person")
 - People after the first are drawn ALONE (the cut of the empty room, no "keep the people already there") and laid in,

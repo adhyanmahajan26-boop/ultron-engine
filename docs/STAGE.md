@@ -207,16 +207,18 @@ Usual heights to use as references (metres, from the ground to the top):
 
 ## Free poses, animals, people with no readable face (18 Nov 2026)
 
-    {"char": "DOG", "at": [0.58, 0.86], "posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "facing": "profile_left"}
-    {"char": "KABIR", "at": [0.55, 0.9], "posture": "free", "pose": "crawls on hands and knees", "tall_m": 0.5, "facing": "left"}
+    {"char": "DOG", "at": [0.58, 0.86], "posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9, "facing": "profile_left"}
+    {"char": "KABIR", "at": [0.55, 0.9], "posture": "free", "pose": "crawls on hands and knees", "tall_m": 0.5, "wide_m": 1.2, "facing": "left"}
 
 - `"posture": "free"` is for any pose the list does not have, for animals and for people. `"pose"` says it in words
   and goes into the prompt as it is: "{He} {pose}, {facing}." `"tall_m"` is the height in metres from the ground to
   the top of the figure in that pose: the top of the target is `tall_m` above `at`. The size is fitted by arithmetic
   as for the ground postures (scale 0.40 to 1.12 about the feet); nothing posture-specific is checked (no standing
-  width check, no seat). Missing `pose` or `tall_m` is refused with what to write. The target box is as wide as half
-  its height, like any unknown shape, so a long animal side-on may be drawn small in the first cut and corrected in
-  the next (the cut is sized by height).
+  width check, no seat). Missing `pose` or `tall_m` is refused with what to write. `"wide_m"` (optional) is how far
+  the figure reaches across the picture in metres (a dog side-on 0.9, a crawling man 1.2): the target box takes its
+  width from it (without it, half of `tall_m`), the cut is made to hold both the height and that width, and the size
+  is still read by height. Give it for anything long: without it a dog side-on gets a cut sized by its height and may
+  be drawn small and corrected in a second try.
 - An animal (`"kind": "animal"` in bible.json, `docs/CONSISTENCY.md`) may only be `free`; any other posture is refused
   with an example. Facing `left`, `right`, `profile_left` or `profile_right` it is drawn from its side master (which
   faces the left of the picture); facing to the right that master is mirrored left to right (`cv2.flip` about the
@@ -499,7 +501,7 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 | `the doll could not be put in his hands` | drop `holds` and say it in `doing`, or stage the person nearer the camera |
 | `X: identity 0.49 < 0.50 ..., measured in the staged crop` | the face is raised, lowered or in bad light: have them face the camera (`doing`: "his face toward the camera"), or stage them nearer the light |
 | `the plate ... is not calibrated` | `calib solve` for that location, look at the sheet |
-| `X is an animal: an animal's posture is "free" ...` | write `"posture": "free", "pose": "stands on all four legs", "tall_m": 0.6` (its height in that pose) |
+| `X is an animal: an animal's posture is "free" ...` | write `"posture": "free", "pose": "stands on all four legs", "tall_m": 0.6, "wide_m": 0.9` (its height in that pose, its length side-on) |
 | `X is "posture": "free" without "pose" / a "tall_m" over 0` | say the pose in words and its height from the ground to the top of the figure in metres |
 | `X: no readable face in this costume: who it is, is checked by eye` (a flag) | look at the still: nothing measured who it is |
 

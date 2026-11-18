@@ -355,6 +355,35 @@ class Bible:
                 "info": "look not measured: the reference has no figure to cut out" if ref_sig is None else f"look distance {best[2]:.3f}" if best[2] is not None else "no figure in the candidates",
                 "prompt": best[3], "size": best[4], "candidates": rows, **({"failed": True} if failed else {})}
 
+    BY_EYE_N = 3      # a master no number can judge is made this many times (the first three prompt variants), and the first whole one is kept
+
+    def _first_whole(self, refs, prompts, out, ref_sig, log, size=SIZES[0]):
+        """The costume master of a character or costume with no readable face (19 Nov 2026): a costume change is a
+        change by design, so no look distance can fail it. The first BY_EYE_N prompt variants are made at `size`; the
+        first one that is whole (a figure the colour cut-out finds against the backdrop, not cut off at the top of the
+        picture) becomes the master; every candidate stays on disk as <out>.cand<N>.png. Judged "by eye"; the look
+        distance to the picture it was edited from is kept for information only. -> record, "failed" when none is whole"""
+        rows = []; pick = None
+        for n, pr in enumerate(prompts[:self.BY_EYE_N]):
+            cand = out.with_name(f"{out.stem}.cand{n}.png"); row = {"n": n, "size": size, "file": cand.name}
+            try: imagegen.edit(refs, pr, cand, size=size, log=lambda *_: None, model=self.edit_model)
+            except Exception as e:
+                row["why"] = f"edit failed: {e}"; rows.append(row); log(f"   edit failed: {e}"); continue
+            tmp = cand.with_name(cand.stem + ".rgba.tmp.png")
+            try:
+                cut = compose.cutout_full(cand, tmp); sig = _ref_clothes(tmp)
+                if cut["touches"][0]: row["why"] = "the figure is cut off at the top of the picture"
+            except Exception as e: sig = None; row["why"] = f"no figure found ({e})"
+            finally: tmp.unlink(missing_ok=True)
+            d_ = _look_dist(sig, ref_sig); row["look_dist"] = None if d_ is None else round(d_, 3); row["whole"] = not row.get("why"); rows.append(row)
+            log(f"   {cand.name} {size}: " + (row.get("why") or "whole") + (f" (look distance {d_:.2f}, for information)" if d_ is not None else ""))
+            if pick is None and row["whole"]: pick = (n, cand, pr, d_)
+        if pick is None:
+            return {"score": None, "judged": "by eye", "failed": True, "info": f"none of the {len(rows)} candidates is whole", "candidates": rows}
+        shutil.copy(pick[1], out)
+        return {"score": None, "judged": "by eye", "look_dist": None if pick[3] is None else round(pick[3], 3), "picked": pick[0], "info": f"candidate {pick[0]}, the first whole one of {len(rows)}: look at it",
+                "prompt": pick[2], "size": size, "candidates": rows}
+
     def build_character(self, cid, log=print, force=False):
         c = self.chars[cid]; d = self.cdir(cid); st = self.state["chars"].setdefault(cid, {"views": {}, "costumes": {}})
         if not self.seed(cid).exists() or force:
@@ -370,7 +399,7 @@ class Bible:
             seed_emb = f[0]["emb"]; st["seed_face_px"] = round(f[0]["w"])
             log(f"[bible] {cid}: seed ok (face {f[0]['w']:.0f}px)")
         else:      # no readable face: the seed needs none, no head-and-shoulders views (they feed the face gallery), no gallery entry (18 Nov 2026)
-            log(f"[bible] {cid}: seed ok ({'an animal' if self.kind(cid) == 'animal' else 'no readable face'}: no face views, no gallery entry; masters are judged by look)")
+            log(f"[bible] {cid}: seed ok ({'an animal' if self.kind(cid) == 'animal' else 'no readable face'}: no face views, no gallery entry; masters are judged by eye or by look)")
 
         def idscore(p):
             fs = faces.detect(faces.read(p))
@@ -403,16 +432,18 @@ class Bible:
             if cs.get("seed"):   # the seed portrait already wears it
                 imagegen.fit(self.seed(cid), out, 1280, 720)
                 r = {"score": 1.0, "info": "seed", "prompt": None, "size": "1280x720"}
-                if by_look: r = dict(r, score=None, judged="by look", info="seed (no readable face: nothing to judge)")
-            elif by_look:      # judged by look against the picture it was edited from, the seed (18 Nov 2026)
+                if by_look: r = dict(r, score=None, judged="by eye", info="seed (no readable face: the seed itself)")
+            elif by_look:      # 19 Nov 2026: a costume change is a change by design, no look distance can fail it: three candidates, the first whole one, by eye
+                log(f"[bible] {cid}/{cos}: no readable face and not \"seed\": true: allowed, built by the edit from the seed, judged BY EYE (the first whole one of {self.BY_EYE_N} candidates; the others stay as costume_{cos}.cand<N>.png). "
+                    "Give the costume \"seed\": true when the seed already shows it")
                 base = (f"{c['keep']} Same person, now wearing {cs['desc']}. {cs.get('pose', 'Waist-up portrait, standing, facing the camera, arms relaxed, neutral calm expression, mouth closed')}, {STUDIO}")
-                r = self._best_look([self.seed(cid)], [base + t for t in TWEAKS], out, self.look_of(self.seed(cid)), 8, log)
+                r = self._first_whole([self.seed(cid)], [base + t for t in TWEAKS], out, self.look_of(self.seed(cid)), log)
             else:
                 base = (f"{c['keep']} Same person, now wearing {cs['desc']}. {cs.get('pose', 'Waist-up portrait, standing, facing the camera, arms relaxed, neutral calm expression, mouth closed')}, {STUDIO}")
                 r = self._best_edit([self.seed(cid)], [base + t for t in TWEAKS], out, idscore, self.T["still_id"], 8, log)
             if by_look:
-                st["costumes"][cos] = dict(r or {"score": None, "judged": "by look", "failed": True}, gallery=False, torso=None, desc=cs["desc"])
-                log(f"[bible] {cid}: costume {cos} " + ("FAILED: " + (r or {}).get("info", "no edit came back") + f" (bar {self.look_bar():.2f})" if st["costumes"][cos].get("failed") else f"made, judged by look ({r['info']}): look at it on the sheet"))
+                st["costumes"][cos] = dict(r or {"score": None, "judged": "by eye", "failed": True}, gallery=False, torso=None, desc=cs["desc"])
+                log(f"[bible] {cid}: costume {cos} " + ("FAILED identity: " + (r or {}).get("info", "no edit came back") if st["costumes"][cos].get("failed") else f"made, judged by eye ({r['info']}): look at it on the sheet"))
             elif not r:
                 st["costumes"][cos] = {"score": 0, "failed": True}
                 log(f"[bible] {cid}: costume {cos} FAILED identity")
@@ -470,9 +501,10 @@ class Bible:
         from the same front as always (the pending one if one is waiting, else the master); the front master, its
         cut-out, its pending files and its records are not touched, so the lock's front stays as it is.
         No readable face (18 Nov 2026: "face": false on the character or the costume, or "kind": "animal"): the same
-        edits, judged by LOOK (look_of: the clothes signature of the candidate's cut-out against the cut-out of the
-        picture it was edited from; the nearest is kept, over look_bar() it failed), recorded as "judged": "by look";
-        no face swap, no face score, the back view's face rejection does not apply. An animal has no human words in
+        edits; the FRONT is judged BY EYE (19 Nov 2026: the first BY_EYE_N candidates, the first whole one kept, the
+        look distance to the key for information only, "neutral calm expression, mouth closed" left out of its words),
+        the back and side BY LOOK against the front (look_of: the clothes signature of the cut-outs; the nearest is
+        kept, over look_bar() it failed); no face swap, no face score, the back view's face rejection does not apply. An animal has no human words in
         its prompts (ANIMAL_BODY, "It looks like this: ..."), needs no "legs", and gets a third view, "side"
         (body_<costume>_side.png, an edit of the front, facing the left of the picture)."""
         allowed = self.body_views(cid); animal = self.kind(cid) == "animal"
@@ -518,16 +550,22 @@ class Bible:
                             f"Plain flat medium grey studio backdrop, completely empty, evenly lit, soft even light, no furniture, no horizon line. Photorealistic photograph. {style}")
                 else:
                     keep = c["keep"] if view == "front" else f"Keep {c['pos']} exact same hair, build, skin tone and clothes."
-                    base = (f"{keep} The same {c['who'].replace('the ', '')}, the same clothes. Show {c['pos']} whole body, full length, {self.BODY[view]}. Wearing {worn}.{neck} {never} "
+                    phrase = self.BODY[view].replace(", neutral calm expression, mouth closed", "") if (by_look and view == "front") else self.BODY[view]      # 19 Nov 2026: those words ask the edit for a face
+                    base = (f"{keep} The same {c['who'].replace('the ', '')}, the same clothes. Show {c['pos']} whole body, full length, {phrase}. Wearing {worn}.{neck} {never} "
                             f"The whole figure from the top of the hair to the soles of the feet is inside the picture, with empty space above the head and below the feet. "
                             f"Plain flat medium grey studio backdrop, completely empty, evenly lit, soft even light, no furniture, no horizon line. Photorealistic full-length photograph. {style}")
                 # by look: the cut-out of the picture this view is edited from (the key's for the front, the front body's for the back and the side)
+                # By eye (19 Nov 2026): the FRONT of someone with no readable face is edited from the waist-up key, and the key against its own
+                # front reads 0.54 to 0.88, against someone else's 0.73 to 0.97: no number can judge it. The first BY_EYE_N candidates are made, the
+                # first whole one is kept (the structural checks below), the look distance is information only. Back and side are judged by look
+                # against the front: full length against full length (a right one 0.05 to 0.40).
+                by_eye = by_look and view == "front"; lim = self.BY_EYE_N if by_eye else 6
                 ref_sig = (self.look_of(self.M / cid / f"key_{cos}.rgba.png") if view == "front" else self.look_of(src.with_suffix(".rgba.png"))) if by_look else None
-                need_v = (1.0 - self.look_bar()) if by_look else need if view == "front" else 0.9; best = None; rows = []; n = 0
-                stop_v = (1.0 - self.T["costume_dist"]) if by_look else need_v + 0.08      # by look: stop once a candidate wears the same clothes by the engine's own costume bar
+                need_v = 1.0 if by_eye else (1.0 - self.look_bar()) if by_look else need if view == "front" else 0.9; best = None; rows = []; n = 0
+                stop_v = 9.0 if by_eye else (1.0 - self.T["costume_dist"]) if by_look else need_v + 0.08      # by look: stop once a candidate wears the same clothes by the engine's own costume bar; by eye: all of them are made
                 for size in (self.SIDE_SIZES if view == "side" else self.BODY_SIZES):
                     for tw in TWEAKS[:2]:
-                        if n >= 6 or (best and best[0] >= stop_v): break
+                        if n >= lim or (best and best[0] >= stop_v): break
                         cand = out.with_name(f"{out.stem}.cand{n}.png"); n += 1
                         try: imagegen.edit([src], base + tw, cand, size=size, log=lambda *_: None, model=self.edit_model)
                         except Exception as e:
@@ -562,23 +600,26 @@ class Bible:
                                     if s_ < need_v: row["why"] = f"identity {a_:.2f}" + (f" / second scorer {g2:.2f}" if g2 is not None else "") + f" under {need_v}"
                         if by_look and cut and not row.get("why"):      # judged by look: 1 - the clothes distance to the picture it was edited from
                             d_ = _look_dist(sig, ref_sig); row["look_dist"] = None if d_ is None else round(d_, 3)
-                            if d_ is None: s_ = 0.1; row["why"] = "the look could not be measured (no figure in the cut-out of the candidate or of the reference)"
+                            if by_eye: s_ = 1.0; row["whole"] = True      # whole: kept if it is the first; the distance is information only
+                            elif d_ is None: s_ = 0.1; row["why"] = "the look could not be measured (no figure in the cut-out of the candidate or of the reference)"
                             else:
                                 s_ = 1.0 - d_
                                 if s_ < need_v: row["why"] = f"look distance {d_:.2f} over {self.look_bar():.2f}"
                         row["score"] = round(s_, 3); rows.append(row)
                         log(f"   {cand.name} {size}: {s_:.2f} " + (row.get("why") or "ok") + (f" (as the edit made it: {row['as_made']})" if row.get("as_made") is not None else ""))
                         if best is None or s_ > best[0]: best = (s_, cand, base + tw, size)
-                    if n >= 6 or (best and best[0] >= stop_v): break
-                look_rec = {"judged": "by look", "look_dist": next((r_.get("look_dist") for r_ in rows if r_["file"] == best[1].name), None) if best else None, "bar": round(self.look_bar(), 3)} if by_look else {}
+                    if n >= lim or (best and best[0] >= stop_v): break
+                d_best = next((r_.get("look_dist") for r_ in rows if r_["file"] == best[1].name), None) if best else None
+                look_rec = ({"judged": "by eye", "look_dist": d_best, "look_dist_is": "information only: the waist-up key against a full-length body cannot tell right from wrong"} if by_eye else
+                            {"judged": "by look", "look_dist": d_best, "bar": round(self.look_bar(), 3)} if by_look else {})
                 if best and best[0] >= need_v:
                     shutil.copy(best[1], out); cut = compose.cutout_full(out, rgba)
                     rec[view] = {"score": round(best[0], 3), "prompt": best[2], "size": best[3], "box": cut["box"], "frame": cut["size"], "from": best[1].name, "candidates": rows,
                                  **({"face": "the master face swapped back on (hyperswap, detail 0.8), judged by two networks"} if view == "front" and ff is not None and not by_look else {}), **look_rec}
-                    log(f"[bible] {cid}: full-length {view} for {cos} ready ({best[0]:.2f}" + (", judged by look: no readable face" if by_look else "") + f") in bible/pending/{cid}/ : it is NOT a master yet. After a person has looked " + ("(who it is, its whole look, cut-off parts)" if by_look else "(face, neck, hands, shoes)") + f": bible accept-bodies {cid} --costume {cos}")
+                    log(f"[bible] {cid}: full-length {view} for {cos} ready ({best[0]:.2f}" + (", the first whole one of " + str(len(rows)) + ": judged BY EYE, the others stay for --pick" if by_eye else ", judged by look: no readable face" if by_look else "") + f") in bible/pending/{cid}/ : it is NOT a master yet. After a person has looked " + ("(who it is, its whole look, cut-off parts)" if by_look else "(face, neck, hands, shoes)") + f": bible accept-bodies {cid} --costume {cos}")
                 else:
                     rec[view] = {"failed": True, "score": round(best[0], 3) if best else 0, "candidates": rows, **look_rec}; out.unlink(missing_ok=True); rgba.unlink(missing_ok=True)
-                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (best {best[0] if best else 0:.2f}, needs {need_v}); the candidates are kept in bible/pending/{cid}/ as {out.stem}.cand<N>.png. A still falls back to the grey dummy for this person. "
+                    log(f"[bible] {cid}: full-length {view} for {cos} FAILED (best {best[0] if best else 0:.2f}, needs {'a whole one' if by_eye else need_v}); the candidates are kept in bible/pending/{cid}/ as {out.stem}.cand<N>.png. A still falls back to the grey dummy for this person. "
                         f"A person who looks at them and sees {c['who']} may accept one by eye: bible accept-bodies {cid} --costume {cos} --pick N{' --view ' + view if view != 'front' else ''} --by NAME"
                         + (f"; or the film may set its own bar in bible.json, \"thresholds\": {{\"body_id\": ...}} (now {need_v})" if view == "front" and not by_look else ""))
                 self.save_state()
@@ -616,10 +657,11 @@ class Bible:
         out = pend / f"{name}.png"; rgba = out.with_suffix(".rgba.png"); shutil.copy(cand, out); cut = compose.cutout_full(out, rgba)      # the cut-out step every accepted body gets (build_bodies)
         need = self.T.get("body_id", 0.42) if view == "front" else 0.9
         if rec.get("judged") == "by look": need = round(1.0 - self.look_bar(), 3)      # no readable face: the bar of the look (18 Nov 2026)
+        if rec.get("judged") == "by eye": need = "by eye"      # no number judges it (19 Nov 2026)
         new = {"score": row.get("score"), "size": row.get("size"), "box": cut["box"], "frame": cut["size"], "from": cand.name, "candidates": rec.get("candidates", []),
                "picked_by_eye": {"by": by, "candidate": n, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "score": row.get("score"), "identity": row.get("identity"), "second_scorer": row.get("second_scorer"), "bar": need,
-                                 "build_failed": bool(rec.get("failed")), **({"cut_touches": cut["touches"]} if any(cut["touches"][:2]) else {}), **({"look_dist": row.get("look_dist")} if rec.get("judged") == "by look" else {})},
-               **({k_: rec[k_] for k_ in ("judged", "bar") if k_ in rec} if rec.get("judged") == "by look" else {})}
+                                 "build_failed": bool(rec.get("failed")), **({"cut_touches": cut["touches"]} if any(cut["touches"][:2]) else {}), **({"look_dist": row.get("look_dist")} if rec.get("judged") in ("by look", "by eye") else {})},
+               **({k_: rec[k_] for k_ in ("judged", "bar") if k_ in rec} if rec.get("judged") in ("by look", "by eye") else {})}
         shutil.move(str(out), str(self.M / cid / out.name)); shutil.move(str(rgba), str(self.M / cid / rgba.name))
         st.setdefault("bodies", {}).setdefault(cos, {})[view] = new; pv = st.get("bodies_pending", {}).get(cos)
         if pv is not None:
@@ -802,8 +844,9 @@ class Bible:
             if not self.seed(cid).exists():
                 continue
             # judged by look (no readable face, 18 Nov 2026): the label says so and the score is the look distance, so a person checks it by eye
-            sc = lambda v: "seed" if v.get("judged") == "by look" and str(v.get("info", "")).startswith("seed") else f"look {v['look_dist']:.2f}" if v.get("judged") == "by look" and v.get("look_dist") is not None else "look ?" if v.get("judged") == "by look" else f"{v.get('score', 0):.2f}"
-            lk = lambda v: "  BY LOOK" if v.get("judged") == "by look" else ""
+            # judged by eye (19 Nov 2026): no number judged it; the look distance is shown for information ("info")
+            sc = lambda v: ("seed" if str(v.get("info", "")).startswith("seed") else f"info {v['look_dist']:.2f}" if v.get("look_dist") is not None else "") if v.get("judged") == "by eye" else f"look {v['look_dist']:.2f}" if v.get("judged") == "by look" and v.get("look_dist") is not None else "look ?" if v.get("judged") == "by look" else f"{v.get('score', 0):.2f}"
+            lk = lambda v: "  BY LOOK" if v.get("judged") == "by look" else "  BY EYE: look at it" if v.get("judged") == "by eye" else ""
             faces_row = [("seed (locked face)" if self.reads_face(cid) else "seed (no readable face)", self.seed(cid), "1.00" if self.reads_face(cid) else "")] + [(n, self.view(cid, n), f"{v['score']:.2f}") for n, v in st.get("views", {}).items() if not v.get("failed")]
             cos_row = [(f"costume: {n}{lk(v)}", self.M / cid / f"costume_{n}.png", sc(v)) for n, v in st.get("costumes", {}).items() if not v.get("failed")]
             key_row = [(f"cut-out source: {n}{lk(v['key'])}", self.M / cid / f"key_{n}.png", sc(v["key"])) for n, v in st.get("costumes", {}).items()
@@ -811,17 +854,17 @@ class Bible:
             prop_ids = sorted({p for cs in c.get("costumes", {}).values() for p in cs.get("props", [])} | set(c.get("props", [])))
             prop_row = [(f"prop: {p}", self.M / "_prop" / f"{p}.png", "") for p in prop_ids if (self.M / "_prop" / f"{p}.png").exists()]
             TW, TH = 384, 216; cols = 5; pad = 8
-            body_row = [(f"full length: {n} {v_}{lk(r_)}", self.M / cid / f"body_{n}{self.SFX.get(v_, '')}.png", sc(r_)) for n, bd in st.get("bodies", {}).items() for v_, r_ in bd.items()
+            body_row = [(f"{'body' if lk(r_) else 'full length'}: {n} {v_}{lk(r_)}", self.M / cid / f"body_{n}{self.SFX.get(v_, '')}.png", sc(r_)) for n, bd in st.get("bodies", {}).items() for v_, r_ in bd.items()
                         if not r_.get("failed") and (self.M / cid / f"body_{n}{self.SFX.get(v_, '')}.png").exists()]
-            body_row += [(f"WAITING: {n} {v_}{lk(r_)}", self.D / "pending" / cid / f"body_{n}{self.SFX.get(v_, '')}.png", sc(r_)) for n, bd in st.get("bodies_pending", {}).items() for v_, r_ in bd.items()
+            body_row += [(f"{'WAIT' if lk(r_) else 'WAITING'}: {n} {v_}{lk(r_)}", self.D / "pending" / cid / f"body_{n}{self.SFX.get(v_, '')}.png", sc(r_)) for n, bd in st.get("bodies_pending", {}).items() for v_, r_ in bd.items()
                          if not r_.get("failed") and (self.D / "pending" / cid / f"body_{n}{self.SFX.get(v_, '')}.png").exists()]
             items = [faces_row, cos_row + prop_row, key_row, body_row]
             n_rows = sum((len(r) + cols - 1) // cols for r in items if r)
             W = cols * TW + (cols + 1) * pad; H = 96 + n_rows * (TH + pad) + pad + 70
             sheet = Image.new("RGB", (W, H), (18, 18, 20)); d = ImageDraw.Draw(sheet)
             d.text((pad + 4, 10), f"{cid}  -  {c.get('name', cid)}", fill=(255, 255, 255), font=font(34))
-            d.text((pad + 4, 54), (("" if self.reads_face(cid) else ("AN ANIMAL: " if self.kind(cid) == "animal" else "NO READABLE FACE: ") + "masters judged BY LOOK, check who it is by eye. ")
-                                  + ("COSTUMES WITH NO READABLE FACE: " + ", ".join(cos for cos in c.get("costumes", {}) if not self.reads_face(cid, cos)) + ", judged BY LOOK. " if self.reads_face(cid) and self.hides_face(cid) else "") + c.get("look", ""))[:150], fill=(190, 190, 190), font=font(18))
+            d.text((pad + 4, 54), (("" if self.reads_face(cid) else ("AN ANIMAL: " if self.kind(cid) == "animal" else "NO READABLE FACE: ") + "masters judged BY EYE or BY LOOK, check who it is by eye. ")
+                                  + ("COSTUMES WITH NO READABLE FACE: " + ", ".join(cos for cos in c.get("costumes", {}) if not self.reads_face(cid, cos)) + ", judged BY EYE or BY LOOK. " if self.reads_face(cid) and self.hides_face(cid) else "") + c.get("look", ""))[:150], fill=(190, 190, 190), font=font(18))
             y = 96
             for r in items:
                 for i, (label, path, sub) in enumerate(r):
@@ -847,6 +890,11 @@ class Bible:
         for p in made:
             log(f"[bible] sheet {p}")
         return made
+
+
+def _ref_clothes(path):
+    from .stage import ref_clothes
+    return ref_clothes(path)
 
 
 def _look_dist(a, b):
