@@ -326,16 +326,18 @@ trees hardly changed. One fit over the whole frame follows the far features and 
 back and put the room back where the frame differed, and the held take showed two benches (the room's at its old
 place, the take's own beside the boy). It passed. Now the camera is also fitted on the still's far features (above
 the horizon + 0.10 of the height) and on its near ones (below the horizon + 0.30), people left out, and
-`hold.travel` = near scale / far scale over the last third of the take. The near band has a keypoint search of its
+`hold.travel` = the median of near scale / far scale over the measured frames in the last third of the take (each
+frame's two scales are kept in `hold.travel_per_frame`). The near band has a keypoint search of its
 own (the camera fit's 3000 strongest keypoints were all trees on the forest and street stills, none on the ground);
 the far side uses the camera fit's matches, or a search of its own where the floor took them (`hold.travel_keypoints`).
-This is for the measure only: the camera that is taken back is fitted as before. Over 3 percent from 1 the take fails: *the
-camera travelled (near things grew x1.NN against far things) ... render again*. A zoom reads 1.00. The horizon is the
+This is for the measure only: the camera that is taken back is fitted as before. Over 7 percent from 1 the take fails: *the
+camera travelled (near things grew x1.NN against far things) ... render again*. A zoom reads 1.00; on the real
+takes of 18 Nov 2026 the good ones read up to 1.045 and the forest dolly 1.10. The horizon is the
 location's calibration, carried through the still's `frame` (`hold.horizon_y`, `hold.horizon_from`; 0.5 of the height
-when the plate has no calibration). When fewer than 6 frames can be measured (a dark floor, nothing near the camera:
-`hold.travel` is null, `hold.travel_frames` says how many could), a room that keeps changing more decides: the share
-put back over the last third of the take more than 0.12 above the first third's and over 0.18 fails the take
-(`hold.put_back_first_third`, `hold.put_back_last_third`). The fix is the prompt (a camera that stays where it is),
+when the plate has no calibration). When fewer than 3 frames of the last third can be measured (a dark floor, nothing
+near the camera that matches: `hold.travel` is null, `hold.travel_late_frames` says how many could), a room that keeps changing more decides: the share
+put back over the last third of the take more than 0.17 above the first third's and over 0.20 fails the take
+(`hold.put_back_first_third`, `hold.put_back_last_third`; good takes climbed up to 0.13, the forest dolly 0.21). The fix is the prompt (a camera that stays where it is),
 not `"camera": "free"`, unless the move is wanted: then it needs a layout clip from the blockout.
 
 **Living backgrounds.** Trees, water, a fire, a screen, a flag, curtains in wind move by themselves, and the room put
@@ -410,5 +412,5 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 - Faces in a wide take are 40 px wide: the take checks cannot read them (identity was measured in the staged cut of
   the still). A shot about a face needs a closer `frame`.
 - The camera of a staged still does not move. A push-in is a crop and is fine; a camera that travels fails the hold
-  (`hold.travel` over 1.03) and needs a layout clip from the blockout.
+  (`hold.travel` over 1.07) and needs a layout clip from the blockout.
 - A plate whose camera looks steeply down or up breaks the two-number model. Keep the horizon inside the picture.

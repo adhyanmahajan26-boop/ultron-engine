@@ -33,11 +33,12 @@ left out, for this measure only (the camera that is taken back is fitted as befo
 of its own (1500, a frame's band from horizon + 0.20 H): the camera fit's 3000 strongest were all foliage and far
 texture on FOREST_TWO and STREET_TWO, 0 of them on the ground (1399 and 1015 in a pass of its own). The far side uses
 the camera fit's own matches while they give 12 inliers, else a pass of its own too ("travel_keypoints"). A zoom or a push-in grows both alike; a camera that moves forward grows near things
-more. "travel" = near scale / far scale, smoothed like the camera path, the median over the last third: over 3 percent
-from 1 the take fails ("render again"). The horizon is the location's calibration carried through the still's "frame"
-(0.5 H when the plate has none, and the report says so). Where it cannot be measured (fewer than 6 frames with both
-halves: a dark floor, nothing near), a room that changes more and more decides instead: the share put back over the last
-third more than 0.12 above the first third's, and over 0.18, fails the take ("put_back_first_third", "_last_third").
+more. "travel" = the median of near scale / far scale over the measured frames of the last third: over 7 percent from 1
+the take fails ("render again"; real takes, 18 Nov 2026: good ones read up to 1.045, the forest dolly 1.10). The horizon is the location's calibration carried through the still's "frame"
+(0.5 H when the plate has none, and the report says so). Where it cannot be measured (fewer than 3 frames with both
+halves in the last third: a dark floor, nothing near that matches), a room that changes more and more decides instead:
+the share put back over the last third more than 0.17 above the first third's, and over 0.20, fails the take
+("put_back_first_third", "_last_third"; good takes climbed up to 0.13, the forest dolly 0.21).
 
 LIVING BACKGROUNDS: trees, water, a fire, a screen, a flag, curtains in wind move by themselves, and the room put back
 froze them (STREET_LAB S01: 3.3 percent of the moving tree pixels; FOREST_LAB F01: 18 percent of the canopy, its motion
@@ -65,10 +66,10 @@ MAX_REPAIR = 0.28      # share of the picture (people left out) that may be put 
 MAX_SCALE = (0.80, 1.30)      # a camera that went further than this cannot be taken back without showing it
 MAX_VIEW = 1.12      # the most a held take may be framed tighter so that nobody stands in an uncovered border
 CUT_NEAR, CUT_ALONG, CUT_FRAMES = 2, 8, 3      # someone is cut off by a border where their matte lies within 2 px of it along at least 8 px of its length, on at least 3 frames of the take
-TRAVEL_MAX = 0.03      # |near scale / far scale - 1| over this: the camera travelled through the place and cannot be taken back. FOREST_LAB F01 (18 Nov 2026) dollied along the path, the near bench and the boy grew x1.2 while the one-fit camera read x1.0208: the hold took back 2 percent and put the room's bench back beside the take's own, and the take passed with two benches
+TRAVEL_MAX = 0.07      # |travel - 1| over this: the camera travelled through the place and cannot be taken back. FOREST_LAB F01 (18 Nov 2026) dollied along the path, the near bench and the boy grew x1.2 while the one-fit camera read x1.0208: the hold put the room's bench back beside the take's own, two benches, and the take passed. Real replays, 18 Nov 2026, median near/far over the last third: F01 1.103 (bad); A03 1.045, 1.026, 1.021, P01 1.039, P02 1.000, T02 1.001 (good, the room stands still, the boy keeps his size). 0.03 failed four good takes
 FAR_BELOW, NEAR_BELOW = 0.10, 0.30      # the camera is fitted again on the still's keypoints above the horizon + 0.10 H (far) and below the horizon + 0.30 H (near), people left out
-TRAVEL_INLIERS, TRAVEL_FRAMES = 12, 6      # a half counts on a frame with at least 12 inliers; under 6 such frames the travel is not measured (a dark floor, nothing near) and the climb rule decides
-CLIMB, CLIMB_END = 0.12, 0.18      # no travel measured: the share put back over the last third of the take more than 0.12 above the first third's, and over 0.18 at the end, is a camera or a place that drifted
+TRAVEL_INLIERS, TRAVEL_LATE = 12, 3      # a half counts on a frame with at least 12 inliers; under 3 such frames in the last third of the take the travel is not measured (a dark floor, nothing near that matches) and the climb rule decides
+CLIMB, CLIMB_END = 0.17, 0.20      # no travel measured: the share put back over the last third of the take more than 0.17 above the first third's, and over 0.20, is a camera or a place that drifted. Real replays, 18 Nov 2026, first -> last third: F01 0.034 -> 0.248 (bad, +0.21); A03 0.174 -> 0.286, 0.176 -> 0.308, 0.178 -> 0.308, P01 0.076 -> 0.181 (good, up to +0.13). 0.12 / 0.18 failed two good takes
 ALIVE_SIGMA = 0.02      # in a living part of the picture (leaves, water, a fire, a screen) the frame and the room are compared blurred at 2 percent of the width: a mass that changed survives it, leaves and ripples do not. STREET_LAB S01 (18 Nov 2026) froze 3.3 percent of the moving tree, FOREST_LAB F01 18 percent of the canopy (its motion halved)
 ALIVE_KEEP_KP = 60      # the still's keypoints in living parts are left out of the camera fit when at least this many remain outside them
 BAND_KP, BAND_WIDEN = 1500, 0.10      # the travel's own keypoint passes: at most 1500 per band, and a frame's NEAR band searched 0.10 H wider toward the horizon than the still's, so ground that slid is still inside it. The camera fit's 3000 strongest were all foliage and far texture on FOREST_TWO and STREET_TWO (0 near keypoints off the people; 1604 and 1029 without the cap, 18 Nov 2026)
@@ -127,9 +128,11 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
     rows on the frame ("own pass", or "mixed" when frames differ; far things hardly move, and a frame band widened
     downward let a busy floor fill its cap: synthetic, 18 Nov 2026, 1 frame of 17 measured). People (`people`, uint8, the still's people
     grown) are left out of every pass, on the frames too (no frame has its own people mask yet at this point).
-    "travel" is near scale / far scale, smoothed like the path, the median over the last third of the take (None when
-    fewer than TRAVEL_FRAMES frames gave both); "travel_frames" how many did; "travel_far" / "travel_near" the two
-    scales as measured over the last third. A pure zoom grows near and far alike (1.00); a camera that moves forward
+    "travel" is the median of near scale / far scale over the measured frames in the last third of the take (None when
+    fewer than TRAVEL_LATE of them gave both); no curve through the ratios: a cubic through 9 to 13 scattered ratios read
+    0.70 and 1.73 on takes whose ratios lay at 1.02 and 1.10 (A03 s3148, F01; 18 Nov 2026). "travel_frames": how many
+    frames gave both, "travel_late_frames" how many of them in the last third, "travel_far" / "travel_near" the two
+    scales there (medians), "travel_per_frame" [frame, near, far] for every measured frame. A pure zoom grows near and far alike (1.00); a camera that moves forward
     grows near things more.
     alive: uint8, the living parts of the still: its keypoints there are left out of every fit when at least
     ALIVE_KEEP_KP remain outside them ("alive_keypoints_left_out"; 0 = all were used)."""
@@ -169,9 +172,9 @@ def camera_path(frames, ref, step=3, horizon=None, people=None, alive=None):
     if horizon is not None:
         k_ = srcs.count("shared"); extra.update(travel_frames=len(tr), travel_keypoints=None if not srcs else ("shared" if k_ == len(srcs) else "own pass" if k_ == 0 else f"mixed ({k_} frames shared, {len(srcs) - k_} own pass)"),
                                                  keypoints_near_frame=int(np.median(nfr)) if nfr else None, keypoints_far_frame_own=int(np.median(ffr)) if ffr else None, travel_ms_per_frame=round(1000 * float(np.mean(bt[1:])), 1) if len(bt) > 1 else None)
-        if len(tr) >= TRAVEL_FRAMES:
-            kt = sorted(tr); t3 = n // 3; cv = _curve(np.array(kt, float) / max(1, n - 1), np.array([tr[k][1] / tr[k][0] for k in kt]), n); late = [k for k in kt if k >= n - t3] or kt[-1:]
-            extra.update(travel=round(float(np.median(cv[n - t3:])), 4), travel_far=round(float(np.median([tr[k][0] for k in late])), 4), travel_near=round(float(np.median([tr[k][1] for k in late])), 4))
+        kt = sorted(tr); late = [k for k in kt if k >= n - n // 3]; extra.update(travel_late_frames=len(late), travel_per_frame=[[k, round(tr[k][1], 4), round(tr[k][0], 4)] for k in kt])
+        if len(late) >= TRAVEL_LATE:
+            extra.update(travel=round(float(np.median([tr[k][1] / tr[k][0] for k in late])), 4), travel_far=round(float(np.median([tr[k][0] for k in late])), 4), travel_near=round(float(np.median([tr[k][1] for k in late])), 4))
     if len(got) < 3: return None, {"measured": len(got), "lost": n, **extra}
     ks = sorted(got); par = np.array([[np.hypot(got[k][0, 0], got[k][1, 0]), np.arctan2(got[k][1, 0], got[k][0, 0]), got[k][0, 2], got[k][1, 2]] for k in ks]); x = np.array(ks, float) / max(1, n - 1)
     fit = np.stack([_curve(x, par[:, c_], n) for c_ in range(4)], 1)
