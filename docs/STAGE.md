@@ -98,8 +98,8 @@ at the door. All six are in `videos/flat-1104/_proof/stage/calib.json` with thei
   someone whose feet are below the frame but inside the plate is measured in full, like anyone else.
 - `doing` describes this one person only. Never name anyone else in it: "he looks at his mother" made the edit draw a
   mother behind the boy (the two-people check threw every try away). Say where they look: "looking toward the left".
-- `exposure`: 0.7 makes the figure darker by hand. Without it a figure more than three times as bright as the
-  brightest tenth of its surroundings is brought down to that (a boy in pale pyjamas glowed in a moonlit room).
+- `exposure`: 0.7 makes the figure darker by hand; it overrides both brightness rules (see step 8 below).
+- `tint`: `false` switches off the ambient colour a figure takes on in a dark place (step 8). Default `true`.
 - `costume` is taken from the scene's cast. The reference for who they are is the full-length master
   (`bible bodies`), the back one for `away`. A back master with the front of the garment drawn on it (buttons down the
   back) carries that into every still: redo it alone with `bodies CHAR --costume X --view back --force`, accept, renew the lock.
@@ -213,13 +213,52 @@ Usual heights to use as references (metres, from the ground to the top):
    pattern away from the figure no longer matches the cut: kept rooms measure 0.57 to 0.87, a new room 0.04, the bar
    is 0.35), when there are two faces in the new figure, or when a standing figure is wider than two thirds of its
    height (two people from behind).
-4. **The figure is measured** (segmentation matte; the before/after difference only says which matte area is new) and
-   compared with the size the calibration demands where its feet actually are. Inside 0.92 to 1.09 it is accepted.
-   Otherwise the cut is made larger or smaller by exactly the error and the person is drawn again (up to 4 tries; the
-   best outside 0.86 to 1.16 fails the still).
-5. The prop, if any: laid on at its size, then (at the chest) one small edit for the hands; the figure is measured
+4. **The clothes are checked** when the still has more than one person (18 Nov 2026). FOREST_TWO's boy, drawn second,
+   wore the woman's mustard kurta and white leggings (already in the cut) on two of three tries, and that still
+   passed. A colour signature (`continuity`'s histogram, the one `costume_dist` uses) of the torso band (0.22 to 0.50
+   of the figure's height from the top) and the legs band (0.55 to 0.92) of the figure's own mask (no face needed: back
+   views work) is compared with the same bands of the full-length master cut-out (`body_<costume>[_back].rgba.png`)
+   of this person and of every other person in the still. **A figure nearer to someone else's master than to its own
+   is in the wrong clothes and the try is thrown away**; no number to tune. The two bands' distances are averaged.
+   Measured on every saved try of Flat 1104 and the lab (43 figures, 42 with a master): every correct figure is
+   nearer its own (own 0.13 to 0.84, nearest other 0.61 to 0.97; the thinnest margin is a night back view, B02 0.84
+   against 0.90), and FOREST ISHAAN's two copied tries are nearer NAINA's (0.59 and 0.44 against 0.85 and 0.81 to his
+   own). What it does not catch: half a costume copied. The rebuilt FOREST_TWO (18 Nov 2026) drew the boy in his own
+   striped T-shirt but in mustard shorts, NAINA's colour, where his are navy: own 0.55, NAINA 0.81 (torso 0.40 / 0.87,
+   legs 0.69 / 0.66). Judging each band alone would catch it but would also reject the boy's own navy shorts next to
+   KABIR's dark trousers from behind (legs 0.40 to 0.54 own against 0.40 to 0.47 KABIR, A03 / A04). Look at the legs.
+   A person without a full-length master (munh MAAJI) is not checked, and the record says so (`clothes_check`).
+   **Then the person is drawn alone**: every following try of that person hands the edit the cut of the room with
+   NOBODY in it, and the prompt no longer asks to keep "the people already there". The figure is laid in as always;
+   people are drawn far ones first, so a nearer person still covers a farther one.
+5. **The figure is measured** (segmentation matte; the before/after difference only says which matte area is new) and
+   compared with the size the calibration demands where its feet actually are, and **where its feet are** against
+   `at`: e = (drawn lowest row - target bottom) / target height. The good figures of Flat 1104 lie at +0.03 to +0.14
+   (toes and shoes reach below the contact point), the lab's at -0.03 to +0.16. Allowed: -0.10 to +0.20.
+   - Size inside 0.92 to 1.09 and e inside the band: accepted, exactly as before (to the byte).
+   - Otherwise, for people who touch the ground (`standing`, `walking`, `running`, `leaning`, `crouching`, `kneeling`,
+     `sitting_floor`), **the figure is fitted instead of drawn again**: one scale about its feet and one shift, applied
+     together to the figure, its edge, its mask and its shadow, put its lowest row at target bottom + 0.06 x target
+     height, the middle of its lowest rows at `at`'s x (only when it was more than half the target's width off), and
+     its size, read the usual way at the new place, at 1.00. Allowed: scale 0.40 to 1.12 (shrinking is harmless,
+     enlarging softens), feet moved at most 0.75 x target height. Outside that the try fails and the next cut is
+     corrected by the size error as before (up to 4 tries; the best outside 0.86 to 1.16 fails the still; a figure
+     outside the band is never kept as "the best").
+   - `sitting` on something (not `"feet": "off"`): the seat fixes where they are, so they are never moved; e outside
+     the band throws the try away ("not seated where "at" says (feet N px above)"). Put `at` at the floor point under
+     the front of the seat and look at the `--dry` guide.
+   - `"feet": "off"` and people the plate's own bottom edge cuts: as before (their lowest row says nothing).
+   - The edit is deterministic: a cut already sent is never sent again (it would come back the same picture). Four
+     tries of the same clamped cut used to return four identical figures (STREET_TWO first run, FOREST NAINA).
+   **Far, small figures can now be staged.** The smallest cut is still 220 px of a 1024-wide plate (smaller ones are
+   repainted), so a person under about 190 px tall comes back too large for that cut, and too low. That is now fitted:
+   STREET_LAB ISHAAN at [0.40, 0.70], 123 px tall, came back x1.18 with his feet +0.27 low and was fitted at x0.73;
+   FOREST NAINA (115 px) at x0.74. The limit is the fit's 0.40: the edit draws a figure about 0.8 of the 220 px cut, so
+   figures down to about 70 px tall (an eighth of the picture height) can be staged. Their faces are too small to
+   measure; look at them.
+6. The prop, if any: laid on at its size, then (at the chest) one small edit for the hands; the figure is measured
    again.
-6. The master face is swapped on, in the cut, where the face is large, with no detail carried over from the drawn
+7. The master face is swapped on, in the cut, where the face is large, with no detail carried over from the drawn
    face (that brought the drawn face back: 0.68 without, 0.40 with). Identity is measured there too
    (`people[].identity` in the still's record), which is the only place a face in a wide shot can be measured at all.
    On a face turned to us, under 0.50 fails the still and under 0.58 is flagged.
@@ -232,19 +271,38 @@ Usual heights to use as references (metres, from the ground to the top):
    px) 0.80 / 0.81, 0.78 / 0.79, 0.86 / 0.88. The still's record keeps what was tried and kept as `people[].face_lock`.
    An inswapper face is sharpened and its colour moved most of the way to the drawn face's; a face over 110 px that
    no hyperswap candidate holds at 0.50 is tried with inswapper as well (identity first; see FINISH.md).
-7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
+8. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
    far brighter than its surroundings is brought down. The slow brightness correction is read from the room round the
    figure and carried smoothly into it; it used to switch to "no correction" where no room was within reach, which put
    a pale patch with a hard edge in the middle of large figures (an oval on NAINA's kurta in V2_NIGHT1 B03_DOORWAY).
-8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
+   **Dark places** (18 Nov 2026): people glowed. Median brightness of the figure against the plate round it: daylight
+   figures 0.16 to 0.79 of the ring's 75th percentile; FOREST NAINA 3.1, KITCHEN MAAJI 6.9, Flat 1104 night B02 4.1.
+   The old cap (3 x the 90th percentile of the whole cut + 12) is far too loose where a window or the sky is bright.
+   The new cap: 1.8 x the mean of the 50th and 75th percentile of the PLATE (nobody in it) in a ring 0.6 figure-heights
+   wide round the figure (other people grown by 20 px and pixels over 235 left out; for a closer `frame` only what the
+   frame shows), + 12. The figure gets min(1, cap / its median), and never more than the old rule gives. `exposure` on
+   the person overrides both. Where the ring is dark (its 75th percentile under 110) the figure also takes on a little
+   of the place's colour: in Lab, a and b become 128 + (v - 128)(1 - a/2) + (ambient - 128) a with
+   a = 0.35 x (110 - p75) / 110 and the ambient the ring's median a, b (`"tint": false` switches it off). In
+   daylight nothing changes. The record keeps both rules' values (`exposure_rules`) and `tint.a`.
+9. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
    read from the room's pixels only, never from the figure's own: blurred over both, dark hair against a pale wall
-   drew a dark glow round the silhouette (A02_MOTHER_SON, 18 Nov 2026).
+   drew a dark glow round the silhouette (A02_MOTHER_SON, 18 Nov 2026). It is read before the figure is made darker
+   (step 8): read after, the darkening of the whole cut counted as shadow round the feet.
    The shadow is kept only where the person touches the room: in full up to 0.25 m above the feet (or above the seat
    of someone sitting), fading out by 0.60 m, measured in metres through the calibration. Higher up the plate stays as
    photographed: there the map only kept what the edit repainted beside the person (a white line along KABIR's sleeve
    and greyer glass beside him in A01_FAMILY; with no map the edge was clean). `"shadow"` on a person: `true` (the
    default, this contact shadow), `false` (none), `"all"` (the drawn darkening at every height, for someone against a
    wall under a hard light).
+
+**What is recorded** (`stills/_work/<NAME>/stage.json`, and the `stage` block of the still's record), per person and
+per try: the full prompt sent, the cut (`crop`), whether the person was drawn `alone`, `room_kept`, the clothes
+distances to every master compared (`clothes`), `size_x`, the feet offset `e`, the `fit` tried
+(`scale`, `shift_px`, `ratio_before`, `e_before`, `ratio_after`) and `why` the try was thrown away, fitted or accepted
+(`not_sent` for a cut already tried). Per person: `used_try`, `room_kept` of that try, `fit` when it was fitted,
+`exposure` (applied), `exposure_rules` (old, new, figure median, ring percentiles), `tint`. When a person fails, the
+still's message names every try and why.
 
 The still gets a layout record `stills/<NAME>.scale.json` in the same form as a blockout's projection file, so every
 size check that exists reads it: `scale.bodies` on the still, and on every take that starts from it.
@@ -345,7 +403,10 @@ Scene files, stills, takes (raw and held), records and the six calibrations with
 
 | the record says | do this |
 | --- | --- |
-| `X could not be drawn at the right size in 4 tries` | move `at` so the whole figure fits the frame, or name what they stand next to in `doing` |
+| `X could not be drawn at the right size in 4 tries` (each try and why follow) | move `at` so the whole figure fits the frame, or name what they stand next to in `doing`; "no fit: it needs x1.30" means the edit drew them far too small for the cut |
+| `he wears NAINA's clothes, not his own` (a try) | nothing: the next try is drawn alone. If every try fails so, look at the masters: two costumes that look alike cannot be told apart |
+| `not seated where "at" says (feet N px above)` | put `at` at the floor point under the front of the seat, look at the `--dry` guide |
+| `the same cut as an earlier try` | the cut is at its smallest (220 px) and the figure could not be fitted: stage the person nearer the camera |
 | `X was not drawn by the edit` | the spot is hidden behind furniture in the plate: move `at` forward |
 | `the edit drew two people where one was asked for` (in the log, every try) | `doing` names somebody else ("looks at his mother"): describe only this person |
 | `the edit painted a new room instead of adding to this one` (in the log, every try) | the person is too small in this picture: stage them nearer the camera or use a closer `frame` |
