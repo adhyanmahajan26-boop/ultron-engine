@@ -261,7 +261,7 @@ def hold_take(scene, shot, out, log=print):
         for old in (rawd / out.name, rawd / (out.stem + ".facefix.json")):      # a face swap of the previous held clip: it would be taken as done ("again") and the new clip left unswapped
             if old.exists(): log(f"[take] {shot['id']}: the face swap of the earlier hold moved aside as clips/_raw/{_aside(old).name}")
         fr_ = f", framed x{rep['view']['zoom']:.2f} tighter so that nobody stands in an uncovered border" if rep.get("view") else ""
-        tv_ = f", travel x{rep['travel']:.3f}" if rep.get("travel") is not None else ", travel not measured"
+        tv_ = f", near against far {rep['travel_rate_per_s'] * 100:+.1f}% a second" if rep.get("travel_rate_per_s") is not None else ", travel not measured"
         log(f"[take] {shot['id']}: held on its start still (the camera had gone x{rep['scale_far']}{tv_}, {rep['put_back_median'] * 100:.0f}% of the room put back{fr_}{', living parts kept' if rep.get('alive') else ''}); raw render kept as clips/_raw/{raw.name}")
     else:
         tmp.unlink(missing_ok=True); log(f"[take] {shot['id']}: could not be held on its start still: {rep.get('problem')}")

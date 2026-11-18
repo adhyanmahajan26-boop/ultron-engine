@@ -40,9 +40,10 @@ MCP: `calibrate_plate`, `stage_still`, then `build_stills`, `render_takes`.
 - The shadow the edit drew is kept where the person touches the room (feet, or the seat of someone sitting: full up to
   0.25 m, gone by 0.60 m); higher up the plate stays as photographed. `"shadow"`: `true` (default), `false` (none),
   `"all"` (at every height: someone against a wall under a hard light).
-- A take on a staged still is held to it. A camera that **travelled** (near things grew more than far ones,
-  `hold.travel` over 1.07 in the take's record) fails: render again with a camera that stays put; a wanted move needs
-  a layout clip from the blockout. With nothing near to measure, a share put back that climbs through the take fails.
+- A take on a staged still is held to it, and fails two tests: a camera that **travelled** (near things grew more
+  than 5 percent a second against far ones, `hold.travel_rate_per_s` in the take's record), and a room that keeps
+  changing more and more (put back over the last third more than 0.17 above the first third's and over 0.20). Render
+  again with a camera that stays put; a wanted move needs a layout clip from the blockout.
 - Trees, water, fire, screens, flags, curtains in wind: declare them `"alive"` on the location in bible.json (`"all"`
   or boxes `[x0, y0, x1, y1]` of the plate; a still or shot may override, `false` switches off), or the hold freezes
   them. There only a new or vanished object is put back; leaves keep moving.
