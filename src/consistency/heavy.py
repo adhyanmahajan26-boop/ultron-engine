@@ -5,6 +5,9 @@ can still collide. This adds a machine-wide file lock on top of the guard: whoev
 the GPU. `with heavy("ltx"):` unloads the studio models and waits for the guard; `with heavy("mlx"):` waits until no
 other heavy process (LTX, mflux, LatentSync, HyperFrames render) is running; `with heavy("cpu"):` is for face swaps
 and scoring (about 2.5 GB and every core for half a minute): they queue behind renders instead of running beside them.
+`with heavy("h3"):` is a MiniMax-H3 take inside mlx-serve (18 Nov 2026): like "ltx" it unloads every other studio model
+and waits until no other heavy process runs, but keeps H3 itself when it is already loaded, and counts H3's own resident
+memory as available to it; it starts only when the 70 GB H3 can be held, and otherwise fails saying what holds the rest.
 
 Also, since 17 Nov 2026:
   memory   a job only starts when enough memory is really available for its kind (NEED_GB); otherwise it frees the
@@ -25,6 +28,24 @@ LOCK = pathlib.Path.home() / ".ultron/heavy.lock"
 # started from the phone and a film run started here can never render at the same time.
 STUDIO_LOCK = pathlib.Path(os.environ.get("CONTENT_STUDIO_OUT", pathlib.Path.home() / "ai/content-studio/outputs")) / "locks/heavy0.lock"
 PAT = "mflux-generate|ltx-2-mlx (generate|a2v)|scripts/lipsync.py|scripts/inference.py|hyperframes render|mlx_lm|llama"
+
+
+def loaded_mlx():
+    """The models mlx-serve holds now: {id: GB resident}, from /v1/models ("bytes_resident" of each model whose "state" is
+    not unloaded). Empty when the server is down."""
+    try:
+        return {m["id"]: (m.get("bytes_resident") or 0) / 1e9 for m in httpx.get(f"{cfg.MLX_API}/v1/models", timeout=5).json()["data"] if m.get("state") not in (None, "unloaded")}
+    except Exception:
+        return {}
+
+
+def holders(n=5):
+    """The processes holding the most memory now (resident size, from ps). -> "name 12.3 GB, ..." """
+    rows = []
+    for l in subprocess.run(["ps", "-axm", "-o", "rss=,comm="], capture_output=True, text=True).stdout.splitlines()[:n]:
+        kb, _, cmd = l.strip().partition(" ")
+        if kb.isdigit(): rows.append(f"{pathlib.Path(cmd.strip()).name} {int(kb) / 1e6:.1f} GB")
+    return ", ".join(rows)
 
 
 def unload_mlx(log=print, keep=()):
@@ -55,7 +76,8 @@ def used_gb():
 
 
 JOURNAL = LOCK.with_name("heavy.log")
-NEED_GB = {"ltx": 40.0, "mlx": 28.0, "cpu": 6.0}      # memory that must be available before a job of this kind starts
+NEED_GB = {"ltx": 40.0, "mlx": 28.0, "cpu": 6.0,      # memory that must be available before a job of this kind starts
+           "h3": 74.0}      # H3 8-bit resident about 70 GB (docs/HARDWARE.md, measured on this 96 GB M3 Ultra; 70.06 GB on disk in /v1/models) + 4 GB headroom
 _depth = 0; _awake = None; _used_mlx = False
 
 
@@ -128,10 +150,17 @@ def heavy(kind, log=print, max_wait=3600):
             elif kind == "mlx":
                 b = busy(); u = used_gb()
                 if b or u >= 70: why = f"busy={b} used={u:.0f}GB"
-            av = avail_gb()
-            if why is None and av < NEED_GB.get(kind, 6.0):      # the memory guard: never start on top of a full machine
-                if kind != "ltx": unload_mlx(log)
-                why = f"only {av:.0f} GB of memory available, a {kind} job needs {NEED_GB.get(kind, 6.0):.0f} GB"
+            elif kind == "h3":      # as "ltx": the studio's other models out first, no other heavy process; heavy_guard.sh itself is not used, it refuses whenever the server holds any model (H3 too) or 55 GB are in use
+                h3 = cfg.MODELS["video"]["h3"]; unload_mlx(log, keep=(h3,))
+                b = busy()
+                if b: why = f"busy={b}"
+            av = avail_gb(); own = loaded_mlx().get(cfg.MODELS["video"]["h3"], 0.0) if kind == "h3" else 0.0      # H3 already loaded: its own resident memory is its to use
+            if why is None and av + own < NEED_GB.get(kind, 6.0):      # the memory guard: never start on top of a full machine
+                if kind not in ("ltx", "h3"): unload_mlx(log)
+                why = f"only {av + own:.0f} GB of memory available, a {kind} job needs {NEED_GB.get(kind, 6.0):.0f} GB"
+                if kind == "h3":
+                    why += (f" ({av:.1f} GB free" + (f" + {own:.1f} GB held by H3 itself, already loaded" if own else "") + f"); mlx-serve still holds {loaded_mlx() or 'nothing'};"
+                            f" the largest processes: {holders()}. H3 is never started into swap: free memory (close apps) and run the take again")
             if why is None:
                 break
             if time.time() - t0 > max_wait:
@@ -140,7 +169,7 @@ def heavy(kind, log=print, max_wait=3600):
         what = " ".join(a for a in sys.argv[:6])[:160]; row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid(), "kind": kind, "what": what,
                                                              "waited_s": round(time.time() - t_wait), "avail_gb": round(avail_gb(), 1), "swap_mb": round(swap_mb())}
         _journal(dict(row, event="start")); _depth = 1; t1 = time.time()
-        if kind == "mlx": _used_mlx = True
+        if kind in ("mlx", "h3"): _used_mlx = True      # the studio models (H3 too) are freed when this process ends
         try:
             yield
         finally:

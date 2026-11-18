@@ -10,7 +10,7 @@ import json, pathlib, shutil, subprocess, sys, time
 import httpx
 from . import cfg
 from .bible import BibleError, sha
-from .heavy import heavy, unload_mlx
+from .heavy import heavy
 from .scene import Scene
 from .shotqc import qc_take
 from . import stills as stills_mod
@@ -20,7 +20,7 @@ from . import finish as finish_mod
 
 SOFT = ("checked by eye", "clothing colours change", "possible extra hand in 1/")      # properties of the shot (or a one-frame blip), not worth another take
 LTX_ONLY = {"control": "a layout control clip (ltx-2-mlx ic-lora)", "keyframes": "middle keyframes (--image at a frame)"}      # what only the LTX command line takes
-H3_SIZE = (cfg.W, cfg.H)      # the canvas H3 is asked for: the stills' own size (both multiples of 32, which mlx-serve requires), so the first frame is not resampled twice; content-studio asks 896x512
+H3_SIZE = (896, 512)      # the canvas H3 is asked for: content-studio's H3_SIZES["landscape"], the only size H3 has been run at on this machine (18 Nov 2026: 1024x576 never was); normalise() scales the result to cfg.W x cfg.H
 
 
 def video_model(scene, shot):
@@ -141,16 +141,15 @@ def render_h3(scene, shot, seed, out, log=print):
     """One take with MiniMax-H3 inside mlx-serve: first frame = the shot's start still, last frame = its end_still when
     it has one, the prompt as it is, the length from shot["frames"]. What H3 returns is kept as clips/_raw/<take>.h3.mp4
     (with <take>.h3.json: what was asked and what came back) and normalised to an LTX-shaped take (normalise).
-    The lock is heavy("mlx"), the kind for a model inside mlx-serve; other loaded studio models are unloaded first,
-    because the "mlx" memory guard (28 GB) is sized for picture edits and H3 is 70 GB on disk. -> (ok, seconds)"""
+    The lock is heavy("h3"): every other studio model unloaded, H3 kept if it is loaded, and the take starts only when
+    the 70 GB H3 fits in memory (otherwise it fails saying what holds the rest). -> (ok, seconds)"""
     t = time.time(); body = h3_request(scene, shot, seed); rawd = out.parent / "_raw"; rawd.mkdir(exist_ok=True)
     raw = rawd / (out.stem + ".h3.mp4"); rec_p = rawd / (out.stem + ".h3.json")
     asked = {k: (f"<{len(v)} base64 chars>" if k.endswith("_image") else v) for k, v in body.items()}
     with open(scene.D / "logs" / f"h3_{out.stem}.log", "w") as lf:
         lf.write(json.dumps({"asked": asked}) + "\n"); lf.flush()
         try:
-            with heavy("mlx", log):
-                unload_mlx(log, keep=(body["model"],))
+            with heavy("h3", log):
                 ev = _h3_complete(body, lf)
             got = _h3_save(ev, raw)
             norm = normalise(raw, out, shot["frames"], log)
