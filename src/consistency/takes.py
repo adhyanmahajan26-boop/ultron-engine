@@ -556,7 +556,7 @@ def take_tag(scene, shot, anchored=True):
     an = anchor_of(scene, shot) if anchored and vm == "ltx" else None; ov = overscan.plan(scene, shot) if anchored else None
     sig = "|".join([shot["prompt"], str(shot["frames"])] + [json.dumps((scene.still_meta(shot[k]) or {}).get("sha")) for k in ("still", "end_still") if shot.get(k)]
                    + ([layout.signature(scene, shot)] if shot.get("control") else []) + ([f"video={vm}"] if vm != cfg.DEFAULT_MODELS["video"] else [])
-                   + ([f"anchor={an['frames']}@{an['strength']}"] if an else []) + ([overscan.signature(ov)] if ov else []))
+                   + ([f"anchor={an['frames']}@{an['strength']}" + (f"+tail{END_TAIL}" if (int(shot["frames"]) - 1) in an["frames"] and not shot.get("end_still") else "")] if an else []) + ([overscan.signature(ov)] if ov else []))
     return hashlib.sha1(sig.encode()).hexdigest()[:6]
 
 
