@@ -132,6 +132,8 @@ Preview before spending an edit, then build:
    px in the cut) read 0.45 / 0.54 (gallery / glintr100) with hyperswap from the mean, which fails, 0.73 / 0.72 from
    his front view and 0.87 / 0.84 with inswapper; NAINA (91 px) 0.70 / 0.69, 0.67 / 0.65, 0.77 / 0.80; KABIR (A01, 84
    px) 0.80 / 0.81, 0.78 / 0.79, 0.86 / 0.88. The still's record keeps what was tried and kept as `people[].face_lock`.
+   An inswapper face is sharpened and its colour moved most of the way to the drawn face's; a face over 110 px that
+   no hyperswap candidate holds at 0.50 is tried with inswapper as well (identity first; see FINISH.md).
 7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
    far brighter than its surroundings is brought down.
 8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow.

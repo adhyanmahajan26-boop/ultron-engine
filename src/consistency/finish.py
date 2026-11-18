@@ -110,10 +110,11 @@ def refine(scene, shot, take, out, o, log=print):
 
 def facefix(scene, shot, clip, out, o, log=print):
     from . import facefix as ff
-    if not (cfg.FACEFIX / ff.MODELS[o["model"]][0]).exists():
-        raise ValueError(f"face model {ff.MODELS[o['model']][0]} is not in {cfg.FACEFIX}")
+    for m in (ff.MODELS if o["model"] == "auto" else [o["model"]]):      # "auto" tries every swap model (facefix._choose)
+        if not (cfg.FACEFIX / ff.MODELS[m][0]).exists():
+            raise ValueError(f"face model {ff.MODELS[m][0]} is not in {cfg.FACEFIX}")
     chars = [c for c, v in scene.shot_chars(shot).items() if v.get("face", True)]
-    ff.fix_clip(clip, out, scene.bible.gallery(), chars, o["model"], float(o["detail"]), log, detail_scale=float(o.get("detail_scale", 40.0)))
+    ff.fix_clip(clip, out, scene.bible.gallery(), chars, o["model"], float(o["detail"]), log, detail_scale=float(o.get("detail_scale", 40.0)), bible=scene.bible)
     return out
 
 

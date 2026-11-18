@@ -51,6 +51,9 @@ def source_vec(gallery, cid, model):
 # hyperswap with the gallery mean, 0.73 / 0.72 with his front master view, 0.87 / 0.84 from inswapper with the mean;
 # NAINA and KABIR (91, 84 px) were best with inswapper too. No one recipe wins, so every candidate is tried.
 INSWAP_MAX_PX = 110      # inswapper is a 128 px model: soft on a large face, so only for a face under this width in the FINAL picture or frame
+# (unless no hyperswap candidate reaches the identity bar on the independent scorer: then it is tried at any size, identity first)
+INSWAP_TONE = 0.7        # an inswapper face is moved this share of the way to the colour of the face it replaces (Lab means of the inner face)
+INSWAP_SHARPEN = (0.5, 1.0)      # unsharp mask (amount, sigma at the swap's 128 px) on an inswapper face: inner face 80 -> 109 on the TURN_B frames (hyperswap 125), scores unchanged
 _F = {}
 
 
@@ -67,10 +70,10 @@ def front_vec(bible, cid):
     return None
 
 
-def candidates(gallery, bible, cid, face_px):
+def candidates(gallery, bible, cid, face_px, inswap=None):
     """The swaps worth trying for one face, the old one first (it wins a tie). face_px: the face's width in the FINAL
-    picture or video frame; inswapper only under INSWAP_MAX_PX. -> [{"name", "model", "src": 1x512 float32}]"""
-    fv = front_vec(bible, cid) if bible is not None else None; small = face_px is not None and float(face_px) < INSWAP_MAX_PX
+    picture or video frame; inswapper only under INSWAP_MAX_PX, or always with inswap=True. -> [{"name", "model", "src": 1x512 float32}]"""
+    fv = front_vec(bible, cid) if bible is not None else None; small = inswap if inswap is not None else (face_px is not None and float(face_px) < INSWAP_MAX_PX)
     out = [{"name": "hyperswap/mean", "model": "hyperswap", "src": source_vec(gallery, cid, "hyperswap")}]
     if fv is not None: out.append({"name": "hyperswap/front", "model": "hyperswap", "src": _src(fv, "hyperswap")})
     if small:
@@ -96,6 +99,14 @@ def _nearest(dets, face):
     return dets[min(d)[1]] if d else None
 
 
+def _bar(bible):
+    """The identity bar a kept swap should reach (id_medium, 0.50): below it on every hyperswap candidate, inswapper is tried at any size."""
+    return float((bible.T if bible is not None else cfg.T)["id_medium"])
+
+
+ABOVE = "inswapper above 110 px: no sharper candidate reached 0.50"
+
+
 def _try_all(img, face, cid, gallery, bible, cands, detail, detail_scale):
     """Every candidate swap of one face on a copy of img, the face found again and scored.
     -> [(candidate, picture, face found, gallery score, independent score or None)]; a result with no face is left out"""
@@ -112,17 +123,22 @@ def lock_face(img, face, cid, gallery, bible, face_px, detail=0.0, detail_scale=
     rates highest is kept (the gallery score when glintr100 is not installed: info["scorer"] says so).
     -> (picture, {"model", "source", "identity" (gallery score of the kept one), "second", "tried": {name: [gallery, second]}, ...});
     when no candidate leaves a face to find, the picture comes back unchanged with "model": None"""
-    res = _try_all(img, face, cid, gallery, bible, candidates(gallery, bible, cid, face_px), detail, detail_scale)
+    cands = candidates(gallery, bible, cid, face_px); res = _try_all(img, face, cid, gallery, bible, cands, detail, detail_scale); key = lambda r: r[4] if r[4] is not None else r[3]
+    above = not any(c["model"] == "inswapper" for c in cands) and max([key(r) for r in res], default=-1.0) < _bar(bible)
+    if above:      # a large face no sharp candidate can hold (A01 ISHAAN at 200 px: 0.47 at best): inswapper is tried too, identity first
+        res += _try_all(img, face, cid, gallery, bible, [c for c in candidates(gallery, bible, cid, face_px, inswap=True) if c["model"] == "inswapper"], detail, detail_scale)
     scorer = "glintr100" if bible is not None and (cfg.FACEFIX / "glintr100.onnx").exists() else "gallery (no glintr100 installed: the swap's own kind of network)"
     info = {"model": None, "source": None, "identity": None, "second": None, "scorer": scorer, "face_px": round(float(face_px), 1) if face_px is not None else None,
             "tried": {c["name"]: [round(s1, 3), None if s2 is None else round(s2, 3)] for c, _, _, s1, s2 in res}}
     if not res: return img, info
     best = None
     for r in res:      # strictly better only: the earlier (older) recipe keeps a tie
-        k = r[4] if r[4] is not None else r[3]
-        if best is None or k > best[0]: best = (k, r)
+        if best is None or key(r) > best[0]: best = (key(r), r)
     c, pic, _, s1, s2 = best[1]
     info.update(model=c["model"], source=c["name"].split("/")[1], identity=round(s1, 3), second=None if s2 is None else round(s2, 3))
+    if c["model"] == "inswapper":
+        info["refined"] = f"unsharp {INSWAP_SHARPEN[0]}, tone {INSWAP_TONE}"
+        if above: info["note"] = ABOVE
     return pic, info
 
 
@@ -137,7 +153,23 @@ def _swap(frame, kps, src, model):
     box = cv2.GaussianBlur(box, (0, 0), size * 0.05)
     if len(outs) > 1:                                         # hyperswap predicts its own face mask
         m = np.clip(outs[1][0, 0], 0, 1); box = np.minimum(box, cv2.GaussianBlur(m, (0, 0), size * 0.02))
+    if model == "inswapper": y = _refine(np.ascontiguousarray(y, np.float32), crop.astype(np.float32), box, size)
     return y, crop.astype(np.float32), box, M
+
+
+def _refine(y, crop, mask, size):
+    """An inswapper face made to sit in the picture (18 Nov 2026). Sharpened: the 128 px model is soft (inner face 80
+    against 125 for hyperswap on the TURN_B frames; unsharp 0.5 brings it to 109 with the scores unchanged; a second
+    swap by hyperswap on top made it softer still, 72). Then its colour moved INSWAP_TONE of the way to the face it
+    replaces, per Lab channel, means over the inner face (the mask eroded, so hair and background do not count): the
+    master's skin otherwise sat as a browner, greener patch in the drawn cheeks and neck. -> BGR float 0..255"""
+    a, sig = INSWAP_SHARPEN
+    if a: y = y + a * (y - cv2.GaussianBlur(y, (0, 0), sig * size / 128.0))
+    inn = cv2.erode((mask > 0.5).astype(np.uint8), np.ones((int(size * 0.12) | 1,) * 2, np.uint8)) > 0
+    if INSWAP_TONE and inn.sum() > 50:
+        ly = cv2.cvtColor(np.clip(y, 0, 255).astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB); lc = cv2.cvtColor(crop / 255.0, cv2.COLOR_BGR2LAB)
+        ly = ly + INSWAP_TONE * (lc[inn].mean(0) - ly[inn].mean(0)); y = cv2.cvtColor(ly.astype(np.float32), cv2.COLOR_LAB2BGR) * 255.0
+    return np.clip(y, 0, 255)
 
 
 def _detail(swapped, orig, mask, amount, sigma):
@@ -267,17 +299,29 @@ def _yaw(f):
     k = f["kps"]; return float((k[2][0] - (k[0][0] + k[1][0]) / 2) / (float(np.linalg.norm(k[1] - k[0])) + 1e-6))
 
 
+def _probes(v, n=3):
+    """Probe frames spread over the take: the frames where a character was matched [(|yaw|, width, index)] split into n
+    equal parts of time (first to last such frame), and from each part the best: frontal (|yaw| <= 0.25) and the largest
+    of those, else the least turned. -> [frame indices]"""
+    if not v: return []
+    t0, t1 = min(q[2] for q in v), max(q[2] for q in v); span = (t1 - t0 + 1) / float(n); out = []
+    for k in range(n):
+        part = [q for q in v if t0 + k * span <= q[2] < t0 + (k + 1) * span]
+        if part: out.append(min(part, key=lambda q: (q[0] > 0.25, -q[1] if q[0] <= 0.25 else q[0]))[2])
+    return out
+
+
 def _choose(src, gots, gallery, chars, bible, detail, detail_scale, probes=3):
     """model "auto": per character, the candidate swaps run on up to `probes` frames where the scan matched their face,
-    frontal ones (|yaw| <= 0.25) first and the largest of those, then the least turned; each candidate's independent
-    score averaged over them; the best kept. hyperswap/mean (the old swap) when it ties, when nobody can score, or when
-    the character's face was never matched. The median face width over the probe frames decides whether inswapper may
-    be tried. -> ({char: lock record}, {char: model}, {char: source vector})"""
+    one from each third of the time they are seen (_probes); each candidate's independent score averaged over them; the
+    best kept. hyperswap/mean (the old swap) when it ties, when nobody can score, or when the character's face was never
+    matched. The median face width over the probe frames decides whether inswapper may be tried; above 110 px it is
+    tried as well when no hyperswap candidate reaches the bar (0.50). -> ({char: lock record}, {char: model}, {char: source vector})"""
     seen = {c: [] for c in chars}
     for i, got in enumerate(gots):
         for c, f in got.items():
             if f is not None and c in seen and c in gallery.mean: seen[c].append((abs(_yaw(f)), float(f["box"][2] - f["box"][0]), i))
-    picks = {c: [i for _, _, i in sorted(v, key=lambda q: (q[0] > 0.25, -q[1] if q[0] <= 0.25 else q[0]))[:probes]] for c, v in seen.items()}
+    picks = {c: _probes(v, probes) for c, v in seen.items()}
     want = {i for v in picks.values() for i in v}; frames = {}; cap = cv2.VideoCapture(str(src)); i = 0
     while want - set(frames):
         ok, fr = cap.read()
@@ -285,21 +329,31 @@ def _choose(src, gots, gallery, chars, bible, detail, detail_scale, probes=3):
         if i in want: frames[i] = fr
         i += 1
     cap.release(); lock, models, srcs = {}, {}, {}
+
+    def run(c, cands, sc):
+        for i in picks[c]:
+            if i not in frames: continue
+            for q, _, _, _, s2 in _try_all(frames[i], gots[i][c], c, gallery, bible, cands, detail, detail_scale):
+                if s2 is not None: sc.setdefault(q["name"], []).append(s2)
+
     for c in chars:
         if c not in gallery.mean: continue
         if not picks.get(c):
             lock[c] = {"model": "hyperswap", "source": "mean", "probe": {}, "probe_frames": [], "why": "the face was never matched in the clip"}
             models[c], srcs[c] = "hyperswap", source_vec(gallery, c, "hyperswap"); continue
-        fpx = float(np.median([gots[i][c]["box"][2] - gots[i][c]["box"][0] for i in picks[c]])); cands = candidates(gallery, bible, c, fpx); sc = {q["name"]: [] for q in cands}
-        for i in picks[c]:
-            if i not in frames: continue
-            for q, _, _, _, s2 in _try_all(frames[i], gots[i][c], c, gallery, bible, cands, detail, detail_scale):
-                if s2 is not None: sc[q["name"]].append(s2)
+        fpx = float(np.median([gots[i][c]["box"][2] - gots[i][c]["box"][0] for i in picks[c]])); cands = candidates(gallery, bible, c, fpx); sc = {}
+        run(c, cands, sc)
+        above = sc and not any(q["model"] == "inswapper" for q in cands) and max(float(np.mean(v)) for v in sc.values()) < _bar(bible)
+        if above:      # a large face no sharp candidate can hold: inswapper is tried too, identity first
+            extra = [q for q in candidates(gallery, bible, c, fpx, inswap=True) if q["model"] == "inswapper"]; cands = cands + extra; run(c, extra, sc)
         probe = {k: round(float(np.mean(v)), 3) for k, v in sc.items() if v}; best = None
         for q in cands:      # candidate order, strictly better only: hyperswap/mean keeps a tie
             if q["name"] in probe and (best is None or probe[q["name"]] > probe[best["name"]]): best = q
         best = best or cands[0]
         lock[c] = {"model": best["model"], "source": best["name"].split("/")[1], "probe": probe, "probe_frames": picks[c], "face_px": round(fpx, 1)}
+        if best["model"] == "inswapper":
+            lock[c]["refined"] = f"unsharp {INSWAP_SHARPEN[0]}, tone {INSWAP_TONE}"
+            if above: lock[c]["note"] = ABOVE
         if not probe: lock[c]["why"] = "no independent scorer (glintr100 or the bible missing): the old swap"
         models[c], srcs[c] = best["model"], best["src"]
     return lock, models, srcs

@@ -117,3 +117,17 @@ each candidate's mean score ("probe") and the frames used. On the raw TURN_B tak
 about 66 px): inswapper from the mean was chosen (probe 0.87 against 0.76 for the old swap), and on the frontal
 frames the second scorer reads mean 0.86, p20 0.84, against 0.74 and 0.73 with the old swap. It is softer: the inner
 face measures 78 on a Laplacian sharpness measure against 121 with hyperswap (the raw render: 123).
+
+Follow-up the same day:
+- an inswapper face is sharpened (unsharp mask 0.5 at its own 128 px) and its colour moved 0.7 of the way to the face
+  it replaces (Lab means of the inner face). On TURN_B the inner face goes from 78 to 107 (hyperswap 121) and the
+  second scorer from 0.861 / 0.844 to 0.866 / 0.853. On the four staged crops the scores move by 0.006 at most, and
+  the inner face is 1.2 dE or less from the drawn one's colour (it was up to 2.2). A second swap by hyperswap on top
+  of inswapper was tried for sharpness: it held identity but made the face softer still (72 on TURN_B), so it is not
+  used. The drawing's rosy cheeks round a child's swapped face still show at the edge: a mean shift cannot remove that
+- a face over 110 px that no hyperswap candidate holds at 0.50 on the independent scorer is tried with inswapper too,
+  and the record says "inswapper above 110 px: no sharper candidate reached 0.50" when it wins (A01 ISHAAN at 200 px:
+  0.47 at best with hyperswap, 0.85 with inswapper)
+- the probe frames are spread over the take: the time a character is seen is cut into thirds, and the best frame of
+  each third is taken (TURN_B: 59, 83, 91; before: 83, 82, 91)
+- "model": "auto" works in the finish step's own face swap too (`finish_opts`)
