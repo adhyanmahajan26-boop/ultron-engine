@@ -60,7 +60,7 @@ threshold, so a new object or one that went is put back as before and leaves, ri
 keypoints there are left out of the camera fit while 60 or more remain elsewhere. The stage keeps the living parts
 beside the still (stills/<NAME>.alive.png, cut like room.png). Without "alive" every frame is what it was.
 
-    python -m consistency.hold <take.mp4> <still.png> <out.mp4> [room.png] [--people people.png] [--horizon 0.545] [--alive alive.png]
+    python -m consistency.hold <take.mp4> <still.png> <out.mp4> [room.png] [--people people.png] [--horizon 0.545] [--alive alive.png] [--no-room-objects] [--force]
 
 What is put back is the room with nobody in it (stills/<NAME>.room.png, written when the still is staged), never the
 still: the still has the people where they started, and someone who leaned away would be put back and stand there
@@ -86,6 +86,8 @@ TRAVEL_INLIERS, TRAVEL_LATE = 12, 3      # a half counts on a frame with at leas
 CLIMB, CLIMB_END = 0.17, 0.20      # always, travel measured or not (a second, independent net), counted inside the area the take rendered (put_back_inside; the border a push-in uncovers is filled from the room by design): the share put back over the last third of the take more than 0.17 above the first third's, and over 0.20, is a camera or a place that drifted. Real replays, 18 Nov 2026, first -> last third: F01 0.034 -> 0.248 (bad, +0.21); A03 0.174 -> 0.286, 0.176 -> 0.308, 0.178 -> 0.308, P01 0.076 -> 0.181 (good, up to +0.13). 0.12 / 0.18 failed two good takes (A03 up to +0.132)
 ALIVE_SIGMA = 0.02      # in a living part of the picture (leaves, water, a fire, a screen) the frame and the room are compared blurred at 2 percent of the width: a mass that changed survives it, leaves and ripples do not. STREET_LAB S01 (18 Nov 2026) froze 3.3 percent of the moving tree, FOREST_LAB F01 18 percent of the canopy (its motion halved)
 DETAIL_SIGMA, DETAIL_AGREE, DETAIL_MARGIN = 4.0, (8.0, 14.0), 18      # a held take gets the room's fine detail (the picture minus its blur at sigma 4) where the slow parts agree within 8 grey levels (none from 14 up), feathered at sigma 6 over a margin of 18 px kept from people, living parts and the border. The video model softens the background as a take goes on, held or not: S02's car 1216 in the still, 884 / 667 / 394 in the raw take at frames 0 / 60 / 120; A03 s1148's bed 129 in the room picture, 76 / 74 / 73 held; with the room's detail 123 / 124 / 121, the mean change 2.5 to 2.9 grey levels (prototype, 18 Nov 2026)
+ROOM_OBJ_OFF, ROOM_OBJ_GUARD, ROOM_OBJ_MIN = 7, 4, 0.0003      # room_objects: what the matte calls a person on the first held frames more than 7 px from the still's people, in pieces of at least 0.03 percent of the picture, is a room object; there only 4 px round people stay the take's (A01's mat: kept by the father's own matte, 19 Nov 2026)
+ROOM_OBJ_SLIP, ROOM_OBJ_SLIP_SEARCH = 4, 40      # a room object found again more than 4 px from where the first held frame has it (searched 40 px round) slid with the ground: on that frame it is left to the take (A01 s2134: put back where it was, it stood there twice, the take's slid copy below it)
 ALIVE_MOST = 0.80      # alive over more than this share of the picture ("all", a forest): the travel's passes keep living keypoints, there is nothing else to measure from
 ALIVE_KEEP_KP = 60      # the still's keypoints in living parts are left out of the camera fit when at least this many remain outside them
 BAND_KP, BAND_WIDEN = 1500, 0.10      # the travel's own keypoint passes: at most 1500 per band, and a frame's NEAR band searched 0.10 H wider toward the horizon than the still's, so ground that slid is still inside it. The camera fit's 3000 strongest were all foliage and far texture on FOREST_TWO and STREET_TWO (0 near keypoints off the people; 1604 and 1029 without the cap, 18 Nov 2026)
@@ -243,7 +245,7 @@ def _people(frame, fast=True):      # fast: the quicker matte network, for video
     return keep
 
 
-def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=None, alive=None, detail="room"):
+def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=None, alive=None, detail="room", room_objects=True, force=False):
     """-> (held frames, report). still: the start still at the frames' size (the camera is matched to it). room: the
     same view with nobody in it (what is put back). Without it the still itself is used, which is only right while
     nobody leaves the place the still has them in: where someone leans or steps away, the still would put them back
@@ -270,7 +272,15 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     in living parts and where the take was never rendered; it falls from 1 to 0 as the slow parts differ by 8 to 14 grey
     levels; it is feathered (sigma 6) and smoothed over frames as the put-back is. "take": the take's own detail
     everywhere, every frame as before. Without a room picture it does not run. Report "detail" and "detail_share" (the
-    mean weight over the picture and the take)."""
+    mean weight over the picture and the take).
+    room_objects (19 Nov 2026): the matte takes a room object that touches a person for part of them (A01's rolled mat
+    under the father's shoe: every changed pixel of it, frames 0 to 120, lay inside his matte, not in the strip round
+    it), so it was never put back and turned into a dark ball. What the matte calls a person on the first held frames
+    (0, 2 and 4, all three) where the still has nobody (its people grown ROOM_OBJ_OFF px) is a room object: it is left
+    out of every frame's people, and there only ROOM_OBJ_GUARD px round people (not the 20 px strip) stay the take's.
+    Report "room_objects_share" (of the picture) and "room_objects_put_back" (the median share of them put back).
+    False: as before. force: the held frames are returned even when the take fails (for looking at; the report still
+    says it failed)."""
     H, W = frames[0].shape[:2]; ref = room if room is not None else still
     if start_people is None:
         q0 = _people(still, fast=False); start_people = q0 if q0 is not None else np.zeros((H, W), np.uint8)
@@ -293,16 +303,30 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     keys = sorted(set(list(range(0, n, 2)) + [n - 1])); pk = {}      # people are looked for on every second frame; a frame between two takes both
     for k in keys:
         q = _people(st[k]); pk[k] = q if q is not None else np.zeros((H, W), np.uint8)
+    robj = room_objects_of([pk[k] for k in keys[:3]], start_people) if room_objects else None
+    pk_raw = dict(pk); ro_patches = []; ro_moved = []
+    if robj is not None:
+        for k in keys: pk[k] = pk[k] & (1 - robj)
+        n_, lab_, st_, _ = cv2.connectedComponentsWithStats(robj)      # each room object as the first held frame shows it: a frame where it SLID is not put back (it would stand there twice)
+        for c_ in range(1, n_):
+            x_, y_, w_, h_ = [int(v) for v in st_[c_][:4]]; m_ = 6; x0_, y0_, x1_, y1_ = max(0, x_ - m_), max(0, y_ - m_), min(W, x_ + w_ + m_), min(H, y_ + h_ + m_)
+            ro_patches.append(((x0_, y0_, x1_, y1_), cv2.cvtColor(st[0][y0_:y1_, x0_:x1_], cv2.COLOR_BGR2GRAY)))
+    near = cv2.dilate(robj, np.ones((2 * ROOM_OBJ_GUARD + 1,) * 2, np.uint8)) if robj is not None else None; ro_sh = []
     # ---- first pass: where each frame differs from the still, away from the people
     P, PN, CH, G, V, shares, inside = [], [], np.zeros((n, H, W), np.uint8), [], [], [], []
     for i in range(n):
         valid = cv2.erode(cv2.warpAffine(ones, inv[i], (W, H), flags=cv2.INTER_NEAREST, borderValue=0), np.ones((5, 5), np.uint8)).astype(np.float32) / 255.0
         p = pk[i] if i in pk else cv2.bitwise_or(pk[max(k for k in keys if k < i)], pk[min(k for k in keys if k > i)])
+        if robj is not None and _slid(st[i], ro_patches):      # the object moved (the camera slid the near ground): as before, the matte's word and the full strip
+            ro_moved.append(i); p = pk_raw[i] if i in pk_raw else cv2.bitwise_or(pk_raw[max(k for k in keys if k < i)], pk_raw[min(k for k in keys if k > i)]); use_near = False
+        else: use_near = near is not None
         # People now, people where the still has them, and the strip round both where shadows fall: the take's own,
         # always. (Where someone has left their place the take shows the room behind them as the model drew it. The
         # matte also misses parts of people now and then, a dark forearm in a dark room: where they stood at the
         # start is protected whatever the matte says, or the room would be painted over them.)
         guard = cv2.dilate(cv2.bitwise_or(p, start_people), np.ones((41, 41), np.uint8))
+        if use_near:      # on a room object only a few px round people stay the take's (room_objects)
+            gs = cv2.dilate(cv2.bitwise_or(p, start_people), np.ones((2 * ROOM_OBJ_GUARD + 1,) * 2, np.uint8)); guard = np.where(near > 0, gs, guard)
         bg = (guard == 0) & (valid > 0.5); g = np.ones(3, np.float32)
         if bg.sum() > 2000: g = np.array([float(np.clip(np.median((st[i][..., c][bg].astype(np.float32) + 6.0) / (ref[..., c][bg].astype(np.float32) + 6.0)), 0.5, 2.0)) for c in range(3)], np.float32)      # the still in this frame's exposure
         blur = cv2.GaussianBlur(st[i], (0, 0), 3); d = np.abs(blur.astype(np.float32) - np.clip(refb * g, 0, 255)).max(2)
@@ -312,6 +336,7 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
         shares.append(float(ch.sum()) / max(1.0, float((guard == 0).sum())))
         vi = valid > 0.5; inside.append(float(ch[vi].sum()) / max(1.0, float(((guard == 0) & vi).sum())))      # only where the take rendered: the border a push-in uncovers is the room's by design, not the place changing
         if alive is not None: la = (alive > 0) & (guard == 0); alive_sh.append(float(ch[la].sum()) / max(1.0, float(la.sum())))
+        if robj is not None and use_near: ro_sh.append(float(ch[robj > 0].sum()) / max(1.0, float(robj.sum())))
         CH[i] = ch; P.append(cv2.bitwise_or(p, start_people)); PN.append(p); G.append(g); V.append(valid)      # PN: people in THIS frame only (the border goes by them)
         if use_detail:      # where the frame may take the room's detail: away from people, living parts and the border, where the slow parts agree
             agree = np.clip((DETAIL_AGREE[1] - np.abs(cv2.GaussianBlur(st[i], (0, 0), DETAIL_SIGMA).astype(np.float32) - np.clip(refd * g, 0, 255)).max(2)) / (DETAIL_AGREE[1] - DETAIL_AGREE[0]), 0, 1)
@@ -363,22 +388,51 @@ def hold_frames(frames, still, room=None, log=print, start_people=None, horizon=
     rep["detail"] = ("room" if use_detail else "take") if room is not None else None
     if use_detail: rep["detail_share"] = round(float(np.mean(dsh)), 4)
     if alive is not None: rep["alive_put_back"] = round(float(np.median(alive_sh)), 4)
+    rep["room_objects_share"] = round(float(robj.mean()), 4) if robj is not None else (None if room_objects else "off")
+    if robj is not None: rep["room_objects_put_back"] = round(float(np.median(ro_sh)), 4) if ro_sh else 0.0; rep["room_objects_slid_frames"] = len(ro_moved)
     if info["scale_far"] < PULL_FLAG: rep["flags"] = [f"the camera pulled back x{info['scale_far']:.2f}: the people are enlarged by that much"]      # the median share of the living parts (people left out) that was put back
     if any(h for h in hits):
         rep["cut_by_border"] = {s_: {"frames": len(h), "first": h[0][0], "last": h[-1][0], "deepest_px": max(d_ for _, d_ in h)} for s_, h in zip(("top", "bottom", "left", "right"), hits) if h}
     if slid and not travelled:      # first: a take whose camera moved through the place is not one the hold can mend, whatever else it shows
-        return None, dict(rep, ok=False, frames=0, problem=f"the camera moved through the place (near ground slid {sl * 100:.1f} percent of the picture's height a second against the far background): it cannot be taken back; render again")
+        return (out if force else None), dict(rep, ok=False, frames=0, problem=f"the camera moved through the place (near ground slid {sl * 100:.1f} percent of the picture's height a second against the far background): it cannot be taken back; render again")
     if travelled:
-        return None, dict(rep, ok=False, frames=0, problem=f"the camera travelled (near things grew {rs * 100:.1f} percent a second against far things): a camera that moves through the place cannot be taken back; render again")
+        return (out if force else None), dict(rep, ok=False, frames=0, problem=f"the camera travelled (near things grew {rs * 100:.1f} percent a second against far things): a camera that moves through the place cannot be taken back; render again")
     if any(reach):
         view = view_box(reach, W, H); rep["view"] = view; rep["reach"] = dict(zip(("top", "bottom", "left", "right"), reach))
         if view["zoom"] > MAX_VIEW:
-            return None, dict(rep, ok=False, frames=0, problem=f"someone stands in a border of {max(reach)} px that the camera's drift left uncovered: holding the take would mean cutting in x{view['zoom']:.2f} (more than {MAX_VIEW})")
+            return (out if force else None), dict(rep, ok=False, frames=0, problem=f"someone stands in a border of {max(reach)} px that the camera's drift left uncovered: holding the take would mean cutting in x{view['zoom']:.2f} (more than {MAX_VIEW})")
         out = [apply_view(f, view) for f in out]
     if not rep["ok"]: rep["problem"] = f"the room changed in {med * 100:.0f}% of the picture away from the people (more than {MAX_REPAIR * 100:.0f}% is not put back): the take wandered from its start still"
     elif climb:      # always, travel measured or not: a room that changes more and more is a camera or a place that drifted
-        return None, dict(rep, ok=False, frames=0, problem=f"the room kept changing more and more ({ifirst * 100:.0f} percent put back at the start, {ilast * 100:.0f} percent at the end, inside the picture the take rendered): the camera or the place drifted")
+        return out if force else None, dict(rep, ok=False, frames=0, problem=f"the room kept changing more and more ({ifirst * 100:.0f} percent put back at the start, {ilast * 100:.0f} percent at the end, inside the picture the take rendered): the camera or the place drifted")
     return out, rep
+
+
+def _slid(frame, patches):
+    """Did a room object SLIDE in this held frame? Each object's patch of the first held frame is looked for within
+    ROOM_OBJ_SLIP_SEARCH px; found (match >= 0.6, and 0.15 better than where it was) more than ROOM_OBJ_SLIP px away, it slid. An object that changed
+    shape is not found and has not slid: that is what is put back."""
+    g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY); H, W = g.shape; r = ROOM_OBJ_SLIP_SEARCH
+    for (x0, y0, x1, y1), t in patches:
+        X0, Y0, X1, Y1 = max(0, x0 - r), max(0, y0 - r), min(W, x1 + r), min(H, y1 + r)
+        if t.std() < 4 or Y1 - Y0 <= t.shape[0] or X1 - X0 <= t.shape[1]: continue
+        res = cv2.matchTemplate(g[Y0:Y1, X0:X1], t, cv2.TM_CCOEFF_NORMED); _, v, _, (lx, ly) = cv2.minMaxLoc(res); v0 = float(res[y0 - Y0, x0 - X0])      # v0: the match where it was
+        if v >= 0.6 and v - v0 > 0.15 and np.hypot(X0 + lx - x0, Y0 + ly - y0) > ROOM_OBJ_SLIP: return True      # found clearly better elsewhere (a plain patch matches everywhere about alike)
+    return False
+
+
+def room_objects_of(first, start_people):
+    """Room objects the matte takes for part of a person: pixels it calls a person on every one of the first held frames
+    (`first`, uint8 mattes) more than ROOM_OBJ_OFF px from where the still has people (its own exact masks), in pieces of
+    at least ROOM_OBJ_MIN of the picture, grown by 2 px. -> uint8 mask, or None when there are none"""
+    if not first: return None
+    m = first[0].copy()
+    for q in first[1:]: m &= q
+    m[cv2.dilate(start_people, np.ones((2 * ROOM_OBJ_OFF + 1,) * 2, np.uint8)) > 0] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m); keep = np.zeros_like(m)
+    for k in range(1, n):
+        if st[k][4] >= ROOM_OBJ_MIN * m.size: keep[lab == k] = 1
+    return cv2.dilate(keep, np.ones((5, 5), np.uint8)) if keep.any() else None
 
 
 def _detail_room(people, valid, alive):
@@ -433,10 +487,11 @@ def view_of(clip):
     except (OSError, ValueError): return None
 
 
-def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, alive=None, detail="room"):
+def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, alive=None, detail="room", room_objects=True, force=False):
     """The take `src`, held on its start still, written to `dst` (sound copied). room: picture of the same view with
     nobody in it (path); horizon: the still's horizon row (share of its height); alive: the living parts of the
-    picture (a path or a uint8 array, 0 elsewhere); detail: "room" or "take"; see hold_frames. -> report"""
+    picture (a path or a uint8 array, 0 elsewhere); detail: "room" or "take"; room_objects, force: see hold_frames
+    (force writes `dst` even for a take that fails, to be looked at; the report still says it failed). -> report"""
     from .heavy import heavy
     t = time.time(); cap = cv2.VideoCapture(str(src)); fps = cap.get(cv2.CAP_PROP_FPS) or cfg.FPS; frames = []
     while True:
@@ -450,9 +505,9 @@ def hold_clip(src, still, dst, log=print, room=None, people=None, horizon=None, 
     sp = cv2.imread(str(people), cv2.IMREAD_GRAYSCALE) if (people is not None and pathlib.Path(people).exists()) else None
     al = alive if (alive is None or isinstance(alive, np.ndarray)) else (cv2.imread(str(alive), cv2.IMREAD_GRAYSCALE) if pathlib.Path(alive).exists() else None)
     with heavy("cpu", log):
-        out, rep = hold_frames(frames, ref, rm, log, sp, horizon=horizon, alive=al, detail=detail)
+        out, rep = hold_frames(frames, ref, rm, log, sp, horizon=horizon, alive=al, detail=detail, room_objects=room_objects, force=force)
     rep["put_back_from"] = "the room without people" if rm is not None else "the start still"
-    if out is None or not rep.get("ok"):
+    if out is None or not (rep.get("ok") or force):
         log(f"[hold] {pathlib.Path(src).name}: NOT held: {rep.get('problem')}"); return rep
     tmp = pathlib.Path(dst).with_suffix(".v.mp4")
     ff = subprocess.Popen([cfg.FF, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p", str(tmp)], stdin=subprocess.PIPE)
@@ -471,4 +526,5 @@ if __name__ == "__main__":
     if len(a) < 3:
         print(__doc__); sys.exit(2)
     opt = lambda k: a[a.index(k) + 1] if k in a else None; pos = [x for i, x in enumerate(a) if not x.startswith("--") and not (i and a[i - 1].startswith("--"))]
-    r = hold_clip(pos[0], pos[1], pos[2], room=pos[3] if len(pos) > 3 else None, people=opt("--people"), horizon=float(opt("--horizon")) if opt("--horizon") else None, alive=opt("--alive")); print("JSON:" + json.dumps(r)); sys.exit(0 if r.get("ok") else 1)
+    r = hold_clip(pos[0], pos[1], pos[2], room=pos[3] if len(pos) > 3 else None, people=opt("--people"), horizon=float(opt("--horizon")) if opt("--horizon") else None, alive=opt("--alive"),
+                  room_objects="--no-room-objects" not in a, force="--force" in a); print("JSON:" + json.dumps(r)); sys.exit(0 if r.get("ok") else 1)
