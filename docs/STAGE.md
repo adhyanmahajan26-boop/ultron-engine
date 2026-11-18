@@ -127,7 +127,9 @@ Preview before spending an edit, then build:
    On a face turned to us, under 0.50 fails the still and under 0.58 is flagged.
 7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
    far brighter than its surroundings is brought down.
-8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow.
+8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
+   read from the room's pixels only, never from the figure's own: blurred over both, dark hair against a pale wall
+   drew a dark glow round the silhouette (A02_MOTHER_SON, 18 Nov 2026).
 
 The still gets a layout record `stills/<NAME>.scale.json` in the same form as a blockout's projection file, so every
 size check that exists reads it: `scale.bodies` on the still, and on every take that starts from it.

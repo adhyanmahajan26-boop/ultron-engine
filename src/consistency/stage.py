@@ -147,9 +147,15 @@ def tone_back(before, after, figure):
 
 def shadow_of(before, toned, figure):
     """What the person darkens around them (the shadow on the floor and the wall the edit drew): a soft map, 1 = no
-    change, down to 0.5, fading out away from the figure. Multiplied into the plate, so the person stands IN the room."""
-    lb = cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 5) + 6.0; la = cv2.GaussianBlur(cv2.cvtColor(toned, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 5) + 6.0
-    r = np.clip(la / lb, 0.5, 1.0); r = np.where(r > 0.93, 1.0, r)      # only real darkening
+    change, down to 0.5, fading out away from the figure. Multiplied into the plate, so the person stands IN the room.
+    Both pictures are blurred over the ROOM's pixels only (outside the figure grown by 3 px; a normalised blur), so the
+    figure's own darkness is never spread outward: blurred over everything, dark hair against a pale wall pulled the
+    ratio down in a 5 px band round the silhouette and drew a dark glow round NAINA's head in A02_MOTHER_SON (the ring
+    1 to 4 px outside her upper body -16 grey levels against the room, on a wall with no shadow; 18 Nov 2026)."""
+    w = (cv2.dilate(figure, np.ones((7, 7), np.uint8)) == 0).astype(np.float32); wb = cv2.GaussianBlur(w, (0, 0), 5)
+    room_blur = lambda im: cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32) * w, (0, 0), 5) / np.maximum(wb, 1e-3)
+    lb = room_blur(before) + 6.0; la = room_blur(toned) + 6.0
+    r = np.clip(la / lb, 0.5, 1.0); r = np.where(r > 0.93, 1.0, r); r = np.where(wb > 0.05, r, 1.0)      # only real darkening; where hardly any room is near, too little to trust: no shadow
     ys, xs = np.nonzero(figure); reach = max(12, int(0.22 * (ys.max() - ys.min() + 1))) | 1
     near = cv2.GaussianBlur(cv2.dilate(figure, np.ones((reach, reach), np.uint8)).astype(np.float32), (0, 0), reach / 3.0)
     return cv2.GaussianBlur(1.0 - (1.0 - r) * near, (0, 0), 2)
