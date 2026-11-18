@@ -72,12 +72,22 @@ GROUNDED = ("standing", "walking", "running", "leaning", "crouching", "kneeling"
 # Clothes: colour signatures of two bands of the figure's own mask (shares of its height from the top of the hair):
 # below the head and above the feet, so back views (no face) work too. continuity._hist / dist, as cfg "costume_dist".
 TORSO, LEGS = (0.22, 0.50), (0.55, 0.92)
+# Alone by default (18 Nov 2026): every person after the first is drawn into the cut of the room with NOBODY in it. In
+# the rebuilt FOREST_TWO the boy's T-shirt was his own and his shorts took the woman's mustard (legs 0.69 to his own
+# master, 0.66 to hers), and no clothes rule separates that without also rejecting his navy shorts beside KABIR's dark
+# trousers (0.40 to 0.54 own, 0.40 to 0.47 KABIR): the leak is stopped at the source. Only someone whose target box
+# overlaps a drawn person's by more than CLOSE of its own area sees them (two people that close must not be drawn
+# through one another); the clothes check guards those, and a clothes rejection switches to alone.
+CLOSE = 0.15
 # Brightness in dark places (18 Nov 2026): median of the figure against the plate in a ring round it (0.6 figure-heights,
 # other people grown by 20 px and pixels over 235 left out): daylight figures 0.16 to 0.79 of the ring's 75th percentile,
 # FOREST NAINA 3.1, ISHAAN 2.5, KITCHEN MAAJI 6.9, Flat 1104 night B02 4.1, B01 1.8, B03 1.8, B04 1.7. The old cap (3 x the
 # 90th percentile of all the surroundings + 12) is far too loose where a window or the sky is bright.
 RING = 0.6; RING_OTHERS_PX = 20; RING_HOT = 235; CAP_K = 1.8; CAP_ADD = 12.0
-DARK_P75 = 110.0; TINT_MAX = 0.35      # ambient colour: a = 0.35 x clip((110 - ring p75) / 110, 0, 1); 0 in daylight
+# No colour from the plate (18 Nov 2026): an ambient Lab tint (a = 0.35 x darkness toward the ring's median a, b) was
+# tried and dropped: in B04_TURN and B02_WINDOW it turned the boy's blue pyjamas grey-green, because a dark room's ring
+# is neutral (median a, b 126 / 127), and a ring weighted toward its bright pixels turned them teal. A costume's colour
+# must not depend on the plate; only the brightness is held to it.
 FACING = {"camera": "facing the camera","left": "turned a little toward the left of the picture, a three-quarter view with both eyes visible", "right": "turned a little toward the right of the picture, a three-quarter view with both eyes visible",
           "profile_left": "in profile, facing the left of the picture", "profile_right": "in profile, facing the right of the picture", "away": "seen from behind, back to the camera",
           "away_left": "seen from behind, turned a little to the left", "away_right": "seen from behind, turned a little to the right"}
@@ -344,6 +354,17 @@ def clothes_dist(a, b):
     return float(np.mean(d)) if d else None
 
 
+def target_box(t):
+    """A target as a box [x0, top, x1, bottom], picture px."""
+    return [t["cx"] - t["width"] / 2, t["top"], t["cx"] + t["width"] / 2, t["bottom"]]
+
+
+def overlap_share(a, b):
+    """How much of box a box b covers, as a share of a's area."""
+    w = min(a[2], b[2]) - max(a[0], b[0]); h = min(a[3], b[3]) - max(a[1], b[1])
+    return float(max(0.0, w) * max(0.0, h) / max(1e-6, (a[2] - a[0]) * (a[3] - a[1])))
+
+
 def body_ref(bible, cid, costume, back):
     """The cut-out a figure's clothes are compared with: the back master for a back view when there is one, else the front."""
     return (bible.body(cid, costume, True) if back else None) or bible.body(cid, costume, False)
@@ -351,15 +372,18 @@ def body_ref(bible, cid, costume, back):
 
 def _fit(got, t, person, cal, box, k, clipped, H, eh):
     """Size and place by arithmetic (18 Nov 2026): one similarity transform (uniform scale s about the feet, then a
-    shift) that puts the drawn figure's lowest row at target bottom + FEET_REACH x target height, the centre of its
-    lowest FEET_ROWS rows at the target's cx when it was more than half the target's width off (else x stays), and
-    makes the size read by _ratio at the new place 1.00 (s by bisection on _ratio itself, no second formula for size).
+    shift). Feet inside BAND: they stay where they were drawn and only s is solved. Moving them to target bottom + 0.06
+    raised the size wanted: beside the kids' room's 0.75 m camera A04 try 0 (x0.914 at e 0.00) needed x1.21 and could
+    not be fitted. Feet outside BAND: the lowest row goes to target bottom + FEET_REACH x target height and the centre of
+    its lowest FEET_ROWS rows to the target's cx when it was more than half the target's width off (else x stays).
+    Either way the size read by _ratio at the new place is 1.00 (s by bisection on _ratio, no second formula).
     -> {"scale", "shift_px", "move", "ratio_before", "e_before", "ratio_after", "figure" (the box after), "ok", "why",
     "_a", "_b" (the feet point before and after, picture px)}"""
     X0, Y0 = box[0], box[1]; kx, ky = k; gx0, gy0, gx1, gy1 = got["box"]; ys, xs = np.nonzero(got["mask"])
     low = ys >= ys.max() - FEET_ROWS * (ys.max() - ys.min() + 1); fx = X0 + float(xs[low].mean()) / kx; fb = Y0 + gy1 / ky
-    tb = t["bottom"] + FEET_REACH * t["span"]; tx = t["cx"] if abs(fx - t["cx"]) > 0.5 * t["width"] else fx
     r0, _ = _ratio(got, t, person, cal, box, k, clipped, H, eh); e0 = (fb - t["bottom"]) / max(1.0, t["span"])
+    if BAND[0] <= e0 <= BAND[1]: tx, tb = fx, fb      # in the band: scale about the feet only
+    else: tb = t["bottom"] + FEET_REACH * t["span"]; tx = t["cx"] if abs(fx - t["cx"]) > 0.5 * t["width"] else fx
     mp = lambda s, x, y: (tx + s * (x - fx), tb + s * (y - fb))
 
     def at(s):
@@ -377,12 +401,12 @@ def _fit(got, t, person, cal, box, k, clipped, H, eh):
     return dict(f, ok=not why, why=why)
 
 
-def ring_light(room, mask, taken, tint_on=True, view=None):
-    """The plate's light round a figure (18 Nov 2026): luminance (and Lab a, b) of the room with nobody in it, in a ring
+def ring_light(room, mask, taken, view=None):
+    """The plate's light round a figure (18 Nov 2026): luminance of the room with nobody in it, in a ring
     RING figure-heights wide round the figure's mask (picture px), other people's pixels grown by RING_OTHERS_PX and
     pixels over RING_HOT (lamps, sky) left out. view: (x0, y0, w, h), the part of `room` the still shows (a closer
     "frame"): the ring is what is seen round the figure; on the whole enlarged plate B04_TURN's ring reached the dark
-    room outside the frame (75th percentile 28 against 64 inside it). -> {"p50", "p75", "cap", "a", "amb"} or None"""
+    room outside the frame (75th percentile 28 against 64 inside it). -> {"p50", "p75", "cap", "ring_px"} or None"""
     ys = np.nonzero(mask)[0]
     if len(ys) < 50: return None
     d = cv2.distanceTransform((mask == 0).astype(np.uint8), cv2.DIST_L2, 5); L = cv2.cvtColor(room, cv2.COLOR_BGR2GRAY)
@@ -390,19 +414,11 @@ def ring_light(room, mask, taken, tint_on=True, view=None):
     if view is not None: win = np.zeros(ring.shape, bool); win[view[1]:view[1] + view[3], view[0]:view[0] + view[2]] = True; ring &= win
     if taken is not None and taken.any(): ring &= cv2.dilate(taken, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * RING_OTHERS_PX + 1,) * 2)) == 0
     if ring.sum() < 200: return None
-    p50, p75 = [float(np.percentile(L[ring], q)) for q in (50, 75)]; lab = cv2.cvtColor(room, cv2.COLOR_BGR2LAB)
-    a = TINT_MAX * float(np.clip((DARK_P75 - p75) / DARK_P75, 0, 1)) if tint_on else 0.0
-    return {"p50": round(p50, 1), "p75": round(p75, 1), "cap": CAP_K * (p50 + p75) / 2 + CAP_ADD, "a": round(a, 3), "amb": [float(np.median(lab[..., c][ring])) for c in (1, 2)], "ring_px": int(ring.sum())}
+    p50, p75 = [float(np.percentile(L[ring], q)) for q in (50, 75)]
+    return {"p50": round(p50, 1), "p75": round(p75, 1), "cap": CAP_K * (p50 + p75) / 2 + CAP_ADD, "ring_px": int(ring.sum())}
 
 
-def tint(bgr, a, amb):
-    """Ambient colour in a dark place: in Lab, a and b become 128 + (v - 128)(1 - a/2) + (ambient - 128) a. -> BGR uint8"""
-    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    for c, m in ((1, amb[0]), (2, amb[1])): lab[..., c] = 128.0 + (lab[..., c] - 128.0) * (1.0 - 0.5 * a) + (m - 128.0) * a
-    return cv2.cvtColor(np.clip(np.round(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
-
-
-def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None, ground="floor", place="room", room=None, cast=(), view=None):
+def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4, others=False, taken=None, ground="floor", place="room", room=None, cast=(), view=None, drawn=()):
     """One person drawn into the picture `base` (BGR: the plate at film size, or for a closer "frame" the whole plate
     enlarged so that the frame is film size, see canvas()). person["at"] and cal are the plate's (shares of base).
     taken: uint8 mask of base's size of the people already drawn. ground, place: the words for the place (words_for).
@@ -411,7 +427,8 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     base's size); every pixel place in the record is in base's pixels. record["ok"] is False when no try came inside
     LIMIT (the picture is then returned unchanged). room: `base` with nobody in it (what a person drawn alone is drawn
     on, and what the brightness of a figure is read against); cast: [(char, costume)] of everyone in the still (the
-    clothes check); view: (x0, y0, w, h) of `base` that the still shows (ring_light). Each try's record says what was sent (prompt, cut, alone) and what came back (room_kept, clothes,
+    clothes check); view: (x0, y0, w, h) of `base` that the still shows (ring_light); drawn: [(char, target box)] of
+    the people already in `base` (alone by default unless this target overlaps one by more than CLOSE). Each try's record says what was sent (prompt, cut, alone) and what came back (room_kept, clothes,
     size_x, e, fit) and why it was kept or thrown away ("why")."""
     from . import imagegen, facefix as ff, faces, scale
     b = scene.bible; H, W = base.shape[:2]; cid = person["char"]; plan = scale.load_plan(scene.P) or {}; c = b.chars[cid]
@@ -420,7 +437,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     back = person.get("facing", "camera").startswith("away"); ref = b.M / cid / f"body_{cos}{'_back' if back else ''}.png"
     if not ref.exists(): ref = b.M / cid / f"body_{cos}.png"
     if not ref.exists(): ref = b.M / cid / f"costume_{cos}.png" if cos and (b.M / cid / f"costume_{cos}.png").exists() else b.seed(cid)
-    rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span")}, "tries": [], "ok": False, "ref": ref.name}
+    rec = {"char": cid, "posture": t["posture"], "target": {k: round(float(t[k]), 1) for k in ("top", "bottom", "cx", "span", "width")}, "tries": [], "ok": False, "ref": ref.name}
     if person["at"][1] > 1.0: rec["measured_by"] = "the head's height above the bottom edge"      # the feet are below the plate itself: nothing shows where they are (see _ratio)
     scale_k = 1.0; best = None; taken = taken if taken is not None else np.zeros((H, W), np.uint8); room = base if room is None else room
     # Clothes (18 Nov 2026, FOREST_TWO): the boy drawn second wore the woman's mustard kurta and white leggings, already in
@@ -434,7 +451,11 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     sig_mates = {o: ref_clothes(body_ref(b, o, oc, back)) for o, oc in mates} if sig_own is not None else {}
     sig_mates = {o: s_ for o, s_ in sig_mates.items() if s_ is not None}
     if mates and not sig_mates: rec["clothes_check"] = "no full-length master cut-out of " + (cid if sig_own is None else "the others") + ": not checked"
-    alone = False; sent = set(); seated = t["posture"] == "sitting" and not t["feet_off"]; fittable = t["posture"] in GROUNDED
+    closest = max(((overlap_share(target_box(t), b_), o) for o, b_ in drawn), default=(0.0, None))
+    alone = bool(others and closest[0] <= CLOSE); sent = set(); seated = t["posture"] == "sitting" and not t["feet_off"]; fittable = t["posture"] in GROUNDED
+    alone_why = ("" if not others else f"alone: nobody already drawn is close (largest overlap of the target boxes {closest[0]:.0%}" + (f", {closest[1]})" if closest[1] else ")") if alone
+                 else f"with the people already drawn: its target box overlaps {closest[1]}'s by {closest[0]:.0%} (over {CLOSE:.0%})")
+    rec["drawn_with_others"] = bool(others and not alone); rec["alone_why"] = alone_why
     for n in range(tries):
         box, clipped = _crop_for(t, W, H, scale_k); X0, Y0, X1, Y1 = box; cw, ch = X1 - X0, Y1 - Y0
         if cw < 48 or ch < 48: rec["problem"] = f"{cid} would be too small or outside the picture here"; break
@@ -446,7 +467,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
         ew, eh = _size(cw, ch); before = cv2.resize((room if alone else base)[Y0:Y1, X0:X1], (ew, eh), interpolation=cv2.INTER_LANCZOS4); kx, ky = ew / cw, eh / ch
         bp = work / f"{cid}.try{n}.in.png"; ap = work / f"{cid}.try{n}.out.png"; cv2.imwrite(str(bp), before)
         cut = _cut_words(t, cal, H, c["pos"]); pr = prompt_for(b, dict(person, holds=None), t, cut, light, style, 2, others and not alone, ground, place) + ("" if n < 2 else " Natural unretouched skin.")
-        q = {"n": n, "crop": box, "alone": alone, "prompt": pr}; rec["tries"].append(q)
+        q = {"n": n, "crop": box, "alone": alone, **({"alone_why": alone_why} if alone_why else {}), "prompt": pr}; rec["tries"].append(q)
         try: imagegen.edit([bp, ref], pr, ap, size=f"{ew}x{eh}", log=lambda *_: None, model=scene.bible.edit_model)
         except Exception as e:
             q.update(error=str(e)[:160], why="the edit failed"); sent.discard((tuple(box), alone)); continue      # nothing came back: the same cut may be sent again
@@ -478,7 +499,7 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
             near = min(((v, o) for o, v in d_m.items() if v is not None), default=None)
             if d_own is not None and near is not None and near[0] < d_own:
                 q["why"] = f"{c['subj']} wears {near[1]}'s clothes, not {c['pos']} own (clothes distance {near[0]:.2f} to {near[1]}'s master against {d_own:.2f} to {c['pos']} own): the next try draws {('her' if c['subj'] == 'she' else 'him')} alone"
-                log(f"[stage] {cid} try {n}: figure x{ratio:.2f}, but in {near[1]}'s clothes ({near[0]:.2f} against own {d_own:.2f}): thrown away, the next try is drawn alone"); alone = True
+                log(f"[stage] {cid} try {n}: figure x{ratio:.2f}, but in {near[1]}'s clothes ({near[0]:.2f} against own {d_own:.2f}): thrown away, the next try is drawn alone"); alone = True; alone_why = f"alone: try {n} was in {near[1]}'s clothes"
                 if not in_gate: scale_k *= float(np.clip(1.0 / ratio, 0.6, 1.7))
                 continue
         if in_gate and (in_band or not ((fittable or seated) and not cut_off)):      # as before 18 Nov 2026, to the byte
@@ -613,21 +634,19 @@ def draw_person(scene, base, person, cal, light, style, work, log=print, tries=4
     # overrides both. Only the figure is laid onto the plate, so only the figure is changed by this, and the shadow is
     # read from the figure's picture BEFORE it: read after, a figure darkened to 0.55 darkened the floor round the feet
     # by up to 45 percent as if it were a shadow.
-    lit = toned; tint_on = person.get("tint", True) is not False; ring = None
+    lit = toned; ring = None
     try:
         lum_ = lambda im_: cv2.cvtColor(im_, cv2.COLOR_BGR2GRAY).astype(np.float32); figm = fig > 0; room_ = cv2.dilate(cv2.bitwise_or(fig, tk), np.ones((41, 41), np.uint8)) == 0
         fm_ = float(np.median(lum_(toned)[figm])) if figm.sum() > 0 else None; ex_old = ex_new = None
         if figm.sum() > 200 and room_.sum() > 2000:
             cap_ = 3.0 * float(np.percentile(lum_(before)[room_], 90)) + 12.0; ex_old = min(1.0, cap_ / max(1.0, fm_))
-        ring = ring_light(room, mask, taken, tint_on, view)
+        ring = ring_light(room, mask, taken, view)
         if ring is not None and fm_ is not None: ex_new = min(1.0, ring["cap"] / max(1.0, fm_))
         rec["exposure_rules"] = {"old": None if ex_old is None else round(ex_old, 3), "new": None if ex_new is None else round(ex_new, 3), "figure_median": None if fm_ is None else round(fm_, 1), **({"ring_p50": ring["p50"], "ring_p75": ring["p75"], "cap_new": round(ring["cap"], 1)} if ring else {})}
         ex = float(person["exposure"]) if person.get("exposure") else min([v for v in (ex_old, ex_new) if v is not None], default=1.0)
         if ex < 0.97 or person.get("exposure"):
             lit = np.clip(toned.astype(np.float32) * ex, 0, 255).astype(np.uint8); rec["exposure"] = round(ex, 2)
     except Exception as e: rec["exposure_note"] = f"{type(e).__name__}: {e}"
-    if ring is not None and ring["a"] > 0:      # the ambient colour of a dark place, a little ("tint": false on the person switches it off)
-        lit = tint(lit, ring["a"], ring["amb"]); rec["tint"] = {"a": ring["a"], "ambient_ab": [round(v, 1) for v in ring["amb"]]}
     alpha = np.maximum(got["soft"], cv2.GaussianBlur(cv2.erode(fig, np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), 2)); alpha = np.clip(cv2.GaussianBlur(alpha, (0, 0), 1.2), 0, 1)
     mode = shadow_mode(person); sh = shadow_of(before, toned, fig) if mode is not False else np.ones(fig.shape, np.float32)
     if mode is True:      # the shadow is kept where the person touches the room: the floor under the feet (and the seat of a sitter)
@@ -745,7 +764,6 @@ def build(scene, name, spec, out, log=print, dry=False):
     for p_ in spec.get("people", []):
         if p_.get("posture", "standing") in IN_BED: raise ValueError(NOT_IN_BED.format(who=p_.get("char", "someone"), posture=p_["posture"]))
         shadow_mode(p_)
-        if p_.get("tint", True) not in (True, False): raise ValueError(f"still {name}: {p_.get('char')}: \"tint\" is {p_['tint']!r}; it is true (the ambient colour of a dark place, the default) or false")
         if p_.get("posture", "standing") not in POSTURE: raise ValueError(f"still {name}: {p_.get('char')} has posture \"{p_['posture']}\"; the postures are {', '.join(POSTURE)}")
         pose_words(p_, p_.get("posture", "standing"), ground, place)      # a sitter outside a room, or a leaner, without "on" is refused here, before anything is drawn
     from .stills import resolve
@@ -771,10 +789,10 @@ def build(scene, name, spec, out, log=print, dry=False):
     if dry:
         rep["ok"] = True; return rep
     style = scene.bible.spec.get("style", ""); light = spec.get("light", "")
-    taken = np.zeros((Hc, Wc), np.uint8); T = scene.T; room0 = base.copy(); cast = [(p["char"], costume_of(scene, p)) for p in people]
+    taken = np.zeros((Hc, Wc), np.uint8); T = scene.T; room0 = base.copy(); drawn = []; cast = [(p["char"], costume_of(scene, p)) for p in people]
     for k, p in enumerate(people):
-        base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken, ground=ground, place=place, room=room0, cast=cast, view=(ox, oy, W, H) if fr_ else None); rep["people"].append(rec)
-        if mask is not None: taken |= mask
+        base, rec, mask = draw_person(scene, base, p, cal, light, style, work, log, tries=int(spec.get("tries", 4)), others=k > 0, taken=taken, ground=ground, place=place, room=room0, cast=cast, view=(ox, oy, W, H) if fr_ else None, drawn=drawn); rep["people"].append(rec)
+        if mask is not None: taken |= mask; tg = rec["target"]; drawn.append((p["char"], [tg["cx"] - tg["width"] / 2, tg["top"], tg["cx"] + tg["width"] / 2, tg["bottom"]]))
         if not rec["ok"] or rec.get("problem"): rep["problems"].append(rec.get("problem", f"{p['char']} failed"))
         if rec.get("measured_by"): rep["flags"].append(f"{p['char']}: feet below the plate's own bottom edge, so the size was measured by the head's height only: look at the still")
         if rec.get("identity") is not None and rec.get("face_readable"):      # a face turned to us must be the master's: under the bar for takes it fails, under the bar for stills it is said
