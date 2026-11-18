@@ -135,7 +135,9 @@ Preview before spending an edit, then build:
    An inswapper face is sharpened and its colour moved most of the way to the drawn face's; a face over 110 px that
    no hyperswap candidate holds at 0.50 is tried with inswapper as well (identity first; see FINISH.md).
 7. The cut's exposure and white balance are brought back to the plate's (the model always shifts them), and a figure
-   far brighter than its surroundings is brought down.
+   far brighter than its surroundings is brought down. The slow brightness correction is read from the room round the
+   figure and carried smoothly into it; it used to switch to "no correction" where no room was within reach, which put
+   a pale patch with a hard edge in the middle of large figures (an oval on NAINA's kurta in V2_NIGHT1 B03_DOORWAY).
 8. Only the figure is laid onto the untouched plate, plus the darkening around it that the edit drew: the shadow. It is
    read from the room's pixels only, never from the figure's own: blurred over both, dark hair against a pale wall
    drew a dark glow round the silhouette (A02_MOTHER_SON, 18 Nov 2026).

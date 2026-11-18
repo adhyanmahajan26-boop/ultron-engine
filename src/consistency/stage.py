@@ -140,12 +140,30 @@ def measure(before, after, t_in_crop, taken=None):
 def tone_back(before, after, figure):
     """The edit model shifts the exposure and colour of the whole crop. Bring it back to the plate's: one gain per
     channel read where the figure is NOT (white balance and exposure), then the slow left-over difference in
-    brightness only, kept small. Per-channel local ratios in dark rooms tinted people purple (first night test)."""
+    brightness only, kept small (slow_ratio). Per-channel local ratios in dark rooms tinted people purple (first night
+    test)."""
     bg = (cv2.dilate(figure, np.ones((41, 41), np.uint8)) == 0).astype(np.float32); g = _gain(before, after, bg)
-    out = np.clip(after.astype(np.float32) * g, 0, 255); s = max(15.0, 0.06 * max(before.shape[:2])); wb = cv2.GaussianBlur(bg, (0, 0), s) + 1e-3
-    la = cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32) * bg, (0, 0), s) / wb; lb = cv2.GaussianBlur(cv2.cvtColor(out.astype(np.uint8), cv2.COLOR_BGR2GRAY).astype(np.float32) * bg, (0, 0), s) / wb
-    r = np.clip((la + 8.0) / (lb + 8.0), 0.75, 1.33); r = np.where(cv2.GaussianBlur(bg, (0, 0), s) > 0.02, r, 1.0)[..., None]
-    return np.clip(out * r, 0, 255).astype(np.uint8)
+    out = np.clip(after.astype(np.float32) * g, 0, 255)
+    return np.clip(out * slow_ratio(before, out.astype(np.uint8), bg)[..., None], 0, 255).astype(np.uint8)
+
+
+def slow_ratio(before, out, bg):
+    """The slow brightness correction, one factor per pixel (0.75 to 1.33): the plate's luminance over the gained
+    edit's, both blurred over the room only (bg: 1 where the figure is not). Read at scale s where enough room is
+    within reach, else at 4 s, else one number for the whole cut, blended smoothly by how much room each scale sees.
+    It switched to exactly 1.0 where no room was within s, and deep inside a large figure that left a pale patch with
+    a hard edge in the middle of the clothes: an oval on NAINA's kurta in V2_NIGHT1 B03_DOORWAY, a patch on the boy's
+    back in B04_TURN (largest step between neighbouring pixels inside the figure 0.25 and 0.265; 7.6 and 12.4 percent
+    of the figure in the 1.0 island; 18 Nov 2026)."""
+    s = max(15.0, 0.06 * max(before.shape[:2])); Lb = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(np.float32); La = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+    def at(sig):      # the ratio read from the room within reach at this scale, and how much room that is
+        w = cv2.GaussianBlur(bg, (0, 0), sig)
+        return np.clip((cv2.GaussianBlur(Lb * bg, (0, 0), sig) / (w + 1e-3) + 8.0) / (cv2.GaussianBlur(La * bg, (0, 0), sig) / (w + 1e-3) + 8.0), 0.75, 1.33), w
+    r1, w1 = at(s); r2, w2 = at(4 * s); k = bg > 0
+    rg = float(np.clip((np.median(Lb[k]) + 8.0) / (np.median(La[k]) + 8.0), 0.75, 1.33)) if k.sum() >= 500 else 1.0      # the whole cut's
+    t1 = np.clip(w1 / 0.2, 0, 1); t2 = np.clip(w2 / 0.2, 0, 1)
+    return t1 * r1 + (1 - t1) * (t2 * r2 + (1 - t2) * rg)
 
 
 def shadow_of(before, toned, figure):
