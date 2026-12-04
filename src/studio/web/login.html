@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05060f"><title>Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#05060f;--ink:#eef0ff;--mute:#8b90b8;--line:rgba(255,255,255,.1);--a1:#8b5cf6;--a2:#22d3ee;--a3:#f472b6}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;display:grid;place-items:center;overflow:hidden}
+.glow{position:fixed;inset:-20%;background:radial-gradient(40% 35% at 25% 30%,rgba(139,92,246,.35),transparent 70%),radial-gradient(35% 30% at 75% 70%,rgba(34,211,238,.22),transparent 70%),radial-gradient(30% 30% at 60% 20%,rgba(244,114,182,.18),transparent 70%);filter:blur(30px);animation:drift 18s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate(4%,-3%) scale(1.08)}}
+.card{position:relative;width:min(380px,calc(100vw - 32px));padding:36px 28px;border-radius:28px;background:rgba(14,16,34,.6);border:1px solid var(--line);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.logo{width:64px;height:64px;margin:0 auto 18px;border-radius:20px;background:conic-gradient(from 200deg,var(--a1),var(--a2),var(--a3),var(--a1));display:grid;place-items:center;box-shadow:0 0 40px rgba(139,92,246,.6)}
+.logo span{width:56px;height:56px;border-radius:17px;background:#0b0c1d;display:grid;place-items:center;font:700 26px "Space Grotesk"}
+h1{font:700 30px "Space Grotesk";margin:0 0 6px;letter-spacing:-.02em}
+p{color:var(--mute);margin:0 0 24px;font-size:14px}
+input{width:100%;font:600 24px "Space Grotesk";letter-spacing:.3em;text-align:center;text-transform:uppercase;padding:16px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--ink);outline:none}
+input:focus{border-color:var(--a1);box-shadow:0 0 0 4px rgba(139,92,246,.2)}
+button{margin-top:14px;width:100%;padding:16px;border:0;border-radius:16px;font:600 16px Inter;color:#fff;background:linear-gradient(110deg,var(--a1),#6366f1 45%,var(--a2));cursor:pointer;box-shadow:0 10px 30px rgba(99,102,241,.4)}
+.err{color:#fb7185;font-size:13px;min-height:18px;margin-top:12px}
+</style></head><body>
+<div class="glow"></div>
+<form class="card" id="f">
+  <div class="logo"><span>✦</span></div>
+  <h1>Studio</h1><p>Your Mac Studio's image, video &amp; music lab</p>
+  <input id="c" autocomplete="one-time-code" inputmode="text" maxlength="12" placeholder="••••••" autofocus>
+  <button>Enter</button><div class="err" id="e"></div>
+</form>
+<script>
+f.onsubmit=async ev=>{ev.preventDefault();e.textContent='';
+ const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:c.value})});
+ if(r.ok)location.reload();else e.textContent=(await r.json()).error||'Try again'};
+</script></body></html>
