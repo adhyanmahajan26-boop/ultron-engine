@@ -16,6 +16,8 @@ Run `python3 ultron.py models` for the live table. Sizes are from our disks; `se
 | asr_whisper | Whisper large-v3-turbo | `mlx-community/whisper-large-v3-turbo` | |
 | lipsync_latentsync | LatentSync 1.5 | `ByteDance/LatentSync-1.5` weights + an MLX port | the MLX port is not in this repo; optional |
 | model3d_hunyuan | Hunyuan3D 2.1 | `ddalcu/Hunyuan3D-2.1-MLX-Serve-8bit` | optional |
+| upscale_seedvr2 | SeedVR2 7B sharp fp16 (video restore / upscale) | ByteDance SeedVR2 via a community inference CLI, PyTorch MPS (not in the catalog yet; install by hand into `$ULTRON_SEEDVR2`) | 4K pass 48-92 min per 3-4 s vertical shot on the M3 Ultra; see `skills/studio-upscale-4k`. Check its licence before client use |
+| blender | Blender 4.2+ (tested 5.1-5.3), Cycles on Metal, or the pip `bpy` module | blender.org | procedural product scenes, `src/blender/render_frames.py`; see `skills/studio-blender-product` |
 
 Models we tried and dropped (so you do not repeat it): LongCat (quality and speed), Wan 2.2 and InfiniteTalk (replaced by LTX), a 4-bit H3 (lower quality), LatentSync 1.6 (we kept 1.5). LTX audio-to-video mode hallucinated props in 4 of 5 tests, so we use native speech plus voice conversion.
 

@@ -15,7 +15,9 @@ A **local AI video studio**: keyframe images, image-to-video with native speech,
 | Speech check, word timestamps | Whisper large-v3-turbo |
 | Lip-sync (optional) | LatentSync 1.5 |
 | Edit and render | ffmpeg and HyperFrames (HTML to video) |
-| QA tools (`src/tools`) | face match (ArcFace), clip QA gate, lip-sync metric, pause trimming, heavy-job memory guard |
+| Upscale and restore | SeedVR2 7B (1080p and 4K passes) |
+| Product renders | Blender (procedural scenes, Cycles on Metal), Hunyuan3D 2.1 (photo to mesh, optional) |
+| QA tools (`src/tools`) | face match (ArcFace), clip QA gate, lip-sync metric and SyncNet advance scan, product-stability SSIM, tracked detail sheets, locked-plate compositing, sharpness/flicker, before/after maker, split-and-verify delivery, heavy-job guard and fair queue |
 
 ## Quick start
 ```bash
@@ -35,4 +37,4 @@ Read [docs/QUICKSTART.md](docs/QUICKSTART.md) for your first video.
 - Models have their own licences, some non-commercial: [docs/LICENSES.md](docs/LICENSES.md). Fan content of copyrighted characters is for private use only.
 
 ## Documentation
-[QUICKSTART](docs/QUICKSTART.md) | [ARCHITECTURE](docs/ARCHITECTURE.md) | [MODELS](docs/MODELS.md) | [HARDWARE](docs/HARDWARE.md) | [CLOUD](docs/CLOUD.md) | [MEMORY_AND_QUEUE](docs/MEMORY_AND_QUEUE.md) | [PROMPTING](docs/PROMPTING.md) | [RESULTS](docs/RESULTS.md) | [LICENSES](docs/LICENSES.md) | [skills/](skills)
+[QUICKSTART](docs/QUICKSTART.md) | [ARCHITECTURE](docs/ARCHITECTURE.md) | [MODELS](docs/MODELS.md) | [HARDWARE](docs/HARDWARE.md) | [CLOUD](docs/CLOUD.md) | [MEMORY_AND_QUEUE](docs/MEMORY_AND_QUEUE.md) | [PROMPTING](docs/PROMPTING.md) | [RESULTS](docs/RESULTS.md) | [LICENSES](docs/LICENSES.md) | **[QUALITY_CHECKS](docs/QUALITY_CHECKS.md)** | [CONSISTENCY](docs/CONSISTENCY.md) | [STAGE](docs/STAGE.md) | [FINISH](docs/FINISH.md) | [CINEMA](docs/CINEMA.md) | [CREATOR](docs/CREATOR.md) | [skills/](skills/README.md)

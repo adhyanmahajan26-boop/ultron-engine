@@ -21,6 +21,9 @@ This is **Ultron Engine**, a local AI video studio (images, video, music, voice,
 - Never download models, audio or video the user has not approved. Never pull copyrighted audio from the internet.
 - Do not publish generated fan content of copyrighted characters; keep it private.
 - Before using any model prompt style, read `skills/studio-ltx-video/SKILL.md` (action prompting rules).
+- Before delivering anything, run the gates in `docs/QUALITY_CHECKS.md` for that kind of work. A take that fails a gate is rejected, never rescued.
+- Deliveries go up private. Never change sharing on a file or make a public link unless the user asks for that exact file (`skills/studio-delivery`).
+- `skills/README.md` says which skill fits which job.
 
 ## Where things are
-`ultron.py` CLI | `ultron/catalog.json` model catalog | `src/tools` QA + audio tools | `src/studio` MCP server | `src/pipelines` example edit builders | `skills/` Claude Code skills | `docs/` everything else.
+`ultron.py` CLI | `ultron/catalog.json` model catalog | `src/tools` QA, compositing, audio, queue and delivery tools | `src/consistency` film engine (bible, stills, takes, checks) | `src/cinema` camera/lens panel | `src/creator` reels, ads, dubbing | `src/blender` render scripts | `src/studio` MCP server | `src/pipelines` example edit builders | `skills/` Claude Code skills | `docs/` everything else.
